@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MONwin: when to restart a Monad validator</title>
+<meta name="description" content="When to restart a Monad validator: type its ID and see the pauses between its blocks. A restart that fits into a pause costs no block.">
+<link rel="stylesheet" href="page.css">
+</head>
+<body class="rw-page">
+<main class="rw">
+  <hgroup>   <!-- the name never stands without the line under it -->
+    <h1>MONwin</h1>
+    <p>When to restart a Monad validator</p>
+  </hgroup>
+  <p class="rw-lead">Type the ID of a validator and see the pauses between its blocks. A restart that fits into a pause costs no block.</p>
+
+  <form id="rw-form" class="rw-form">
+    <label>Validator ID <input id="rw-id" inputmode="numeric" pattern="[0-9]+" required autocomplete="off" placeholder="109"></label>
+    <label>Network <select id="rw-net"><option value="mainnet">Mainnet</option><option value="testnet">Testnet</option></select></label>
+    <button id="rw-go">Show pauses</button>
+  </form>
+  <p id="rw-state" class="rw-state" role="status"></p>
+
+  <section id="rw-out" hidden>
+    <h2 id="rw-name"></h2>
+    <p id="rw-facts"></p>
+    <div id="rw-next" class="rw-next">
+      <span id="rw-what"></span><b id="rw-clock"></b><span id="rw-when"></span>
+      <p id="rw-sound" hidden></p>
+      <button id="rw-off" type="button" hidden>Turn the sound off</button>
+    </div>
+    <div class="rw-line"><div class="rw-strip" id="rw-strip"></div><div class="rw-tip" id="rw-tip" role="tooltip" hidden></div></div>
+    <div class="rw-scale" aria-hidden="true"><span>now</span><span>+1 h</span><span>+2 h</span><span>+3 h</span></div>
+    <div class="rw-filter">
+      <label>Pauses of <select id="rw-min"><option value="180">3 minutes or longer</option><option value="240" selected>4 minutes or longer</option><option value="300">5 minutes or longer</option><option value="420">7 minutes or longer</option><option value="600">10 minutes or longer</option></select></label>
+      <button id="rw-longest" class="rw-plain" type="button" aria-pressed="false">Longest</button>
+      <p id="rw-hint">Pick a pause to hear when it starts and when it ends.</p>
+    </div>
+    <div class="rw-wide"><table><caption id="rw-caption"></caption><thead><tr><th>Starts, UTC</th><th>Your time</th><th>Starts in</th><th>Lasts</th><th>Rounds</th><th><span class="rw-hide">Sound</span></th></tr></thead><tbody id="rw-rows"></tbody></table></div>
+    <p id="rw-known" class="rw-note"></p>
+    <p id="rw-fresh" class="rw-note"></p>
+  </section>
+
+  <details>
+    <summary>Let your node wait for the pause</summary>
+    <p>The times above are a forecast, and the sound is for you. A small script on the node reads the exact round and returns when the pause starts.</p>
+    <ol>
+      <li>Copy <a href="wait-for-pause.sh" download>wait-for-pause.sh</a> to the node. Read it first: it is short, and you will run it as root.</li>
+      <li>Open tmux on the node. The wait can take an hour, and a lost connection would end it.</li>
+      <li>Paste the pauses and the command. If you have picked a pause above, the script waits for the same one. For a plain restart:</li>
+    </ol>
+    <pre id="rw-code">Type your validator ID above, then the pauses stand here.</pre>
+    <button id="rw-copy" class="rw-plain" type="button" hidden>Copy</button>
+    <p>Leave out <code>monad-rpc</code> if your node does not run it.</p>
+    <p><strong>What stands after <code>&amp;&amp;</code> runs by itself when the pause starts,</strong> maybe when you are away. So it has to bring the node back without you.</p>
+    <p>For an upgrade, write a script that stops the node, installs the new version and starts it again. Try it on testnet and put it in place of the restart:</p>
+    <pre>bash wait-for-pause.sh "$PAUSES" &amp;&amp; bash my-upgrade.sh</pre>
+    <p>The script reads the round from the log of <code>monad-ledger-tail</code>, so that service has to run.</p>
+  </details>
+
+  <details>
+    <summary>Run this page on your own computer</summary>
+    <p id="rw-source" hidden>The code is open, under the MIT license: <a></a>.</p>
+    <p>Download the files, run <code>python3 -m http.server</code> in their folder and open <code>http://localhost:8000</code>. In the terminal, <code>python3 pauses.py 109</code> prints the same list, and <code>python3 validators.py</code> fetches the names for the page.</p>
+  </details>
+
+  <details>
+    <summary>How long a pause you need, and how far ahead this looks</summary>
+    <p>Measure your own restart. On validator 109 the upgrade to v0.17.1 took 41 seconds from stop to start, 32 of them for <code>monad-execution</code> to stop, and the node was in sync 77 seconds after the stop. Pick a pause at least twice as long as your node needs to be in sync again.</p>
+    <p>The schedule is known to the end of the epoch. The next one appears about 25 minutes before it starts. Pauses get rarer with more stake: at 0.3 % a pause of four minutes comes about 80 times a day, at 1 % about once a day, at 2 % hardly ever.</p>
+  </details>
+
+  <footer>Made by <a href="https://zim.one">zim.one</a>, validator 109. Not an official tool of the Monad Foundation. The pauses are computed in your browser from the public RPC. Names and versions come from the <a href="https://docs.monad.xyz/node-ops/announcements#validator-monitoring-by-mf">public list of the Foundation</a>. Your validator ID does not leave the page.</footer>
+</main>
+<script type="module" src="page.js"></script>
+</body>
+</html>

@@ -1,0 +1,93 @@
+/* MONwin. Colours and fonts stand here, everything below refers to them. To put the page into a site, set them to the values of the site. */
+.rw, .rw-page {
+  --rw-bg: #eee8dc; --rw-panel: #f7f2e8; --rw-ink: #111821; --rw-dim: #46504e; --rw-line: rgba(17, 24, 33, .28);
+  --rw-go: #24655b; --rw-go-ink: #f7f2e8; --rw-warn: #8a4a24; --rw-pick: #2947d7;
+  --rw-card: #111821; --rw-card-ink: #f7f2e8; --rw-card-dim: #b9b3a6; --rw-card-on: #24655b; --rw-card-on-dim: #d5e6e0;
+  --rw-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --rw-display: "Tektur", "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --rw-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+/* The dark look of the page on its own. Take this block out on a site with one look. */
+@media (prefers-color-scheme: dark) {
+  .rw, .rw-page {
+    --rw-bg: #111821; --rw-panel: #1c2530; --rw-ink: #f7f2e8; --rw-dim: #b9b3a6; --rw-line: rgba(247, 242, 232, .24);
+    --rw-go: #7cc4b6; --rw-go-ink: #111821; --rw-warn: #d9a173; --rw-pick: #93a5ff; --rw-card: #1c2530; --rw-card-on: #24655b;
+  }
+}
+
+.rw-page { margin: 0; background: var(--rw-bg); }
+.rw { max-width: 760px; margin: 0 auto; padding: 48px 16px 64px; color: var(--rw-ink); font: 16px/1.55 var(--rw-sans); }
+.rw, .rw * { box-sizing: border-box; }
+.rw h1 { font: 500 36px/1.2 var(--rw-display); margin: 0; }
+.rw h2 { font: 500 28px/1.25 var(--rw-display); letter-spacing: normal; text-transform: none; color: inherit; margin: 8px 0 0; overflow-wrap: anywhere; }
+.rw hgroup { margin: 0 0 16px; }
+.rw hgroup p { font: 500 20px/1.35 var(--rw-display); margin: 4px 0 0; }
+.rw p, .rw ol { margin: 0 0 12px; max-width: 65ch; }
+.rw ol { padding-left: 22px; }
+.rw li { margin-bottom: 6px; }
+.rw a { color: var(--rw-go); }
+.rw code, .rw pre { font-family: var(--rw-mono); font-size: 14px; }
+.rw :focus-visible { outline: 2px solid var(--rw-go); outline-offset: 2px; }
+.rw [hidden] { display: none; }
+
+.rw-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin: 28px 0 12px; }
+.rw-form label { display: grid; gap: 4px; font-size: 14px; color: var(--rw-dim); }
+.rw input, .rw select, .rw button { font: inherit; font-size: 16px; height: 46px; margin: 0; border: 1px solid var(--rw-line); border-radius: 0; background: var(--rw-panel); color: var(--rw-ink); padding: 0 12px; }
+.rw input { width: 130px; font-family: var(--rw-mono); }
+.rw input::placeholder { color: var(--rw-dim); opacity: .6; }
+.rw button { background: var(--rw-go); border-color: var(--rw-go); color: var(--rw-go-ink); font-weight: 600; padding: 0 20px; cursor: pointer; }
+.rw button:disabled { opacity: .55; cursor: default; }
+.rw button.rw-plain { background: transparent; color: var(--rw-go); height: 36px; font-size: 14px; margin: 0 0 16px; }
+.rw p.rw-state { min-height: 25px; color: var(--rw-dim); }
+.rw p.rw-state.rw-bad { color: var(--rw-warn); }
+
+.rw p#rw-facts { max-width: none; margin: 2px 0 16px; font-size: 15px; color: var(--rw-dim); }
+.rw-next { background: var(--rw-card); color: var(--rw-card-ink); padding: 20px 24px; margin: 8px 0 16px; }
+.rw-next b { display: block; font: 500 40px/1.25 var(--rw-display); font-variant-numeric: tabular-nums; }
+.rw-next span { color: var(--rw-card-dim); }
+.rw-next.rw-on { background: var(--rw-card-on); }
+.rw-next.rw-on span { color: var(--rw-card-on-dim); }
+.rw p#rw-sound { margin: 10px 0 12px; font-size: 15px; color: var(--rw-card-ink); }
+.rw .rw-next button { background: transparent; border-color: currentColor; color: var(--rw-card-ink); height: 36px; font-size: 14px; }
+.rw-line { position: relative; }
+.rw-strip { position: relative; height: 40px; margin: 0 0 4px; background: var(--rw-panel); border: 1px solid var(--rw-line); overflow: hidden; }
+.rw .rw-strip button { position: absolute; top: 0; height: 100%; min-width: 3px; padding: 0; border: 0; border-left: 1px solid var(--rw-panel); background: var(--rw-go); }
+.rw .rw-strip button:hover { background: var(--rw-ink); }
+.rw .rw-strip button:focus-visible { outline-offset: -2px; outline-color: var(--rw-bg); }
+.rw .rw-strip button.rw-picked { background: var(--rw-pick); box-shadow: inset 0 5px 0 var(--rw-ink), inset 0 -5px 0 var(--rw-ink); }   /* a band too, not only a colour */
+.rw-strip u { position: absolute; top: 0; bottom: 0; right: 0; background: repeating-linear-gradient(135deg, transparent 0 5px, var(--rw-line) 5px 6px); }
+.rw-tip { position: absolute; top: calc(100% - 1px); left: 0; z-index: 1; padding: 6px 10px; border: 1px solid var(--rw-bg); background: var(--rw-ink); color: var(--rw-bg); font-size: 14px; white-space: nowrap; pointer-events: none; }
+.rw-scale { display: flex; justify-content: space-between; font: 13px/1.5 var(--rw-mono); color: var(--rw-dim); }
+.rw-filter { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 24px 0 8px; font-size: 14px; color: var(--rw-dim); }
+.rw .rw-filter select, .rw .rw-filter button { height: 38px; margin: 0; font-size: 15px; }
+.rw .rw-filter p { margin: 0; }
+.rw button[aria-pressed="true"].rw-plain { background: var(--rw-go); color: var(--rw-go-ink); }
+.rw-wide { overflow-x: auto; margin: 0 0 12px; }
+.rw table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.rw caption { caption-side: top; text-align: left; padding: 8px 0; font-size: 15px; font-weight: 600; color: var(--rw-ink); }
+.rw th, .rw td { text-align: left; padding: 8px 16px 8px 0; border-bottom: 1px solid var(--rw-line); white-space: nowrap; }
+.rw th { font-size: 14px; font-weight: 500; color: var(--rw-dim); }
+.rw td { font-family: var(--rw-mono); font-size: 15px; }
+.rw tbody tr { cursor: pointer; }
+.rw tbody tr:hover { background: var(--rw-panel); }
+.rw td:last-child, .rw th:last-child { text-align: right; padding-right: 0; }
+.rw td button.rw-plain { height: 32px; margin: 0; padding: 0 12px; font-family: var(--rw-sans); }
+.rw tr.rw-picked button.rw-plain { background: var(--rw-pick); border-color: var(--rw-pick); color: var(--rw-bg); }
+.rw-hide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 620px) {                                           /* the card and the command below have what is left out here */
+  .rw th:nth-child(2), .rw td:nth-child(2), .rw th:nth-child(5), .rw td:nth-child(5) { display: none; }
+  .rw th, .rw td { padding-right: 8px; }
+  .rw td { font-size: 14px; }
+  .rw td button.rw-plain { padding: 0 10px; text-transform: capitalize; }
+  .rw td button.rw-plain span { display: none; }
+  .rw-tip { white-space: normal; width: max-content; max-width: 100%; }
+}
+.rw p.rw-note { font-size: 15px; color: var(--rw-dim); margin-bottom: 6px; }
+
+.rw details { border-top: 1px solid var(--rw-line); }
+.rw details:first-of-type { margin-top: 36px; }
+.rw details:last-of-type { border-bottom: 1px solid var(--rw-line); }
+.rw summary { padding: 14px 0; font-weight: 600; cursor: pointer; }
+.rw details[open] { padding-bottom: 8px; }
+.rw pre { background: var(--rw-panel); border: 1px solid var(--rw-line); padding: 14px; margin: 4px 0 12px; overflow-x: auto; line-height: 1.5; }
+.rw footer { margin-top: 28px; font-size: 14px; color: var(--rw-dim); max-width: 65ch; }

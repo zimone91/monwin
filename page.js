@@ -1,0 +1,172 @@
+// The page itself. The calculation is in schedule.js, the reading of the chain in chain.js, the sound in sound.js.
+import { findPauses, readAgain, roundAtLeast, setWait } from './chain.js';
+import { Alarm, Sound, CLEAR } from './sound.js';
+const CODE_URL = 'https://github.com/zimone91/monwin';                // the repository on GitHub
+const FRESH = 300, AHEAD = 3 * 3600, ROWS = 12, OLD = 1800;           // seconds until the round is read again, seconds on the strip, rows in the table, seconds that a version is worth showing
+const SIGNALS = 'two short beeps a minute before, three rising notes at the start, two falling notes at the end';
+const $ = (id) => document.getElementById('rw-' + id), two = (n) => String(n).padStart(2, '0'), make = (tag, set = {}) => Object.assign(document.createElement(tag), set);
+const TITLE = document.title, NOTHING = $('code').textContent;
+
+// ---- what the page knows: asked is the question, shown the answer, picked the pause with the sound, by its rounds
+let asked = null, shown = null, at = 0, tried = 0, run = 0, timer = 0, longest = false, failed = false;
+let picked = null, alarm = null, sound = null, tipped = null, beats = 0;
+let book = null;                                                      // names and versions of all validators, written by validators.py
+
+const now = () => Date.now() / 1000;
+const until = (round) => shown.seenAt + (round - shown.tip) * shown.pace - now();                        // countdown, on the clock of this computer
+const day = (round) => shown.headTime + (round - shown.round) * shown.pace;                              // time of the day, by the blocks
+const lasts = (p) => (p.to - p.from) * shown.pace, same = (p, q) => !!p && !!q && p.from === q.from;
+const span = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? `${h} h ${two(m)} min` : m ? `${m} min ${two(s % 60)} s` : `${s} s`; };
+const digits = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? `${h}:${two(m)}` : m) + ':' + two(s % 60); };
+const utc = (t) => new Date(t * 1000).toISOString().slice(11, 16), local = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const say = (text, bad) => { $('state').textContent = text; $('state').className = bad ? 'rw-state rw-bad' : 'rw-state'; };
+const isOn = (p) => until(p.from + CLEAR) <= 0, describe = (p) => `${span(lasts(p))}, ${isOn(p) ? `on now, ends in ${span(until(p.to))}` : `starts in ${span(until(p.from + CLEAR))}, at ${utc(day(p.from))} UTC`}`;
+
+/**
+ * The pauses to show. on: the one that runs now, if it is long enough. rows: those ahead, and caption says what they are:
+ * the ones of the chosen length in the order of time, or the longest, or three of them if there is none of that length (none: true).
+ */
+function view() {
+  const left = shown.pauses.filter((p) => until(p.to) > 0), ahead = left.filter((p) => !isOn(p)), size = `${$('min').value / 60} minutes or longer`, end = `until ${utc(day(shown.knownUntil))} UTC`;
+  const fits = (p) => lasts(p) >= Number($('min').value), fit = ahead.filter(fits), on = longest ? null : left.find((p) => isOn(p) && fits(p)), byLength = [...ahead].sort((a, b) => b.to - b.from - (a.to - a.from));
+  if (!ahead.length) return { on, rows: [], none: true, size, caption: `No pause is left ${end}` };
+  if (longest) { const n = ahead.length; return { rows: byLength.slice(0, ROWS), size, caption: n === 1 ? `The last pause ${end}` : `${n > ROWS ? `The ${ROWS} longest` : `All ${n}`} pauses ${end}, the longest first` }; }
+  if (fit.length) return { on, rows: fit, size, caption: `${fit.length > ROWS ? `The first ${ROWS} of ` : ''}${fit.length} ${fit.length > 1 ? 'pauses' : 'pause'} of ${size} ${end}` };
+  const rows = byLength.slice(0, 3); return { on, rows, none: true, size, caption: `No ${on ? 'other ' : ''}pause of ${size} ${end}. ${['This is the longest', 'These are the two longest', 'These are the three longest'][rows.length - 1]}:` };
+}
+
+/**
+ * Names and versions of all validators, from a small file beside the page. The whole file, so the server does not learn the ID.
+ * Without it, as on your own computer, the page shows what the chain gives.
+ */
+async function readList(net) {
+  try { const res = await fetch(new URL(`validators-${net}.json`, import.meta.url), { cache: 'no-cache', signal: AbortSignal.timeout(4000) }); return res.ok ? await res.json() : null; } catch { return null; }
+}
+const entry = (id) => { const e = book?.validators?.[id]; return Array.isArray(e) ? e : []; };            // [name, does it run the expected version]
+
+// ---- drawing
+function who() {                                                      // a name is text from a stranger: textContent, nothing else
+  const [name, current] = entry(asked.id), share = shown.share * 100, stake = new Intl.NumberFormat('en', { notation: 'compact', maximumSignificantDigits: 3 }).format(shown.stake);
+  const age = shown.headTime + now() - shown.seenAt - book?.at;                                           // by the blocks, so a wrong clock does not matter
+  $('name').textContent = name || `Validator ${asked.id}`;
+  $('facts').textContent = `${name ? `Validator ${asked.id}. ` : ''}Stake ${stake} MON, ${share < 0.01 ? 'under 0.01' : share.toFixed(2)} % of the total. Commission ${Number((shown.commission * 100).toFixed(2))} %.`
+    + (typeof current === 'boolean' && Math.abs(age) < OLD ? ` ${current ? 'Runs' : 'Not on'} ${book.expected}, the version the Foundation expects (seen at ${utc(book.at)} UTC).` : '');
+}
+
+function absent({ net, id }, epoch) {                                   // the signs around the name keep one written from right to left in its place
+  const [name] = entry(id), start = `Validator ${id}${name ? ` (\u2068${name}\u2069)` : ''} is not in the active set of ${net} in epoch ${epoch}`;
+  return book?.validators && name === undefined ? `${start}, and the Foundation does not list it. Check the number and the network.` : `${start}. It makes no blocks now, so any moment is fine for a restart.`;
+}
+
+function card() {
+  const list = view(), p = picked ?? list.on ?? list.rows[0], on = p && (picked ? alarm.state === 'on' : isOn(p)), late = picked && alarm.state === 'missed', set = (what, clock, when) => { $('what').textContent = what; $('clock').textContent = clock; $('when').textContent = when; };
+  $('next').className = on ? 'rw-next rw-on' : 'rw-next'; $('sound').hidden = $('off').hidden = !picked;
+  if (!p) return set('No pause is left in the known schedule', 'Come back later', 'The schedule of the next epoch appears about 25 minutes before it starts.');
+  const start = day(p.from), times = `at ${utc(start)} UTC, ${local(start)} your time`, length = span(lasts(p)), end = span(until(p.to));
+  if (picked) {
+    const before = Math.max(0, until(p.from + CLEAR));
+    if (on) set('The pause you picked has started. It ends in about', end, `at ${utc(day(p.to))} UTC, ${local(day(p.to))} your time`);
+    else if (late) set('The pause you picked began without a signal. It ends in about', end, 'For a full restart pick the next one.');
+    else set(`The pause you picked, ${length} long, starts in about`, before ? span(before) : 'any moment now', times);
+    $('sound').textContent = late ? 'The page learned too late that it had started.' : on ? 'You will hear two falling notes at the end.'
+      : sound.ctx.state !== 'running' ? 'The browser has stopped the sound. Pick the pause again.'
+      : alarm.state === 'unsure' ? 'The public RPC does not answer. Until it does there will be no start signal. The script on the node does not need the RPC.'
+      : `The sound is on: ${SIGNALS}. Keep this tab open and the computer awake. On a phone, keep the page on the screen and the ringer on. The exact round is known only to the script on the node, see below.`;
+    document.title = late ? TITLE : `${digits(on ? until(p.to) : before)} ${on ? 'left' : 'to go'} | ${TITLE}`;
+  } else if (on) {
+    set('A pause is on. It ends in about', end, list.none ? `There is no other of ${list.size} until ${utc(day(shown.knownUntil))} UTC.` : `For a full restart wait for the next one, at ${utc(day(list.rows[0].from))} UTC.`);
+  } else if (longest) set(`The longest pause, ${length}, starts in about`, span(until(p.from + CLEAR)), times);
+  else if (list.none) set(`No pause of ${list.size} is left in the known schedule. The longest, ${length}, starts in about`, span(until(p.from + CLEAR)), times);
+  else set(`The next pause of ${length} starts in about`, span(until(p.from + CLEAR)), times);
+}
+
+const left = (round) => Math.min(100, Math.max(0, (until(round) / AHEAD) * 100));                       // place on the strip, per cent
+const place = (b) => { b.style.left = left(b.pause.from) + '%'; b.style.width = left(b.pause.to) - left(b.pause.from) + '%'; return b; };
+function draw() {
+  const { on, rows, caption } = view(), list = rows.slice(0, ROWS), held = document.activeElement?.dataset?.rw, end = left(shown.knownUntil);
+  const bars = [on, ...rows, !rows.some((p) => same(p, picked)) && !same(on, picked) && picked].filter(Boolean).filter((p) => until(p.from) < AHEAD).sort((a, b) => a.from - b.from);
+  $('strip').replaceChildren(...bars.map((p) => {
+    const b = make('button', { type: 'button', className: same(p, picked) ? 'rw-picked' : '' }); b.dataset.rw = 'bar-' + p.from; b.setAttribute('aria-label', 'Pause of ' + describe(p)); b.setAttribute('aria-pressed', same(p, picked));
+    b.pause = p; return place(b);
+  }));
+  if (end < 100) { const u = make('u'); u.style.left = end + '%'; $('strip').append(u); }                 // hatched: not known yet
+  $('caption').textContent = caption;
+  $('rows').replaceChildren(...list.map((p) => {
+    const tr = make('tr', { className: same(p, picked) ? 'rw-picked' : '' }), cells = [utc(day(p.from)), local(day(p.from)), span(until(p.from + CLEAR)), span(lasts(p)), `${p.from}-${p.to}`, ''].map((x) => make('td', { textContent: x }));
+    const b = make('button', { type: 'button', className: 'rw-plain', textContent: 'Pick' }); b.dataset.rw = 'row-' + p.from; b.setAttribute('aria-pressed', same(p, picked)); b.setAttribute('aria-label', `Sound for the pause at ${utc(day(p.from))} UTC`);
+    if (same(p, picked)) b.replaceChildren(make('span', { textContent: 'Sound is ' }), 'on');
+    tr.dataset.from = p.from; cells[5].append(b); tr.append(...cells); return tr;
+  }));
+  if (held) document.querySelector(`.rw [data-rw="${held}"]`)?.focus({ preventScroll: true });
+  $('longest').setAttribute('aria-pressed', longest);
+  who();
+  $('known').textContent = `Epoch ${shown.epoch}. One round in ${Math.round(1 / shown.share)} is yours, on average one every ${span(shown.pace / shown.share)}. The schedule is known until about ${utc(day(shown.knownUntil))} UTC.${end < 100 ? ' The hatched part is not known yet.' : ''}`;
+  $('fresh').textContent = failed ? `Calculated at ${utc(at)} UTC. The public RPC does not answer now, so the times may be a minute or two off.` : `Calculated at ${utc(at)} UTC. The page reads the round again every five minutes.`;
+  const code = picked ? [picked] : [...list].sort((a, b) => a.from - b.from);                    // the script takes the first one that is still ahead
+  $('code').textContent = code.length ? `PAUSES="${code.map((p) => `${p.from}-${p.to}`).join(' ')}"\nbash wait-for-pause.sh "$PAUSES" && systemctl restart monad-bft monad-execution monad-rpc` : 'No pause to wait for.';
+  $('copy').hidden = !code.length; card();
+}
+
+function tip() {                                                      // counted at the moment it is shown, and while it stays
+  const bar = tipped && $('strip').querySelector(`[data-rw="bar-${tipped}"]`), p = tipped && (same({ from: tipped }, picked) ? picked : shown.pauses.find((x) => x.from === tipped)), t = $('tip');
+  t.hidden = !bar || !p; if (t.hidden) return;
+  t.textContent = describe(p); bar.setAttribute('aria-label', 'Pause of ' + t.textContent); const room = $('strip').offsetWidth - t.offsetWidth; t.style.left = Math.max(0, Math.min(room, bar.offsetLeft + (bar.offsetWidth - t.offsetWidth) / 2)) + 'px';
+}
+
+function tick() {
+  if (!shown) return;
+  if (now() - at > FRESH && now() - tried > 60 && (picked || !document.hidden) && !(picked && Math.abs(until(picked.from)) < 45)) load(true);
+  if (picked && until(picked.to) <= 0 && alarm.state === 'missed') return drop();
+  if (picked && sound.ctx.state !== 'running') sound.ctx.resume();
+  for (const tr of $('rows').children) { const left = until(Number(tr.dataset.from) + CLEAR); if (left <= 0) return draw(); tr.children[2].textContent = span(left); }
+  for (const b of $('strip').querySelectorAll('button')) place(b);
+  card(); tip();
+}
+
+// ---- the sound for one pause
+async function pick(from) {
+  if (picked?.from === from) return drop();
+  const p = shown.pauses.find((x) => x.from === from); if (!p || isOn(p)) return;
+  alarm?.stop(); sound ??= new Sound(); const ok = await sound.on();                                      // first of all, while this is still the click
+  if (!ok) { drop(); return say('The browser does not allow the sound. Pick the pause once more.', true); }
+  say(''); picked = { from: p.from, to: p.to }; sound.play('ready'); setWait((ms) => sound.after(ms / 1000));
+  alarm = new Alarm(picked, { until, readAgain: () => readAgain(shown), roundAtLeast: () => roundAtLeast(shown), play: (n, s) => { const tone = sound.play(n, s); if (n === 'start') note(n); return tone; }, after: (s) => sound.after(s), time: () => sound.time, tell: (state) => { note(state); if (state === 'over') { drop(); say('The pause you picked is over.'); } else card(); } });
+  alarm.run(); note('picked'); draw();
+  for (const mine = ++beats; picked && mine === beats;) { await sound.after(1); if (mine === beats) tick(); }  // a hidden tab gets its seconds from the clock of the sound
+}
+function drop() { alarm?.stop(); sound?.off(); picked = alarm = null; beats++; setWait(null); document.title = TITLE; note('dropped'); if (shown) draw(); }
+const note = (what) => document.dispatchEvent(new CustomEvent('monwin', { detail: { what, pause: picked, at: now() } }));                  // for tests, and for whoever wants to build on it
+
+// ---- asking the chain
+async function load(again) {                                          // again: the same question, only to keep the times right
+  const mine = again ? run : ++run, q = asked, file = readList(q.net); tried = now();
+  if (!again) { if (picked) drop(); clearInterval(timer); shown = null; $('out').hidden = $('copy').hidden = $('go').disabled = true; $('code').textContent = NOTHING; book = null; }
+  try {
+    const r = await findPauses(q.net, q.id, (t) => { if (!again && mine === run) say(t + '…'); }, again ? shown : null), names = await file;
+    if (mine !== run) return;
+    book = names ?? book;
+    if (!r.inSet) { if (picked) drop(); clearInterval(timer); shown = null; $('out').hidden = true; return say(absent(q, r.epoch)); }
+    shown = r; at = now(); failed = false; if (!again) say(''); $('out').hidden = false; draw(); tip();
+    if (!again) { timer = setInterval(tick, 1000); history.replaceState(null, '', `#net=${q.net}&id=${q.id}&min=${$('min').value}`); }   // after the #, so the web server does not see it
+  } catch (err) {
+    if (mine !== run) return;
+    if (again) { failed = true; draw(); } else say(err.message, true);
+  } finally { if (mine === run) $('go').disabled = false; }
+}
+
+// ---- hands
+const idOf = (e) => Number(e.target.closest?.('[data-rw]')?.dataset.rw.split('-')[1]) || null;
+$('form').addEventListener('submit', (e) => { e.preventDefault(); asked = { net: $('net').value, id: Number($('id').value) }; load(false); });
+$('min').addEventListener('change', () => { longest = false; history.replaceState(null, '', location.hash.replace(/min=\d+/, 'min=' + $('min').value)); draw(); });
+$('longest').addEventListener('click', () => { longest = !longest; draw(); });
+$('strip').addEventListener('click', (e) => { const from = idOf(e); if (from) pick(from); });
+$('rows').addEventListener('click', (e) => { const from = Number(e.target.closest('tr')?.dataset.from); if (from) pick(from); });
+for (const [type, show] of [['pointerover', true], ['focusin', true], ['pointerout', false], ['focusout', false]]) $('strip').addEventListener(type, (e) => { tipped = show ? idOf(e) : null; tip(); });
+$('off').addEventListener('click', () => drop());
+document.addEventListener('visibilitychange', tick);
+$('copy').addEventListener('click', async () => { await navigator.clipboard.writeText($('code').textContent); $('copy').textContent = 'Copied'; setTimeout(() => ($('copy').textContent = 'Copy'), 1500); });
+if (CODE_URL) { const a = $('source').querySelector('a'); a.href = CODE_URL; a.textContent = CODE_URL.replace('https://', ''); $('source').hidden = false; }
+const q = new URLSearchParams(location.hash.slice(1));
+if (q.get('net') in { mainnet: 1, testnet: 1 }) $('net').value = q.get('net');
+if ([...$('min').options].some((o) => o.value === q.get('min'))) $('min').value = q.get('min');
+if (/^\d+$/.test(q.get('id') || '')) { $('id').value = q.get('id'); $('form').requestSubmit(); }

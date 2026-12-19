@@ -1,0 +1,82 @@
+// The sound for a pause that somebody has picked. Sound makes the tones, Alarm decides when.
+const TUNES = {                                                       // start in seconds, tone in hertz, length in seconds
+  ready: [[0, 660, 0.13], [0.22, 660, 0.13]],                         // a minute before: two short beeps
+  start: [[0, 523, 0.17], [0.2, 659, 0.17], [0.4, 784, 0.5]],         // the pause has started: three rising notes
+  end: [[0, 784, 0.28], [0.34, 392, 0.7]],                            // the pause is over: two falling notes
+};
+
+/** Web Audio, no files. Its clock goes on in a hidden tab, where a browser holds timers back. */
+export class Sound {
+  /** call it inside a click, browsers allow sound only then; false if the browser still refuses */
+  async on() {
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';                                  // else an iPhone in silent mode plays nothing
+    for (let tries = 0; tries < 2 && this.ctx?.state !== 'running'; tries++) {
+      if (!this.ctx || tries) this.ctx = new AudioContext();          // a second one if the first cannot be woken
+      if (this.ctx.state !== 'running') await Promise.race([this.ctx.resume(), new Promise((r) => setTimeout(r, 700))]);
+    }
+    return this.ctx.state === 'running';
+  }
+  /** gives the sound of the phone back, other apps may play again */
+  off() { if (navigator.audioSession) navigator.audioSession.type = 'auto'; }
+  /** plays a tune `inSeconds` from now; the answer can be taken back with cancel() */
+  play(name, inSeconds = 0) {
+    const { ctx } = this, t0 = ctx.currentTime + Math.max(0.05, inSeconds), nodes = [];
+    for (const [at, hertz, length] of TUNES[name]) {
+      const tone = ctx.createOscillator(), level = ctx.createGain(), a = t0 + at, b = a + length;
+      tone.type = 'triangle'; tone.frequency.value = hertz;
+      level.gain.setValueAtTime(0, 0); level.gain.setValueAtTime(0, a); level.gain.linearRampToValueAtTime(0.6, a + 0.01); level.gain.setValueAtTime(0.6, b - 0.05); level.gain.linearRampToValueAtTime(0, b);
+      tone.connect(level).connect(ctx.destination); tone.start(a); tone.stop(b + 0.02); nodes.push(tone);
+    }
+    return { at: t0, cancel() { for (const n of nodes) { n.onended = null; n.disconnect(); } } };
+  }
+  /** waits on the clock of the sound: a silent node that ends */
+  after(seconds) {
+    return new Promise((done) => { const n = this.ctx.createConstantSource(), g = this.ctx.createGain(); g.gain.value = 0; n.connect(g).connect(this.ctx.destination); n.onended = () => { g.disconnect(); done(); }; n.start(); n.stop(this.ctx.currentTime + Math.max(0.01, seconds)); });
+  }
+  get time() { return this.ctx.currentTime; }
+}
+
+/**
+ * Watches one pause. The beeps a minute before and the notes at the end follow the forecast. The start does not: from half a minute before
+ * on the chain is asked again, and the notes come only when it is four rounds past the last own block, as in wait-for-pause.sh.
+ * A forecast can be too early, for example when other validators miss their rounds, and a stop on such a signal would lose a block.
+ *
+ * io: until(round) seconds from now by the last reading, readAgain(), roundAtLeast(), play(name, inSeconds), after(seconds), time(), tell(state)
+ * states: waiting, unsure (the chain does not answer, so no start signal), on, missed, over
+ */
+export const CLEAR = 4, LATE = 60;                                    // rounds after the last own block: from here on it is safe; from here on it is too late
+export class Alarm {
+  constructor(pause, io) { this.pause = pause; this.io = io; this.alive = true; this.plans = {}; this.state = 'waiting'; }
+  stop() { this.alive = false; for (const p of Object.values(this.plans)) p?.cancel(); this.plans = {}; }
+  tell(state) { if (this.alive && state !== this.state) { this.state = state; this.io.tell(state); } }
+  /** keeps one tone on the clock of the sound and moves it when a new reading moves the pause or the computer has slept */
+  plan(name, inSeconds) {
+    if (!this.alive) return;
+    const old = this.plans[name], now = this.io.time();
+    if (old && old.at <= now) return;                                 // it has been played
+    if (old && Math.abs(old.at - now - inSeconds) < 1) return;
+    old?.cancel(); this.plans[name] = inSeconds > 0 ? this.io.play(name, inSeconds) : null;
+  }
+  async run() {
+    const { io, pause: { from, to } } = this;
+    for (let left; this.alive && (left = io.until(from + CLEAR)) > 30;) { this.plan('ready', left - 60); await io.after(Math.min(left - 30, 5)); }
+    this.plan('ready', -1);                                           // still waiting? then the computer has slept, and it is too late for the beeps
+    let sure = await this.read();
+    for (let left; this.alive && io.until(to) > 0;) {
+      if ((left = io.until(from + CLEAR)) > 1.5) { await io.after(Math.min(left - 1, 4)); if (!sure) sure = await this.read(); continue; }
+      let round; try { round = await this.within(4, io.roundAtLeast()); } catch { round = null; }
+      if (!this.alive) return;
+      if (round === null) this.tell('unsure');
+      else if (round > from + LATE) return this.tell('missed');
+      else if (round >= from + CLEAR) { this.plans.start = io.play('start', 0); this.tell('on'); break; }
+      else this.tell('waiting');
+      await io.after(1);
+    }
+    for (let left; this.alive && (left = io.until(to)) > 0;) { this.plan('end', left); await io.after(Math.min(left, 5)); }
+    await io.after(1.5);                                              // the last notes are still playing
+    this.tell('over');
+  }
+  async read() { try { await this.within(10, this.io.readAgain()); if (this.state === 'unsure') this.tell('waiting'); return true; } catch { this.tell('unsure'); return false; } }
+  /** a server that keeps silent must not hold up the watch */
+  within(seconds, answer) { return Promise.race([answer, this.io.after(seconds).then(() => { throw new Error('no answer in time'); })]); }
+}
