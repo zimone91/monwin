@@ -28,8 +28,16 @@ class Element {
   querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
 }
 
-/** A fresh document with every element of index.html that has an id, and the globals page.js needs. Returns what the tests drive. */
-export function browser() {
+// the clock of node itself, before any test moves it
+const REAL_NOW = Date.now;
+/** Puts back the clock of node: after each test, so that no test starts from where the one before it left the clock. */
+export const restore = () => { Date.now = REAL_NOW; };
+
+/**
+ * A fresh document with every element of index.html that has an id, and the globals page.js needs. Returns what the tests drive.
+ * start: the clock of this computer at the beginning, in seconds. A test takes it from its own chain, so the day of the run does not matter.
+ */
+export function browser(start = REAL_NOW() / 1000) {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8'), byId = new Map();
   for (const [, tag, id] of html.matchAll(/<(\w+)[^>]*\bid="(rw-[^"]+)"/g)) byId.set(id, new Element(tag, id));
   const opt = (id, values, chosen) => { const e = byId.get(id); e.options = values.map((value) => ({ value })); e.value = chosen; };
@@ -45,10 +53,10 @@ export function browser() {
   };
   globalThis.history = { replaceState() {} }; globalThis.location = { hash: '' };
   globalThis.setInterval = (f) => { ticks.push(f); return ticks.length; }; globalThis.clearInterval = () => {};
-  let skew = 0; const real = Date.now.bind(Date); Date.now = () => real() + skew * 1000;
+  const zero = performance.now(); let skew = 0; Date.now = () => Math.floor((start + skew) * 1000 + performance.now() - zero);   // this page's own clock
   const $ = (id) => byId.get('rw-' + id);
   return {
-    $, events,
+    $, events, start,
     jump: (seconds) => { skew += seconds; },                          // the clock of this computer moves on, the chain does not
     tick: () => ticks.at(-1)?.(),
     async ask(id, net = 'mainnet') {                                 // types the ID, presses the button and waits for the answer
@@ -58,7 +66,7 @@ export function browser() {
   };
 }
 
-/** The pretend RPC of test/fakerpc.py for one scenario: { urls, by, truth(id, a, b), hits(i), tags(i), times(i), stop() }. use(NETWORKS) points a network at it. */
+/** The pretend RPC of test/fakerpc.py for one scenario: { urls, by, time(), truth(id, a, b), hits(i), tags(i), times(i), stop() }. use(NETWORKS) points a network at it. */
 export async function fakeRpc(scenario) {
   const p = spawn('python3', ['-I', fileURLToPath(new URL('./fakerpc.py', import.meta.url)), JSON.stringify(scenario)], { stdio: ['ignore', 'pipe', 'inherit'] });
   const ports = await new Promise((ok, no) => { p.stdout.on('data', (d) => { const m = String(d).match(/ports ([\d ]+)/); if (m) ok(m[1].trim().split(' ').map(Number)); }); p.on('exit', () => no(new Error('fakerpc.py stopped'))); });
@@ -68,6 +76,7 @@ export async function fakeRpc(scenario) {
     urls, by, stop: () => p.kill(),
     use(NETWORKS, net = 'mainnet') { Object.assign(NETWORKS[net], { rpc: urls, by, rate: 1000 }); },
     round: async (b) => (await (await fetch(`${all[0]}/round?b=${b}`)).json()).round,
+    time: async () => (await (await fetch(`${all[0]}/time`)).json()).time,
     truth: async (id, a, b) => (await (await fetch(`${all[0]}/truth?id=${id}&a=${a}&b=${b}`)).json()).own,
     hits: async (i) => (await (await fetch(`${all[i]}/hits`)).json()).hits,
     rejected: async (i) => (await (await fetch(`${all[i]}/hits`)).json()).rejected,

@@ -135,11 +135,13 @@ test('Л a reading that comes back after its time writes nothing, and one that w
   const a = new Alarm({ from: 1000, to: 2000 }, io); a.state = 'unsure';
   assert.equal(await a.read(), false); assert.equal(a.state, 'unsure', 'a reading that wrote nothing ended the doubt');
 });
-test('6.3 turned off while the chain is asked at the start: no start signal after it', async () => {
-  let give; const played = [], io = { until: (x) => (x - 1004) * 0.3, readAgain: async () => true, roundNow: () => new Promise((ok) => { give = ok; }), after: () => new Promise((ok) => setTimeout(ok, 1)),
+test('6.3 turned off while the chain is asked at the start: no start signal after it', { timeout: 5000 }, async () => {     // fails, not hangs, if the chain is never asked
+  // no clock runs here: the question to the chain stays open until the test answers it, after the stop, so nothing races the stop
+  let give, asked; const reached = new Promise((ok) => { asked = ok; }), played = [];
+  const io = { until: (x) => (x - 1004) * 0.3, readAgain: async () => true, roundNow: () => { asked(); return new Promise((ok) => { give = ok; }); }, after: () => new Promise(() => {}),
     play: (n) => { played.push(n); return { at: 0, cancel() {} }; }, time: () => 0, tell() {} };
-  const a = new Alarm({ from: 1000, to: 2000 }, io); a.run(); await new Promise((ok) => setTimeout(ok, 30));
-  a.stop(); give?.({ low: 1005, high: 1005 }); await new Promise((ok) => setTimeout(ok, 30));
+  const a = new Alarm({ from: 1000, to: 2000 }, io); a.run(); await reached;
+  a.stop(); give({ low: 1005, high: 1005 }); await new Promise((ok) => setImmediate(ok));          // every step that the answer starts is done by then
   assert.ok(!played.includes('start'), JSON.stringify(played));
 });
 test('6.1 a reading that comes back late, or older than the one held, is not written', async () => {

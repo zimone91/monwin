@@ -15,9 +15,9 @@ order), dead (HTTP 500), drip (sends its answers one byte a second), bad_slots (
 the epoch it gives rounds from k rounds after the true ones on, each led by the true author of its block), no_jsonrpc (answers without
 "jsonrpc": "2.0"). Default: two good servers. A trap server is not given to the programs.
 
-GET /truth?id=&a=&b= on any port gives the own rounds in [a, b) of the true chain, GET /round?b= the true round of block b,
-GET /hits how many requests a server got, how many batches it refused, the blocks its reads of the epoch, the lists and the stakes asked
-for, and times: [[seconds, calls, User-Agent]] for every request."""
+GET /truth?id=&a=&b= on any port gives the own rounds in [a, b) of the true chain, GET /round?b= the true round of block b, GET /time the
+time written in the newest block of the true chain, GET /hits how many requests a server got, how many batches it refused, the blocks its
+reads of the epoch, the lists and the stakes asked for, and times: [[seconds, calls, User-Agent]] for every request."""
 import bisect, functools, http.server, json, os, re, sys, threading, time, urllib.parse
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(HERE))
 import pauses                                                 # draw() of this repository, checked against the network by the tests
@@ -37,6 +37,7 @@ NOW, NEXT = Set(SC.get("now", {})), Set(SC.get("next", {}))
 EPOCH, TIP, PACE = SC["epoch"], SC["tip"], SC.get("round_seconds", 0.3)
 SEG = sorted(SC["offsets"]); BORDER = EPOCH * 50000 - 1
 def round_of(b): return b + SEG[bisect.bisect_right([s[0] for s in SEG], b) - 1][1]
+def time_of(b): return 1797600000 + int(round_of(b) * PACE) - 39000000   # seconds, as in the header of block b
 START = round_of(BORDER) + 5000                               # the first round of the next epoch
 def known(b): return b >= BORDER                                # the stakes of the next epoch are fixed from this block on
 def true_leader(r): return (NEXT if r >= START and TIP > BORDER else NOW).leader(r)
@@ -80,7 +81,7 @@ class Server:
         if m == "eth_getBlockByNumber":
             b = self.block(p[0])
             if b is None: return None
-            out = {"number": hex(b), "timestamp": hex(1797600000 + int(round_of(b) * PACE) - 39000000)}
+            out = {"number": hex(b), "timestamp": hex(time_of(b))}
             reach = self.c.get("slots", 1500)
             if reach is None or b >= self.height() - reach: out["slotNumber"] = hex(round_of(b))
             wrong = {**(far_rounds(self.c["far"]) if "far" in self.c else {}), **{int(k): v for k, v in self.c.get("bad_slots", {}).items()}}
@@ -131,6 +132,7 @@ def handler(srv):
             u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
             if u.path == "/hits": return self.reply({"hits": srv.hits, "rejected": srv.rejected, "tags": sorted(srv.tags), "times": srv.times})
             if u.path == "/round": return self.reply({"round": round_of(int(q["b"][0]))})
+            if u.path == "/time": return self.reply({"time": time_of(TIP)})
             i, a, b = int(q["id"][0]), int(q["a"][0]), int(q["b"][0])
             self.reply({"own": [r for r in range(a, b) if true_leader(r) == i], "start": START, "border_round": round_of(BORDER)})
     return H

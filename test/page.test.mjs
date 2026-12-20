@@ -1,15 +1,16 @@
 // node --test        page.js itself, in the pretend browser of dom.mjs and against the pretend RPC of fakerpc.py. Needs python3.
-import { test } from 'node:test';
+import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { browser, fakeRpc, PLAIN } from './dom.mjs';
+import { browser, fakeRpc, restore, PLAIN } from './dom.mjs';
 import { NETWORKS } from '../chain.js';
 
 let n = 0;
+afterEach(restore);
 async function page(scenario) {                                     // a fresh page.js on a fresh document, reading the pretend chain
   const rpc = await fakeRpc(scenario); rpc.use(NETWORKS);
-  const b = browser(); await import(`../page.js?page=${++n}`);
+  const b = browser((await rpc.time()) + 1); await import(`../page.js?page=${++n}`);       // the clock: a second after the newest block
   return { ...b, rpc };
 }
 const settle = () => new Promise((r) => setTimeout(r, 50));
@@ -127,7 +128,7 @@ test('6.2 a new reading of the chain that moves the picked pause: its sound goes
 });
 
 test('8.2 the version from the list of the Foundation is shown only while the list is fresh, also on a page that stays open', async () => {
-  const p = await page(PLAIN), real = globalThis.fetch, at = 1798069800 - 1790;     // 1790 s before the time of the block that the page reads: just fresh
+  const p = await page(PLAIN), real = globalThis.fetch, at = p.start - 1780;       // 1780 s before the clock of the page: just fresh
   globalThis.fetch = (url, o) => (String(url).endsWith('validators-mainnet.json') ? Promise.resolve(new Response(JSON.stringify({ at, expected: '0.17.1', validators: { 109: ['Example node', true] } }))) : real(url, o));
   try {
     await p.ask(109); assert.match(p.$('facts').textContent, /Runs 0\.17\.1/);
@@ -239,11 +240,11 @@ test('О the command line lists the pauses that the page puts into its command',
 });
 
 test('Н the list of names proves nothing by what it lacks, and a version from the future is not shown', async () => {
-  const p = await page(PLAIN), real = globalThis.fetch; let at = 1798069800 - 60;
+  const p = await page(PLAIN), real = globalThis.fetch; let at = p.start - 60;
   globalThis.fetch = (url, o) => (String(url).endsWith('validators-mainnet.json') ? Promise.resolve(new Response(JSON.stringify({ at, expected: '0.17.1', validators: { 109: ['Example node', true] } }))) : real(url, o));
   try {
     await p.ask(999); assert.match(p.$('state').textContent, /not in the active set/); assert.doesNotMatch(p.$('state').textContent, /Foundation/, p.$('state').textContent);
     await p.ask(109); assert.match(p.$('facts').textContent, /Runs 0\.17\.1/);
-    at = 1798069800 + 600; await p.ask(109); assert.doesNotMatch(p.$('facts').textContent, /Runs 0\.17\.1/, 'a list from ten minutes ahead speaks for the node');
+    at = p.start + 600; await p.ask(109); assert.doesNotMatch(p.$('facts').textContent, /Runs 0\.17\.1/, 'a list from ten minutes ahead speaks for the node');
   } finally { globalThis.fetch = real; p.rpc.stop(); }
 });
