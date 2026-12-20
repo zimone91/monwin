@@ -13,6 +13,7 @@ const TITLE = document.title, NOTHING = $('code').textContent;
 // failed: why the last new reading failed, or false; busy: a new reading runs in the background
 let asked = null, shown = null, at = 0, tried = 0, run = 0, timer = 0, longest = false, failed = false, busy = false;
 let picked = null, alarm = null, sound = null, tipped = null, beats = 0, picks = 0;           // run and picks count the loads and the picks: only the last one counts
+let tune = null;                                                      // the two beeps that say a pick took: they go with the pick
 let book = null;                                                      // names and versions of all validators, written by validators.py
 let copied = 0;                                                       // the timer that puts "Copy" back on the button
 let asking = null;                                                    // the AbortController of the reading on its way, to call it off
@@ -140,8 +141,8 @@ function tick() {
   // one new reading at a time: another one only when it has come back, or is lost. A lost one is a failed one: its command goes too.
   if (busy && now() - tried > STUCK) { run++; asking?.abort(); asking = null; busy = false; fail(`it did not come back in ${STUCK / 60} minutes.`); }
   if (now() - at > FRESH && now() - tried > (busy ? STUCK : 60) && (picked || !document.hidden) && !(picked && Math.abs(until(picked.from)) < 45)) load(true);
+  if (picked && sound.ctx.state !== 'running') return paused();     // also when the browser said nothing about it
   if (picked && until(picked.to) <= 0 && alarm.state === 'missed') return drop();
-  if (picked && sound.ctx.state !== 'running') sound.ctx.resume().catch(() => {});
   for (const tr of $('rows').children) { const left = until(Number(tr.dataset.from) + CLEAR); if (left <= 0) return draw(); tr.children[2].textContent = span(left); }
   for (const b of $('strip').querySelectorAll('button')) place(b);
   card(); tip(); who();                                              // the version is shown only while the list is fresh
@@ -162,14 +163,24 @@ async function pick(from) {
   if (q !== asked || !shown?.pauses.some((x) => same(x, p)) || isOn(p) || failed) { drop(); return say('The answer changed while the sound was turned on. Pick the pause again.', true); }
   const lost = () => { if (picked) { drop(); say('The browser stopped the sound, so the pause is no longer picked. Pick it again, or rely on the script on the node.', true); } };
   try {
-    say(''); picked = { from: p.from, to: p.to }; sound.play('ready'); setWait((ms) => sound.after(ms / 1000));
+    say(''); picked = { from: p.from, to: p.to }; tune = sound.play('ready'); setWait((ms) => sound.after(ms / 1000));
+    sound.ctx.onstatechange = () => { if (picked && sound.ctx.state !== 'running') paused(); };
     // a new reading goes into the answer only while this watch is still on and the answer is the one it was read for
     const me = alarm = new Alarm(picked, { until, readAgain: async () => { const r = shown, s = await readAgain(r); if (!s || alarm !== me || !me.alive || r !== shown) return false; Object.assign(r, s); return true; }, roundNow: () => roundNow(shown), play: (n, s) => { const tone = sound.play(n, s); if (n === 'start') note(n); return tone; }, after: (s) => sound.after(s), time: () => sound.time, tell: (state) => { note(state); if (state === 'over') { drop(); say('The pause you picked is over.'); } else card(); } });
     alarm.run().catch(lost); note('picked'); draw();
     for (const mine = ++beats; picked && mine === beats;) { await sound.after(1); if (mine === beats) tick(); }  // a hidden tab gets its seconds from the clock of the sound
   } catch { lost(); }
 }
-function drop(quiet) { picks++; alarm?.stop(); sound?.off(); picked = alarm = null; beats++; setWait(null); document.title = TITLE; note('dropped'); if (shown && !quiet) draw(); }   // picks: a pick still on its way does not come back
+/**
+ * The browser stopped the clock of the sound (suspended, interrupted): a tone planned on it would come when the clock goes on again, maybe
+ * after the pause is over. So the pick goes with every tone it planned, and the page says so. Nothing tries to start the clock again.
+ */
+function paused() {
+  if (!picked) return;
+  drop(true); try { draw(); } catch {}
+  say('The browser paused the sound, so the pause is no longer picked. Pick it again, or rely on the script on the node.', true);
+}
+function drop(quiet) { picks++; tune?.cancel(); tune = null; alarm?.stop(); sound?.off(); picked = alarm = null; beats++; setWait(null); document.title = TITLE; note('dropped'); if (shown && !quiet) draw(); }   // picks: a pick still on its way does not come back
 const note = (what) => document.dispatchEvent(new CustomEvent('monwin', { detail: { what, pause: picked, at: now() } }));                  // for tests, and for whoever wants to build on it
 
 // ---- asking the chain

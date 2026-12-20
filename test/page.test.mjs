@@ -84,16 +84,23 @@ test('when copying or the sound fails, the page says so (Codex 8.3)', async () =
 
 /**
  * Web Audio that turns on when wake() is called (at once with on: true). Its clock runs in real time, as a browser's does: while a pause
- * is picked the page waits on it, also between requests to the RPC. Its timers do not hold the test up at the end.
+ * is picked the page waits on it, also between requests to the RPC. Its timers do not hold the test up at the end. tones: every tone
+ * made, with the time it starts at (at) and whether it was cut off from the output (cut). suspend() stops the sound as a browser does,
+ * and says so through onstatechange.
  */
 function audio(on) {
-  const t0 = performance.now(), clock = () => (performance.now() - t0) / 1000;
-  const node = () => ({ type: '', frequency: { value: 0 }, gain: { value: 0, setValueAtTime() {}, linearRampToValueAtTime() {} }, onended: null,
-    connect(x) { return x ?? this; }, disconnect() {}, start() {}, stop(at) { setTimeout(() => this.onended?.(), Math.max(0, (at - clock()) * 1000)).unref(); } });
-  const box = { wake: () => {} };
-  box.Context = class { state = on ? 'running' : 'suspended'; destination = {}; constructor() { box.last = this; } get currentTime() { return clock(); }
+  const t0 = performance.now(), clock = () => (performance.now() - t0) / 1000, tones = [];
+  const node = (tone) => {
+    const n = { type: '', frequency: { value: 0 }, gain: { value: 0, setValueAtTime() {}, linearRampToValueAtTime() {} }, onended: null, at: null, cut: false,
+      connect(x) { return x ?? this; }, disconnect() { this.cut = true; }, start(at) { this.at = at ?? clock(); }, stop(at) { setTimeout(() => this.onended?.(), Math.max(0, (at - clock()) * 1000)).unref(); } };
+    if (tone) tones.push(n);
+    return n;
+  };
+  const box = { wake: () => {}, tones, clock };
+  box.Context = class { state = on ? 'running' : 'suspended'; onstatechange = null; destination = {}; constructor() { box.last = this; } get currentTime() { return clock(); }
     resume() { return new Promise((ok) => { box.wake = () => { this.state = 'running'; ok(); }; }); }
-    createOscillator() { return node(); } createGain() { return node(); } createConstantSource() { return node(); } };
+    suspend() { this.state = 'suspended'; this.onstatechange?.(); return Promise.resolve(); }
+    createOscillator() { return node(true); } createGain() { return node(); } createConstantSource() { return node(); } };
   return box;
 }
 const picked = (p) => p.$('rows').querySelectorAll('tr').filter((tr) => tr.className === 'rw-picked').length;
@@ -408,5 +415,72 @@ test('r4 2.1 the asked ID with a space, or any field the browser does not accept
       assert.equal(p.$('out').hidden, true, what); assert.equal(p.$('copy').hidden, true, what);
       assert.doesNotMatch(p.$('code').textContent, /PAUSES=/, `${what}: ${p.$('code').textContent}`); assert.ok(p.events.some((e) => e.what === 'dropped'), `${what}: the pick stayed`);
     }
+  } finally { globalThis.AudioContext = before; p.rpc.stop(); p.$('off').dispatch('click'); }
+});
+
+// ---- the fourth review: 2.2, and the two checks of a pick before and after the sound is turned on (1.1, № 3)
+const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+test('r4 2.2 the browser pauses the sound while a pause is picked: the pick goes with every tone it planned, the beeps of the pick too, and nothing turns the sound on again', async () => {
+  const p = await page(PLAIN), sound = audio(true), before = globalThis.AudioContext;
+  globalThis.AudioContext = sound.Context;
+  try {
+    await p.ask(109); p.events.length = 0; pickRow(p, p.$('rows').querySelectorAll('tr').at(-1)); await flush();
+    assert.ok(p.events.some((e) => e.what === 'picked'), 'the pick did not take');
+    const now = sound.clock(), ahead = sound.tones.filter((t) => t.at > now);
+    assert.ok(ahead.length >= 2, `no tone planned ahead: ${sound.tones.length} tones`);      // the beeps of the pick, 50 ms on, and those a minute before
+    sound.last.suspend();
+    assert.ok(p.events.some((e) => e.what === 'dropped'), 'the pick stayed'); assert.equal(picked(p), 0);
+    assert.deepEqual(ahead.filter((t) => !t.cut).map((t) => t.at), [], 'tones planned before the pause of the sound are still on');
+    assert.match(p.$('state').textContent, /paused the sound/, p.$('state').textContent);
+    const made = sound.tones.length; sound.last.state = 'running'; p.jump(30); p.tick(); await settle();
+    assert.equal(sound.tones.length, made, 'a tone was made after the pick went'); assert.ok(!p.events.slice(-1).some((e) => e.what === 'picked'));
+  } finally { globalThis.AudioContext = before; p.rpc.stop(); p.$('off').dispatch('click'); }
+});
+
+test('r4 2.2 the sound stops without a word from the browser: the next tick drops the pick and says why', async () => {
+  const p = await page(PLAIN), sound = audio(true), before = globalThis.AudioContext;
+  globalThis.AudioContext = sound.Context;
+  try {
+    await p.ask(109); p.events.length = 0; pickRow(p, p.$('rows').querySelectorAll('tr').at(-1)); await flush();
+    assert.ok(p.events.some((e) => e.what === 'picked'), 'the pick did not take');
+    sound.last.state = 'interrupted'; p.tick();
+    assert.ok(p.events.some((e) => e.what === 'dropped'), 'the pick stayed'); assert.match(p.$('state').textContent, /paused the sound/);
+  } finally { globalThis.AudioContext = before; p.rpc.stop(); p.$('off').dispatch('click'); }
+});
+
+test('r4 2.2 Off right after Pick: the two beeps of the pick go too', async () => {
+  const p = await page(PLAIN), sound = audio(true), before = globalThis.AudioContext;
+  globalThis.AudioContext = sound.Context;
+  try {
+    await p.ask(109); pickRow(p, p.$('rows').querySelectorAll('tr').at(-1)); await flush();
+    const now = sound.clock(), ahead = sound.tones.filter((t) => t.at > now); assert.ok(ahead.length >= 2, 'the beeps of the pick are not ahead');
+    p.$('off').dispatch('click');
+    assert.deepEqual(ahead.filter((t) => !t.cut).map((t) => t.at), [], 'a tone of the pick is still on after Off');
+  } finally { globalThis.AudioContext = before; p.rpc.stop(); }
+});
+
+test('r4 № 3 a pick while the last reading failed is refused, and the sound is not asked for', async () => {
+  const p = await page(PLAIN), sound = audio(true), before = globalThis.AudioContext;
+  globalThis.AudioContext = sound.Context;
+  try {
+    await p.ask(109); p.rpc.stop(); p.jump(400); p.tick();         // the servers are gone, and a new reading begins
+    for (let i = 0; i < 200 && !/failed/.test(p.$('state').textContent); i++) await settle();
+    p.events.length = 0; pickRow(p, p.$('rows').querySelectorAll('tr').at(-1)); await flush();
+    assert.ok(!p.events.some((e) => e.what === 'picked'), 'a pick took after a failed reading'); assert.equal(sound.last, undefined, 'the sound was asked for');
+    assert.match(p.$('state').textContent, /can be picked only when a reading succeeds again/, p.$('state').textContent);
+  } finally { globalThis.AudioContext = before; p.rpc.stop(); }
+});
+
+test('r4 № 3 a reading that fails while the browser turns the sound on: the pick does not take', async () => {
+  const p = await page(PLAIN), sound = audio(false), before = globalThis.AudioContext;
+  globalThis.AudioContext = sound.Context;
+  try {
+    await p.ask(109); p.rpc.stop(); p.jump(400); p.tick();         // a new reading that will not come back
+    p.events.length = 0; pickRow(p, p.$('rows').querySelectorAll('tr').at(-1)); await flush();       // the pick waits for the sound
+    p.jump(200); p.tick();                                          // the reading is lost: it counts as failed
+    assert.match(p.$('state').textContent, /failed/, p.$('state').textContent);
+    sound.wake(); for (let i = 0; i < 10; i++) await settle();
+    assert.ok(!p.events.some((e) => e.what === 'picked'), 'the pick took after the reading failed');
+    assert.match(p.$('state').textContent, /changed while the sound was turned on/, p.$('state').textContent);
   } finally { globalThis.AudioContext = before; p.rpc.stop(); p.$('off').dispatch('click'); }
 });
