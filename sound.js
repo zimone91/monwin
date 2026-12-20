@@ -11,7 +11,7 @@ export class Sound {
   async on() {
     if (navigator.audioSession) navigator.audioSession.type = 'playback';                                  // else an iPhone in silent mode plays nothing
     for (let tries = 0; tries < 2 && this.ctx?.state !== 'running'; tries++) {
-      if (!this.ctx || tries) this.ctx = new AudioContext();          // a second one if the first cannot be woken
+      if (!this.ctx || tries) { this.ctx?.close?.().catch(() => {}); this.ctx = new AudioContext(); }   // a second one if the first cannot be woken
       if (this.ctx.state !== 'running') await Promise.race([this.ctx.resume(), new Promise((r) => setTimeout(r, 700))]);
     }
     return this.ctx.state === 'running';
@@ -41,8 +41,8 @@ export class Sound {
  * on the chain is asked again, and the notes come only when it is four rounds past the last own block, as in wait-for-pause.sh.
  * A forecast can be too early, for example when other validators miss their rounds, and a stop on such a signal would lose a block.
  *
- * io: until(round) seconds from now by the last reading, readAgain(), roundAtLeast(), play(name, inSeconds), after(seconds), time(), tell(state)
- * states: waiting, unsure (the chain does not answer, so no start signal), on, missed, over
+ * io: until(round) seconds from now by the last reading, readAgain(), roundNow(), play(name, inSeconds), after(seconds), time(), tell(state)
+ * states: waiting, unsure (the chain does not tell the round now, so no start signal), on, missed, over
  */
 export const CLEAR = 4, LATE = 60, LEFT = 20;                         // rounds after the last own block: from here on it is safe; from here on it is too late;
                                                                       // rounds of the pause that have to be left for the start signal
@@ -65,12 +65,13 @@ export class Alarm {
     let sure = await this.read();
     for (let left; this.alive && io.until(to) > 0;) {
       if ((left = io.until(from + CLEAR)) > 1.5) { const slept = await this.nap(Math.min(left - 1, 4)); if (!sure || slept) sure = await this.read(); continue; }
-      let round; try { round = await this.within(4, io.roundAtLeast()); } catch { round = null; }
+      let round; try { round = await this.within(4, io.roundNow()); } catch { round = null; }
       if (!this.alive) return;
-      // everything is judged again after the wait: the answer may have come late, and the pause may be over meanwhile
+      // everything is judged again after the wait: the answer may have come late, and the pause may be over meanwhile. The later of the
+      // two servers says whether it is too late, the earlier one whether our block is out
       if (round === null) this.tell('unsure');
-      else if (round > from + LATE || round >= to - LEFT || io.until(to) <= 0) return this.tell('missed');
-      else if (round >= from + CLEAR) { this.plans.start = io.play('start', 0); this.tell('on'); break; }
+      else if (round.high > from + LATE || round.high >= to - LEFT || io.until(to) <= 0) return this.tell('missed');
+      else if (round.low >= from + CLEAR) { this.plans.start = io.play('start', 0); this.tell('on'); break; }
       else this.tell('waiting');
       if (await this.nap(1)) sure = await this.read();
     }
@@ -78,7 +79,12 @@ export class Alarm {
     await io.after(1.5);                                              // the last notes are still playing
     this.tell('over');
   }
-  async read() { try { await this.within(10, this.io.readAgain()); if (this.state === 'unsure') this.tell('waiting'); return true; } catch { this.tell('unsure'); return false; } }
+  /** true when a new reading was written; one that came back without writing changes nothing, not even a doubt */
+  async read() {
+    let ok; try { ok = await this.within(10, this.io.readAgain()); } catch { this.tell('unsure'); return false; }
+    if (ok && this.state === 'unsure') this.tell('waiting');
+    return ok;
+  }
   /** waits on the clock of the sound; true when the computer has slept meanwhile: the forecast ran on, and the sound did not */
   async nap(seconds) {
     const { io, pause: { to } } = this, u = io.until(to), t = io.time();

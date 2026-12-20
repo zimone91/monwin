@@ -267,22 +267,24 @@ export async function findPauses(network, id, say = () => {}) {
 
 /**
  * Reads the round again for an answer of findPauses and puts the new times into it. One server, two requests; the pauses stay as they
- * are. Only the latest of these readings is written, and never one older than what the answer holds: false when it was not written.
+ * are. Only the latest of these readings is written, never one older than what the answer holds, and none that comes back after
+ * `seconds`: false when it was not written.
  */
-export async function readAgain(r) {
-  const mine = r.reads = (r.reads ?? 0) + 1;
+export async function readAgain(r, seconds = 10) {
+  const mine = r.reads = (r.reads ?? 0) + 1, until = Date.now() + seconds * 1000;
   const { latest, seenAt } = await r.chain.height(true), head = latest - BEHIND, win = await r.chain.blocks(head - LOOK + 1, head, true);
   check(win, r.fits);
-  if (mine !== r.reads || head < r.head) return false;
+  if (mine !== r.reads || head < r.head || Date.now() > until) return false;
   Object.assign(r, { head, round: win.at(-1).slot, headTime: win.at(-1).t, tip: win.at(-1).slot + (latest - head), seenAt });
   return true;
 }
 /**
- * The round that the network has reached at least: the round of the newest block, the smaller one of two servers, so that one server
- * that runs ahead cannot bring a signal early. A server that gives no round counts with the offset of the last reading, taken before
- * the wait, so that a reading in between cannot mix two of them.
+ * The round that the network has reached, from the newest block of each of the two servers: { low, high }. The lower one says whether
+ * our block is out, the higher one whether it is too late, so one server alone decides neither. null when a server gives no round for
+ * its newest block or the two are more than LAG blocks apart: then nothing can be told.
  */
-export async function roundAtLeast(r) {
-  const offset = r.round - r.head, tops = await r.chain.newest();
-  return Math.min(...tops.map((x) => x.slot ?? x.b + offset));
+export async function roundNow(r) {
+  const tops = await r.chain.newest();
+  if (tops.some((x) => x.slot === null) || Math.abs(tops[0].b - tops[1].b) > LAG) return null;
+  return { low: Math.min(tops[0].slot, tops[1].slot), high: Math.max(tops[0].slot, tops[1].slot) };
 }

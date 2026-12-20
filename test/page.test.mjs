@@ -1,6 +1,7 @@
 // node --test        page.js itself, in the pretend browser of dom.mjs and against the pretend RPC of fakerpc.py. Needs python3.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { browser, fakeRpc, PLAIN } from './dom.mjs';
 import { NETWORKS } from '../chain.js';
 
@@ -44,8 +45,10 @@ test('without a picked pause the page does not show one as on by the clock alone
     await p.ask(109);
     const [a] = p.$('rows').children[0].children[4].textContent.split('-').map(Number);
     p.jump((a + 4 - (PLAIN.tip + 160990)) * 0.3 + 2);              // the clock passes the start of the pause, the chain does not move
-    p.tick();
+    document.hidden = true; p.tick();                                // a tab in the background: no new reading that would outlive this test
     assert.doesNotMatch(p.$('next').className, /rw-on/); assert.doesNotMatch(p.$('what').textContent, /^A pause is on/, p.$('what').textContent);
+    const bar = p.$('strip').querySelectorAll('button').find((b) => b.pause?.from === a);      // Л: the strip says it is the forecast too
+    assert.match(bar.getAttribute('aria-label'), /by the forecast/, bar.getAttribute('aria-label'));
   } finally { p.rpc.stop(); }
 });
 
@@ -86,7 +89,7 @@ function audio(on) {
   const node = () => ({ type: '', frequency: { value: 0 }, gain: { value: 0, setValueAtTime() {}, linearRampToValueAtTime() {} }, onended: null,
     connect(x) { return x ?? this; }, disconnect() {}, start() {}, stop(at) { setTimeout(() => this.onended?.(), Math.max(0, (at - clock()) * 1000)).unref(); } });
   const box = { wake: () => {} };
-  box.Context = class { state = on ? 'running' : 'suspended'; destination = {}; get currentTime() { return clock(); }
+  box.Context = class { state = on ? 'running' : 'suspended'; destination = {}; constructor() { box.last = this; } get currentTime() { return clock(); }
     resume() { return new Promise((ok) => { box.wake = () => { this.state = 'running'; ok(); }; }); }
     createOscillator() { return node(); } createGain() { return node(); } createConstantSource() { return node(); } };
   return box;
@@ -104,7 +107,7 @@ test('6.2 a pick that waits for the sound while another validator is asked: it d
     sound.wake(); await second; await settle();
     assert.ok(!p.events.some((e) => e.what === 'picked'), 'the pick for the old answer stayed');
     assert.equal(picked(p), 0); assert.deepEqual(errors.map(String), []);
-  } finally { globalThis.AudioContext = before; process.off('unhandledRejection', seen); p.rpc.stop(); }
+  } finally { globalThis.AudioContext = before; process.off('unhandledRejection', seen); p.rpc.stop(); p.$('off').dispatch('click'); }
 });
 
 test('6.2 a new reading of the chain that moves the picked pause: its sound goes off, and the page says so', async () => {
@@ -119,7 +122,7 @@ test('6.2 a new reading of the chain that moves the picked pause: its sound goes
     for (let i = 0; i < 600 && !p.events.some((e) => e.what === 'dropped'); i++) await settle();
     assert.ok(p.events.some((e) => e.what === 'dropped'), 'the sound stayed on for a pause that is no longer there');
     assert.match(p.$('state').textContent, /moved the pause you picked/); assert.equal(picked(p), 0); assert.deepEqual(errors.map(String), []);
-  } finally { globalThis.AudioContext = before; process.off('unhandledRejection', seen); p.rpc.stop(); other.stop(); }
+  } finally { globalThis.AudioContext = before; process.off('unhandledRejection', seen); p.rpc.stop(); other.stop(); p.$('off').dispatch('click'); }
 });
 
 test('8.2 the version from the list of the Foundation is shown only while the list is fresh, also on a page that stays open', async () => {
@@ -130,4 +133,95 @@ test('8.2 the version from the list of the Foundation is shown only while the li
     document.hidden = true; p.jump(20); p.tick();                      // a tab in the background: no new reading, no pause begins, but the list grows old
     assert.doesNotMatch(p.$('facts').textContent, /Runs 0\.17\.1/, 'a list of half an hour ago still speaks for the node');
   } finally { globalThis.fetch = real; p.rpc.stop(); }
+});
+
+// ---- the second review of the fixes (Codex, 20 December): В, Д, Л, И, and the gaps of 2.1, 3.2 and 8.4
+const settled = async (p, what) => { for (let i = 0; i < 600 && !p.events.some((e) => e.what === what); i++) await settle(); };
+
+test('В a new reading in which the servers disagree: the pick, its sound and the command go, and the page says why', async () => {
+  const p = await page(PLAIN), sound = audio(true), before = globalThis.AudioContext, errors = [], seen = (e) => errors.push(e);
+  const split = await fakeRpc({ ...PLAIN, servers: [{}, { by: 'other', tamper: { 109: '-7000000000000000000000000', 104: '7000000000000000000000000' } }] });
+  globalThis.AudioContext = sound.Context; process.on('unhandledRejection', seen);
+  try {
+    await p.ask(109); pickRow(p, p.$('rows').querySelectorAll('tr').at(-1)); await settle(); assert.equal(picked(p), 1, 'the pick did not take');
+    split.use(NETWORKS); p.jump(400); p.tick(); await settled(p, 'dropped');
+    assert.ok(p.events.some((e) => e.what === 'dropped'), 'the pick and its sound stayed');
+    assert.doesNotMatch(p.$('code').textContent, /PAUSES=/, p.$('code').textContent); assert.equal(p.$('copy').hidden, true);
+    assert.match(p.$('state').textContent, /disagree/, p.$('state').textContent); assert.deepEqual(errors.map(String), []);
+  } finally { globalThis.AudioContext = before; process.off('unhandledRejection', seen); p.rpc.stop(); split.stop(); p.$('off').dispatch('click'); }
+});
+
+test('Д an answer that is gone takes the command and the pick with it: not in the set at a new reading, a wrong ID after a pick', async () => {
+  const stake = JSON.parse(readFileSync(new URL('./fixtures.json', import.meta.url))).epochs[0].validators.find((v) => v[0] === 109)[2];
+  const p = await page(PLAIN), sound = audio(true), before = globalThis.AudioContext, gone = await fakeRpc({ ...PLAIN, servers: [{ tamper: { 109: '-' + stake } }, { by: 'other', tamper: { 109: '-' + stake } }] });
+  globalThis.AudioContext = sound.Context;
+  try {
+    await p.ask(109); pickRow(p, p.$('rows').querySelectorAll('tr').at(-1)); await settle();
+    gone.use(NETWORKS); p.jump(400); p.tick();
+    for (let i = 0; i < 600 && !/not in the active set/.test(p.$('state').textContent); i++) await settle();
+    assert.match(p.$('state').textContent, /not in the active set/, p.$('state').textContent);
+    assert.doesNotMatch(p.$('code').textContent, /PAUSES=/, p.$('code').textContent); assert.equal(p.$('copy').hidden, true);
+    p.rpc.use(NETWORKS); p.events.length = 0; await p.ask(109); pickRow(p, p.$('rows').querySelectorAll('tr').at(-1)); await settle(); assert.equal(picked(p), 1);
+    await p.ask('1111111111');                                       // a wrong ID while a pause is picked
+    assert.match(p.$('state').textContent, /whole number/); assert.ok(p.events.some((e) => e.what === 'dropped'), 'the pick stayed');
+    assert.doesNotMatch(p.$('code').textContent, /PAUSES=/, p.$('code').textContent); assert.equal(p.$('copy').hidden, true);
+  } finally { globalThis.AudioContext = before; p.rpc.stop(); gone.stop(); p.$('off').dispatch('click'); }
+});
+
+test('Л a pick that is turned off while the browser turns the sound on does not come back', async () => {
+  const p = await page(PLAIN), sound = audio(true), before = globalThis.AudioContext;
+  globalThis.AudioContext = sound.Context;
+  try {
+    await p.ask(109); pickRow(p, p.$('rows').querySelectorAll('tr').at(-1)); await settle(); assert.equal(picked(p), 1);
+    sound.last.state = 'suspended';                                  // the browser has stopped the sound: the next pick has to wake it
+    pickRow(p, p.$('rows').querySelectorAll('tr').at(-2)); await settle();
+    p.$('off').dispatch('click');                                    // turned off while the browser is still at it
+    await new Promise((ok) => setTimeout(ok, 900)); await settle();
+    assert.equal(picked(p), 0, 'the pick came back'); assert.equal(p.events.at(-1).what, 'dropped', p.events.map((e) => e.what).join(','));
+  } finally { globalThis.AudioContext = before; p.rpc.stop(); p.$('off').dispatch('click'); }
+});
+
+test('Л a sound that fails after the browser turned it on: the pick goes, and the page says so', async () => {
+  const p = await page(PLAIN), before = globalThis.AudioContext, errors = [], seen = (e) => errors.push(e), no = () => { throw new Error('no sound'); };
+  globalThis.AudioContext = class { state = 'running'; currentTime = 0; destination = {}; createOscillator = no; createGain = no; createConstantSource = no; close() { return Promise.resolve(); } };
+  process.on('unhandledRejection', seen);
+  try {
+    await p.ask(109); pickRow(p, p.$('rows').querySelectorAll('tr').at(-1)); await settle(); p.tick(); await settle();
+    assert.equal(picked(p), 0); assert.match(p.$('state').textContent, /sound/, p.$('state').textContent); assert.deepEqual(errors.map(String), []);
+  } finally { globalThis.AudioContext = before; process.off('unhandledRejection', seen); p.rpc.stop(); p.$('off').dispatch('click'); }
+});
+
+test('И one reading of the chain at a time: a slow one is not begun again every minute, a stuck one is after three', async () => {
+  const p = await page(PLAIN), real = globalThis.fetch; let calls = 0;
+  try {
+    await p.ask(109);
+    globalThis.fetch = (url, o) => (String(url).startsWith('http://127.0.0.1') ? (calls++, new Promise(() => {})) : real(url, o));   // the servers go silent
+    p.jump(400); p.tick(); await settle(); const first = calls; assert.ok(first > 0, 'no new reading began');
+    p.jump(61); p.tick(); await settle(); assert.equal(calls, first, 'a second reading began while the first one still ran');
+    p.jump(130); p.tick(); await settle(); assert.ok(calls > first, 'a stuck reading held the page up for good');
+  } finally { globalThis.fetch = real; p.rpc.stop(); }
+});
+
+test('2.1 a picked pause shorter than the chosen length: no command for it', async () => {
+  const p = await page(PLAIN), sound = audio(true), before = globalThis.AudioContext;
+  globalThis.AudioContext = sound.Context;
+  try {
+    await p.ask(97);                                                // no pause of 4 minutes for it: the rows show the longest ones
+    pickRow(p, p.$('rows').querySelectorAll('tr')[0]); await settle(); assert.equal(picked(p), 1);
+    assert.doesNotMatch(p.$('code').textContent, /PAUSES=/, p.$('code').textContent); assert.match(p.$('code').textContent, /shorter than 4 minutes/);
+  } finally { globalThis.AudioContext = before; p.rpc.stop(); p.$('off').dispatch('click'); }
+});
+
+test('3.2 the file of names is not taken from a redirect', async () => {
+  const p = await page(PLAIN), real = globalThis.fetch, asked = [];
+  globalThis.fetch = (url, o) => { if (String(url).endsWith('validators-mainnet.json')) asked.push(o?.redirect); return real(url, o); };
+  try { await p.ask(109); assert.deepEqual(asked, ['error']); } finally { globalThis.fetch = real; p.rpc.stop(); }
+});
+
+test('8.4 an ID after the # that is not a whole number: no request at all', async () => {
+  const rpc = await fakeRpc(PLAIN); rpc.use(NETWORKS);
+  try {
+    const b = browser(); location.hash = '#net=mainnet&id=1e3'; await import(`../page.js?page=${++n}`); await settle();
+    assert.equal((await rpc.hits(0)) + (await rpc.hits(1)), 0); assert.equal(b.$('id').value, '');
+  } finally { rpc.stop(); }
 });

@@ -1,15 +1,17 @@
 // The page itself. The calculation is in schedule.js, the reading of the chain in chain.js, the sound in sound.js.
-import { findPauses, readAgain, roundAtLeast, setWait } from './chain.js';
+import { findPauses, readAgain, roundNow, setWait } from './chain.js';
 import { Alarm, Sound, CLEAR } from './sound.js';
 const CODE_URL = 'https://github.com/zimone91/monwin';                // the repository on GitHub
 const FRESH = 300, AHEAD = 3 * 3600, ROWS = 12, OLD = 1800;           // seconds until the round is read again, seconds on the strip, rows in the table, seconds that a version is worth showing
+const STUCK = 180;                                                    // seconds after which a reading that has not come back counts as lost
 const NEED = 160;                                                     // seconds a restart needs, as in wait-for-pause.sh; the command says it, so it can be changed there
 const SIGNALS = 'two short beeps a minute before, three rising notes at the start, two falling notes at the end';
 const $ = (id) => document.getElementById('rw-' + id), two = (n) => String(n).padStart(2, '0'), make = (tag, set = {}) => Object.assign(document.createElement(tag), set);
 const TITLE = document.title, NOTHING = $('code').textContent;
 
 // ---- what the page knows: asked is the question, shown the answer, picked the pause with the sound, by its rounds
-let asked = null, shown = null, at = 0, tried = 0, run = 0, timer = 0, longest = false, failed = false;
+// failed: why the last new reading failed, or false; busy: a new reading runs in the background
+let asked = null, shown = null, at = 0, tried = 0, run = 0, timer = 0, longest = false, failed = false, busy = false;
 let picked = null, alarm = null, sound = null, tipped = null, beats = 0, picks = 0;           // run and picks count the loads and the picks: only the last one counts
 let book = null;                                                      // names and versions of all validators, written by validators.py
 
@@ -21,7 +23,7 @@ const span = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3
 const digits = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? `${h}:${two(m)}` : m) + ':' + two(s % 60); };
 const utc = (t) => new Date(t * 1000).toISOString().slice(11, 16), local = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const say = (text, bad) => { $('state').textContent = text; $('state').className = bad ? 'rw-state rw-bad' : 'rw-state'; };
-const isOn = (p) => until(p.from + CLEAR) <= 0, describe = (p) => `${span(lasts(p))}, ${isOn(p) ? `on now, ends in ${span(until(p.to))}` : `starts in ${span(until(p.from + CLEAR))}, at ${utc(day(p.from))} UTC`}`;
+const isOn = (p) => until(p.from + CLEAR) <= 0, describe = (p) => `${span(lasts(p))}, ${isOn(p) ? `on now by the forecast, ends in ${span(until(p.to))}` : `starts in ${span(until(p.from + CLEAR))}, at ${utc(day(p.from))} UTC`}`;
 
 /**
  * The pauses to show. on: the one that runs now, if it is long enough. rows: those ahead, and caption says what they are:
@@ -73,7 +75,7 @@ function card() {
     else set(`The pause you picked, ${length} long, starts in about`, before ? span(before) : 'any moment now', times);
     $('sound').textContent = late ? 'The page learned too late that it had started.' : on ? 'You will hear two falling notes at the end.'
       : sound.ctx.state !== 'running' ? 'The browser has stopped the sound. Pick the pause again.'
-      : alarm.state === 'unsure' ? 'The public RPC does not answer. Until it does there will be no start signal. The script on the node does not need the RPC.'
+      : alarm.state === 'unsure' ? 'The public RPC does not tell the round now, or its two servers are too far apart. Until it does there will be no start signal. The script on the node does not need the RPC.'
       : `The sound is on: ${SIGNALS}. Keep this tab open and the computer awake. On a phone, keep the page on the screen and the ringer on. The exact round is known only to the script on the node, see below.`;
     document.title = late ? TITLE : `${digits(on ? until(p.to) : before)} ${on ? 'left' : 'to go'} | ${TITLE}`;
   } else if (on) {
@@ -86,6 +88,7 @@ function card() {
 const left = (round) => Math.min(100, Math.max(0, (until(round) / AHEAD) * 100));                       // place on the strip, per cent
 const place = (b) => { b.style.left = left(b.pause.from) + '%'; b.style.width = left(b.pause.to) - left(b.pause.from) + '%'; return b; };
 function draw() {
+  if (!shown) return;
   const { on, rows, caption } = view(), list = rows.slice(0, ROWS), held = document.activeElement?.dataset?.rw, end = left(shown.knownUntil);
   const bars = [on, ...rows, !rows.some((p) => same(p, picked)) && !same(on, picked) && picked].filter(Boolean).filter((p) => until(p.from) < AHEAD).sort((a, b) => a.from - b.from);
   $('strip').replaceChildren(...bars.map((p) => {
@@ -104,11 +107,13 @@ function draw() {
   $('longest').setAttribute('aria-pressed', longest);
   who();
   $('known').textContent = `Epoch ${shown.epoch}. One round in ${Math.round(1 / shown.share)} is yours, on average one every ${span(shown.pace / shown.share)}. The schedule is known until about ${utc(day(shown.knownUntil))} UTC.${end < 100 ? ' The hatched part is not known yet.' : ''}`;
-  $('fresh').textContent = failed ? `Calculated at ${utc(at)} UTC. The public RPC does not answer now, so the times may be a minute or two off.` : `Calculated at ${utc(at)} UTC. The page reads the round again every five minutes.`;
-  // The command never holds a pause shorter than the chosen length, not even one of the longest shown for want of others.
+  $('fresh').textContent = failed ? `Calculated at ${utc(at)} UTC. The last new reading failed; the page tries again every minute.` : `Calculated at ${utc(at)} UTC. The page reads the round again every five minutes.`;
+  // The command never holds a pause shorter than the chosen length, not even one of the longest shown for want of others, and nothing
+  // that the last reading did not confirm.
   const fits = (p) => lasts(p) >= Number($('min').value), size = `${$('min').value / 60} minutes`;
-  const code = picked ? [picked].filter(fits) : shown.pauses.filter((p) => until(p.to) > 0 && !isOn(p) && fits(p)).slice(0, ROWS);   // the script takes the first one that is still ahead
+  const code = failed ? [] : picked ? [picked].filter(fits) : shown.pauses.filter((p) => until(p.to) > 0 && !isOn(p) && fits(p)).slice(0, ROWS);   // the script takes the first one that is still ahead
   $('code').textContent = code.length ? `PAUSES="${code.map((p) => `${p.from}-${p.to}`).join(' ')}"\nNEED=${NEED} bash wait-for-pause.sh "$PAUSES" && systemctl restart monad-bft monad-execution monad-rpc`
+    : failed ? 'The last new reading of the chain failed, so there is no command until a reading succeeds.'
     : picked ? `The pause you picked is shorter than ${size}, so there is no command for it.` : `No pause of ${size} or longer to wait for.`;
   $('copy').hidden = !code.length; card();
 }
@@ -121,9 +126,10 @@ function tip() {                                                      // counted
 
 function tick() {
   if (!shown) return;
-  if (now() - at > FRESH && now() - tried > 60 && (picked || !document.hidden) && !(picked && Math.abs(until(picked.from)) < 45)) load(true);
+  // one new reading at a time: another one only when it has come back, or is lost
+  if (now() - at > FRESH && now() - tried > (busy ? STUCK : 60) && (picked || !document.hidden) && !(picked && Math.abs(until(picked.from)) < 45)) load(true);
   if (picked && until(picked.to) <= 0 && alarm.state === 'missed') return drop();
-  if (picked && sound.ctx.state !== 'running') sound.ctx.resume();
+  if (picked && sound.ctx.state !== 'running') sound.ctx.resume().catch(() => {});
   for (const tr of $('rows').children) { const left = until(Number(tr.dataset.from) + CLEAR); if (left <= 0) return draw(); tr.children[2].textContent = span(left); }
   for (const b of $('strip').querySelectorAll('button')) place(b);
   card(); tip(); who();                                              // the version is shown only while the list is fresh
@@ -132,6 +138,8 @@ function tick() {
 // ---- the sound for one pause
 async function pick(from) {
   if (picked?.from === from) return drop();
+  if (!shown) return;
+  if (failed) return say('The last new reading of the chain failed, so a pause can be picked only when a reading succeeds again.', true);
   const p = shown.pauses.find((x) => x.from === from); if (!p || isOn(p)) return;
   const mine = ++picks, q = asked;
   alarm?.stop(); let ok = false;
@@ -139,32 +147,41 @@ async function pick(from) {
   if (mine !== picks) return;                                                                            // another pick came meanwhile
   if (!ok) { drop(); return say('The browser does not allow the sound. Pick the pause once more, or rely on the script on the node.', true); }
   // the answer may have changed while the browser turned the sound on: another validator, or a new reading of the chain
-  if (q !== asked || !shown?.pauses.some((x) => same(x, p)) || isOn(p)) { drop(); return say('The answer changed while the sound was turned on. Pick the pause again.', true); }
-  say(''); picked = { from: p.from, to: p.to }; sound.play('ready'); setWait((ms) => sound.after(ms / 1000));
-  alarm = new Alarm(picked, { until, readAgain: () => readAgain(shown), roundAtLeast: () => roundAtLeast(shown), play: (n, s) => { const tone = sound.play(n, s); if (n === 'start') note(n); return tone; }, after: (s) => sound.after(s), time: () => sound.time, tell: (state) => { note(state); if (state === 'over') { drop(); say('The pause you picked is over.'); } else card(); } });
-  alarm.run(); note('picked'); draw();
-  for (const mine = ++beats; picked && mine === beats;) { await sound.after(1); if (mine === beats) tick(); }  // a hidden tab gets its seconds from the clock of the sound
+  if (q !== asked || !shown?.pauses.some((x) => same(x, p)) || isOn(p) || failed) { drop(); return say('The answer changed while the sound was turned on. Pick the pause again.', true); }
+  const fail = () => { if (picked) { drop(); say('The browser stopped the sound, so the pause is no longer picked. Pick it again, or rely on the script on the node.', true); } };
+  try {
+    say(''); picked = { from: p.from, to: p.to }; sound.play('ready'); setWait((ms) => sound.after(ms / 1000));
+    alarm = new Alarm(picked, { until, readAgain: () => readAgain(shown), roundNow: () => roundNow(shown), play: (n, s) => { const tone = sound.play(n, s); if (n === 'start') note(n); return tone; }, after: (s) => sound.after(s), time: () => sound.time, tell: (state) => { note(state); if (state === 'over') { drop(); say('The pause you picked is over.'); } else card(); } });
+    alarm.run().catch(fail); note('picked'); draw();
+    for (const mine = ++beats; picked && mine === beats;) { await sound.after(1); if (mine === beats) tick(); }  // a hidden tab gets its seconds from the clock of the sound
+  } catch { fail(); }
 }
-function drop() { alarm?.stop(); sound?.off(); picked = alarm = null; beats++; setWait(null); document.title = TITLE; note('dropped'); if (shown) draw(); }
+function drop() { picks++; alarm?.stop(); sound?.off(); picked = alarm = null; beats++; setWait(null); document.title = TITLE; note('dropped'); if (shown) draw(); }   // picks: a pick still on its way does not come back
 const note = (what) => document.dispatchEvent(new CustomEvent('monwin', { detail: { what, pause: picked, at: now() } }));                  // for tests, and for whoever wants to build on it
 
 // ---- asking the chain
+/** Nothing of an answer stays once it is not shown: not the countdown, not the pick and its sound, not the command. */
+function clear() { if (picked) drop(); clearInterval(timer); shown = null; $('out').hidden = $('copy').hidden = true; $('code').textContent = NOTHING; }
+
 async function load(again) {                                          // again: the same question, only to keep the times right
-  const mine = ++run, q = asked, file = readList(q.net); tried = now();
-  if (!again) { if (picked) drop(); clearInterval(timer); shown = null; $('out').hidden = $('copy').hidden = $('go').disabled = true; $('code').textContent = NOTHING; book = null; }
+  const mine = ++run, q = asked, file = readList(q.net); tried = now(); busy = again;
+  if (!again) { clear(); $('go').disabled = true; book = null; }
   try {
     const r = await findPauses(q.net, q.id, (t) => { if (!again && mine === run) say(t + '…'); }), names = await file;
     if (mine !== run || q !== asked) return;                         // a newer load has begun
     book = names ?? book;
-    if (!r.inSet) { if (picked) drop(); clearInterval(timer); shown = null; $('out').hidden = true; return say(absent(q, r.epoch)); }
+    if (!r.inSet) { clear(); return say(absent(q, r.epoch)); }
     // a new reading of the chain that no longer holds the picked pause, both ends as they were: the sound for it goes off
     if (again && picked && r.round < picked.to && !r.pauses.some((x) => same(x, picked))) { drop(); say('A new reading of the chain moved the pause you picked, so its sound is off. Pick it again.', true); }
-    shown = r; at = now(); failed = false; if (!again) say(''); $('out').hidden = false; draw(); tip();
+    const was = failed; shown = r; at = now(); failed = false; if (!again || was) say(''); $('out').hidden = false; draw(); tip();
     if (!again) { timer = setInterval(tick, 1000); history.replaceState(null, '', `#net=${q.net}&id=${q.id}&min=${$('min').value}`); }   // after the #, so the web server does not see it
   } catch (err) {
     if (mine !== run) return;
-    if (again) { failed = true; draw(); } else say(err.message, true);
-  } finally { if (mine === run) $('go').disabled = false; }
+    if (!again) return say(err.message, true);
+    // whatever went wrong, nothing stays that the last reading did not confirm: the pick, its sound and the command go until one succeeds
+    if (picked) drop();
+    failed = err.message; draw(); say(`The last new reading of the chain failed: ${err.message} The command and the sound are off until a reading succeeds.`, true);
+  } finally { if (mine === run) { $('go').disabled = false; busy = false; } }
 }
 
 // ---- hands
@@ -172,7 +189,7 @@ const idOf = (e) => Number(e.target.closest?.('[data-rw]')?.dataset.rw.split('-'
 const ID = /^[0-9]{1,9}$/;                                            // a validator ID: a whole number, small enough to be exact
 $('form').addEventListener('submit', (e) => {
   e.preventDefault(); const id = String($('id').value).trim();
-  if (!ID.test(id)) { $('out').hidden = true; return say('A validator ID is a whole number, for example 109.', true); }
+  if (!ID.test(id)) { clear(); asked = null; return say('A validator ID is a whole number, for example 109.', true); }
   asked = { net: $('net').value, id: Number(id) }; load(false);
 });
 $('min').addEventListener('change', () => { longest = false; history.replaceState(null, '', location.hash.replace(/min=\d+/, 'min=' + $('min').value)); draw(); });

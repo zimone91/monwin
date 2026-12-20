@@ -1,17 +1,18 @@
 // node --test        The watch over a picked pause in a pretend world: its own chain, clock and sound, so an hour takes a moment.
-// The readings go through the real readAgain and roundAtLeast of chain.js; only the servers behind them are pretend.
+// The readings go through the real readAgain and roundNow of chain.js; only the servers behind them are pretend.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as sound from '../sound.js';
-import { readAgain, roundAtLeast } from '../chain.js';
+import * as reading from '../chain.js';
 const { Alarm, Sound, CLEAR, LATE } = sound, LEFT = sound.LEFT ?? 20;
 
 /**
  * 1 round = 0.3 s. stall: [[second, seconds]] the chain stands still from then on for so long. down: [[from, to]] the servers do not answer.
  * sleep: [[second, seconds]] the computer sleeps, the clock of the sound stands still. lag: seconds that the reading was off at the beginning.
- * ahead: rounds and blocks that the first of the two servers claims beyond the true ones. bare: the servers give no slotNumber for the newest block.
+ * ahead: rounds and blocks that the first of the two servers claims beyond the true ones; behind: the same, short of them. bare: the servers
+ * give no slotNumber for the newest block; bare2: the second one does not. shift: the first server gives every round so much too high.
  */
-function world({ first, length = 1000, stall = [], down = [], sleep = [], lag = 0, silent = false, ahead = 0, bare = false }) {
+function world({ first, length = 1000, stall = [], down = [], sleep = [], lag = 0, silent = false, ahead = 0, bare = false, behind = 0, shift = 0, bare2 = false }) {
   const PACE = 0.3, at0 = 1_000_000, OFF = 160_000; let t = 0; const jobs = [], played = [], told = [], asked = [];
   const round = (x) => { let s = x; for (const [a, d] of stall) if (x > a) s -= Math.min(d, x - a); return at0 + Math.floor(s / PACE); };          // the true round at second x
   const slept = (x) => sleep.reduce((n, [a, d]) => n + (x > a ? Math.min(d, x - a) : 0), 0), audio = () => t - slept(t);
@@ -19,16 +20,16 @@ function world({ first, length = 1000, stall = [], down = [], sleep = [], lag = 
   const answer = async (f) => { const dead = isDown(); asked.push(t); if (dead && silent) return new Promise(() => {}); await later(0.4); if (dead) throw new Error('down'); return f(); };
   // every round has its block here, OFF rounds behind
   const chain = {
-    height: () => answer(() => ({ latest: round(t) - OFF + ahead, seenAt: t })),                    // the first server is the one that runs ahead
-    blocks: (a, b) => answer(() => Array.from({ length: b - a + 1 }, (_, i) => ({ b: a + i, t: Math.round(t), slot: a + i + OFF, author: 1 }))),
-    newest: () => answer(() => [{ b: round(t) - OFF, slot: bare ? null : round(t) }, { b: round(t) - OFF + ahead, slot: bare ? null : round(t) + ahead }]),
+    height: () => answer(() => ({ latest: round(t) - OFF + ahead - behind, seenAt: t })),           // the first server, which readAgain asks
+    blocks: (a, b) => answer(() => Array.from({ length: b - a + 1 }, (_, i) => ({ b: a + i, t: Math.round(t), slot: a + i + OFF + shift, author: 1 }))),
+    newest: () => answer(() => [{ b: round(t) - OFF + ahead - behind, slot: bare ? null : round(t) + ahead - behind + shift }, { b: round(t) - OFF, slot: bare || bare2 ? null : round(t) }]),
   };
   // the answer of findPauses: block head is 30 behind the newest one, round is the round of head, tip the round of the newest block
   const r0 = at0 + Math.round(lag / PACE), r = { round: r0 - 30, head: r0 - OFF - 30, tip: r0, seenAt: 0, chain, fits: () => true };
   const pause = { from: at0 + Math.round(first / PACE), to: at0 + Math.round(first / PACE) + length };
   const io = {
     until: (q) => r.seenAt + (q - r.tip) * PACE - t, after: later, time: audio, tell: (s) => { told.push([s, t]); if (s === 'over') alarm.stop(); },     // as the page does
-    readAgain: () => readAgain(r), roundAtLeast: () => roundAtLeast(r),
+    readAgain: () => reading.readAgain(r), roundNow: () => reading.roundNow(r),
     // a tune lasts a second, and one that is cut short does not count as heard
     play: (name, s) => { const tone = { name, at: audio() + s, live: true, round: round(t), cancel() { if (audio() < tone.at + 1) tone.live = false; } }; played.push(tone); return tone; },
   };
@@ -99,49 +100,75 @@ test('a phone that has a setting for silent mode gets it when a pause is picked,
   } finally { delete navigator.audioSession; globalThis.AudioContext = before; }
 });
 
-test('6.1 one server that runs ahead does not bring the start early', async () => {
+test('6.1 one server that runs ahead does not bring the start early; one 500 blocks ahead of the other brings none (Е)', async () => {
   for (const ahead of [30, 500]) {
     const w = world({ first: 600, ahead }); await w.go(960); const s = when(w, 'start');
-    assert.ok(s !== undefined && w.round(s) >= w.pause.from + CLEAR, `ahead ${ahead}: start at round ${w.round(s) - w.pause.from} of the pause`);
+    if (ahead > 60) assert.equal(s, undefined, 'two servers 500 blocks apart: nothing can be told, so no start signal');
+    else assert.ok(s !== undefined && w.round(s) >= w.pause.from + CLEAR, `ahead ${ahead}: start at round ${w.round(s) - w.pause.from} of the pause`);
   }
 });
-test('6.1 servers without a round for the newest block: the offset of the last reading, and still not early', async () => {
-  const w = world({ first: 600, bare: true, stall: [[590, 8]] }); await w.go(960); const s = when(w, 'start');
-  assert.ok(s !== undefined && w.round(s) >= w.pause.from + CLEAR, 'start at round ' + (w.round(s) - w.pause.from));
+test('Е servers without a round for the newest block: no start signal, and the watch says it is unsure', async () => {
+  const w = world({ first: 600, bare: true, stall: [[590, 8]] }); await w.go(960);
+  assert.ok(!names(w).includes('start'), JSON.stringify(w.heard())); assert.ok(w.told.some((x) => x[0] === 'unsure'), JSON.stringify(w.told));
 });
-test('6.1 roundAtLeast takes the offset before it waits: a reading in between does not mix two of them', async () => {
-  let give;                                                            // servers that give no round for the newest block, only its number
-  const chain = { height: () => new Promise((ok) => { give = (n) => ok({ latest: n, seenAt: 0 }); }), newest: () => new Promise((ok) => { give = (n) => ok([{ b: n, slot: null }, { b: n, slot: null }]); }) };
-  const r = { round: 1000, head: 980, chain }, got = roundAtLeast(r); await null; Object.assign(r, { head: 950, round: 970 }); give(1043);
-  assert.equal(await got, 1063);                                    // c98b498 gave 1093: the round of one reading and the block of another
+test('Е roundNow: the rounds of both servers, or nothing when one gives none or the two are more than 60 blocks apart', async () => {
+  const at = (tops) => reading.roundNow({ chain: { newest: async () => tops } });
+  assert.deepEqual(await at([{ b: 100, slot: 1100 }, { b: 160, slot: 1160 }]), { low: 1100, high: 1160 });
+  assert.equal(await at([{ b: 100, slot: 1100 }, { b: 161, slot: 1161 }]), null);
+  assert.equal(await at([{ b: 100, slot: 1100 }, { b: 101, slot: null }]), null);
+});
+test('Е two true servers, one 60 blocks behind the other: no start signal after the pause is over', async () => {
+  const w = world({ first: 600, length: 53, behind: 60, lag: -18 }); await w.go(700); const s = when(w, 'start');
+  assert.ok(s === undefined || w.round(s) < w.pause.to - LEFT, `start at round ${w.round(s) - w.pause.from} of a pause of 53`);
+  assert.ok(w.told.some((x) => x[0] === 'missed'), JSON.stringify(w.told));
+});
+test('Е one server five rounds too high, the other without a round for its newest block: no start before our block is out', async () => {
+  const w = world({ first: 600, shift: 5, bare2: true }); await w.go(960); const s = when(w, 'start');
+  assert.ok(s === undefined || w.round(s) >= w.pause.from + CLEAR, `start at round ${w.round(s) - w.pause.from} of the pause`);
+});
+test('Л a reading that comes back after its time writes nothing, and one that writes nothing does not end the doubt', async () => {
+  let open; const late = { height: () => new Promise((ok) => { open = () => ok({ latest: 1100, seenAt: 1 }); }), blocks: async (a, b) => Array.from({ length: b - a + 1 }, (_, i) => ({ b: a + i, t: 1, slot: a + i + 20, author: 1 })) };
+  const r = { round: 1000, head: 980, chain: late, fits: () => true }, got = reading.readAgain(r, 0.05);
+  await new Promise((ok) => setTimeout(ok, 80)); open();
+  assert.equal(await got, false); assert.equal(r.head, 980, 'the late reading was written');
+  const io = { until: () => 100, readAgain: async () => false, roundNow: async () => null, after: () => new Promise((ok) => setTimeout(ok, 1)), play: () => ({ at: 0, cancel() {} }), time: () => 0, tell() {} };
+  const a = new Alarm({ from: 1000, to: 2000 }, io); a.state = 'unsure';
+  assert.equal(await a.read(), false); assert.equal(a.state, 'unsure', 'a reading that wrote nothing ended the doubt');
+});
+test('6.3 turned off while the chain is asked at the start: no start signal after it', async () => {
+  let give; const played = [], io = { until: (x) => (x - 1004) * 0.3, readAgain: async () => true, roundNow: () => new Promise((ok) => { give = ok; }), after: () => new Promise((ok) => setTimeout(ok, 1)),
+    play: (n) => { played.push(n); return { at: 0, cancel() {} }; }, time: () => 0, tell() {} };
+  const a = new Alarm({ from: 1000, to: 2000 }, io); a.run(); await new Promise((ok) => setTimeout(ok, 30));
+  a.stop(); give?.({ low: 1005, high: 1005 }); await new Promise((ok) => setTimeout(ok, 30));
+  assert.ok(!played.includes('start'), JSON.stringify(played));
 });
 test('6.1 a reading that comes back late, or older than the one held, is not written', async () => {
   const gate = []; let latest = 1000;
   const chain = { height: () => { const at = latest; return new Promise((ok) => gate.push(() => ok({ latest: at, seenAt: at }))); }, blocks: async (a, b) => Array.from({ length: b - a + 1 }, (_, i) => ({ b: a + i, t: 1, slot: a + i + 20, author: 1 })) };
   const r = { round: 1000, head: 980, chain, fits: () => true };
-  const first = readAgain(r); latest = 1100; const second = readAgain(r);
+  const first = reading.readAgain(r); latest = 1100; const second = reading.readAgain(r);
   gate[1](); const b = await second; assert.equal(r.head, 1070);
   gate[0](); const a = await first; assert.equal(r.head, 1070, 'the late reading wrote over a newer one');
-  latest = 900; const third = readAgain(r); gate[2](); const c = await third; assert.equal(r.head, 1070, 'an older block was written');
+  latest = 900; const third = reading.readAgain(r); gate[2](); const c = await third; assert.equal(r.head, 1070, 'an older block was written');
   assert.deepEqual([b, a, c], [true, false, false], 'readAgain says whether it wrote');
 });
 test('6.3 a short pause that the chain has already passed: no start signal', async () => {
-  const played = [], io = { until: (x) => (x - 1104) * 0.3, readAgain: async () => true, roundAtLeast: async () => 1112, after: () => new Promise((ok) => setTimeout(ok, 1)),
+  const played = [], io = { until: (x) => (x - 1104) * 0.3, readAgain: async () => true, roundNow: async () => ({ low: 1112, high: 1112 }), after: () => new Promise((ok) => setTimeout(ok, 1)),
     play: (n) => { played.push(n); return { at: 0, cancel() {} }; }, time: () => 0, tell() {} };
   const a = new Alarm({ from: 1100, to: 1110 }, io); a.run(); await new Promise((ok) => setTimeout(ok, 60)); a.stop();
   assert.ok(!played.includes('start'), JSON.stringify(played));     // c98b498 played start at round 1112 of the pause 1100-1110
 });
 test('6.3 an answer that comes after the end of the pause: no start signal', async () => {
   let c = 0, give; const played = [], told = [];
-  const io = { until: (x) => (x === 2000 ? 300 : 1) - c, readAgain: async () => true, roundAtLeast: () => new Promise((ok) => { give = ok; }), after: () => new Promise(() => {}),
+  const io = { until: (x) => (x === 2000 ? 300 : 1) - c, readAgain: async () => true, roundNow: () => new Promise((ok) => { give = ok; }), after: () => new Promise(() => {}),
     play: (n) => { played.push(n); return { at: 0, cancel() {} }; }, time: () => c, tell: (s) => told.push(s) };
   const a = new Alarm({ from: 1000, to: 2000 }, io); a.run(); await new Promise((ok) => setTimeout(ok, 20));
-  c = 320; give(1004); await new Promise((ok) => setTimeout(ok, 20)); a.stop();
+  c = 320; give({ low: 1004, high: 1004 }); await new Promise((ok) => setTimeout(ok, 20)); a.stop();
   assert.ok(!played.includes('start'), JSON.stringify(played)); assert.ok(told.includes('missed'), JSON.stringify(told));
 });
 test('the start needs LEFT rounds of the pause still ahead', async () => {
   for (const [at, starts] of [[1070 - LEFT - 1, true], [1070 - LEFT, false]]) {                 // a pause of 70 rounds: LEFT decides before LATE does
-    const played = [], io = { until: (x) => (x - at) * 0.3, readAgain: async () => true, roundAtLeast: async () => at, after: () => new Promise((ok) => setTimeout(ok, 1)),
+    const played = [], io = { until: (x) => (x - at) * 0.3, readAgain: async () => true, roundNow: async () => ({ low: at, high: at }), after: () => new Promise((ok) => setTimeout(ok, 1)),
       play: (n) => { played.push(n); return { at: 0, cancel() {} }; }, time: () => 0, tell() {} };
     const a = new Alarm({ from: 1000, to: 1070 }, io); a.run(); await new Promise((ok) => setTimeout(ok, 40)); a.stop();
     assert.equal(played.includes('start'), starts, `round ${at}: ${JSON.stringify(played)}`);
