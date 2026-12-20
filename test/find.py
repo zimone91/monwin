@@ -1,11 +1,21 @@
 """The Python side of test/chain.test.mjs. Not a test by itself; prints one JSON line.
 
-  python3 -I test/find.py '{"net": "mainnet", "id": 109, "rpc": [...], "by": [...]}'     find_pauses against the pretend RPC"""
+  python3 -I test/find.py '{"net": "mainnet", "id": 109, "rpc": [...], "by": [...]}'     find_pauses against the pretend RPC
+  python3 -I test/find.py '{"net": "mainnet", "cli": ["109"], "rpc": [...], "by": [...]}'   the command line: what it prints, and its exit
+  "rate" and "timeout" in the question set the calls a second (1000 if not given) and the seconds for a whole answer."""
 import json, os, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(HERE))
 import pauses
 q = json.loads(sys.argv[1])
-pauses.NETWORKS[q["net"]].update(rpc=q["rpc"], by=q["by"], rate=1000)
+pauses.NETWORKS[q["net"]].update(rpc=q["rpc"], by=q["by"], rate=q.get("rate", 1000))
+pauses.TIMEOUT = q.get("timeout", getattr(pauses, "TIMEOUT", 15))
+if "cli" in q:
+    import contextlib, io
+    out, code = io.StringIO(), 0
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        try: pauses.main(q["cli"])
+        except SystemExit as e: code = e.code if isinstance(e.code, int) or e.code is None else 1
+    print(json.dumps({"out": out.getvalue(), "code": code or 0})); sys.exit()
 try:
     r = pauses.find_pauses(q["net"], q["id"])
     out = {"inSet": False} if not r["in_set"] else {"inSet": True, "round": r["round"], "head": r["head"], "pace": r["pace"], "knownUntil": r["known_until"],

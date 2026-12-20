@@ -6,18 +6,20 @@ as it is. This script takes the time of the list and the expected version, and f
 version: true, false, or nothing if the Foundation does not see it. All the rest stays out.
 
 On a site, run it every five minutes. The page stops showing the version when the list is older than half an hour. If the Foundation's
-server does not answer, the answer looks different from what we know, or it is older than the file, the old file stays. Two runs at
-the same time do not spoil it: the second one waits for the first. Needs Python 3 and nothing else."""
-import json, os, re, sys, tempfile, time, unicodedata, urllib.request
+server does not answer in time, the answer looks different from what we know, or it is older than the file, the old file stays. A run
+that finds another one writing stops at once and writes nothing. Needs Python 3 on Linux or macOS and nothing else."""
+import fcntl, json, os, re, sys, tempfile, time, unicodedata, urllib.request
 
 SOURCE = "https://bucket.monadinfra.com/validator-data/%s.json"
 LONGEST = 40                                                                        # characters in a name
 BLANK = "ᅟᅠ⠀ㅤﾠ"                                            # letters that look like nothing
 ELSE = {"no_info", "out_of_sync", "proposing_timeout", "decommissioned"}            # reasons that say nothing about the version
 SINCE = 1735689600                                                                  # 1 January 2025: a list cannot be older
+WAIT = 30                                                                           # seconds for a whole answer of the Foundation's server
 VERSION = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}(-[0-9A-Za-z][0-9A-Za-z.-]{0,15})?(\+[0-9A-Za-z][0-9A-Za-z.-]{0,15})?")   # semver: 0.17.1, 0.17.1-rc.2
-# an address in a name: IPv4, IPv6, or a host with a port; such a name is written empty, it may be where a node is
-ADDRESS = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])|(?<![\w:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![\w:])|[\w-]+(?:\.[\w-]+)+:\d{1,5}\b")
+# an address in a name: IPv4, also with a dot or a sign after it; IPv6; a host with a letter in it and a port. Such a name is written
+# empty, it may be where a node is. The version may not hold one either.
+ADDRESS = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)|(?<![\w:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![\w:])|(?=[\w.-]*[A-Za-z])[\w-]+(?:\.[\w-]+)*\.?:\d{2,5}\b")
 
 
 def clean(text):
@@ -34,10 +36,13 @@ def clean(text):
 
 
 def current(row):
-    """Does the node run the expected version? None if the Foundation has no metrics of it or gives a reason we do not know."""
-    state = row.get("compliance") or {}
-    codes = {x.get("code") for x in state.get("reasons") or [] if isinstance(x, dict)}
-    if (row.get("metrics") or {}).get("has_metrics") is not True: return None
+    """Does the node run the expected version? None if the Foundation has no metrics of it, gives a reason we do not know, or the
+    answer has a shape we do not know."""
+    state, metrics = row.get("compliance") or {}, row.get("metrics") or {}
+    reasons = state.get("reasons") or [] if isinstance(state, dict) else None
+    if not isinstance(metrics, dict) or not isinstance(reasons, list) or not all(isinstance(x, dict) and isinstance(x.get("code"), str) for x in reasons): return None
+    codes = {x["code"] for x in reasons}
+    if metrics.get("has_metrics") is not True: return None
     if "wrong_version" in codes: return False
     if codes - ELSE: return None                                                    # a reason we do not know, even next to green
     return True if state.get("status") == "green" or codes else None
@@ -47,21 +52,24 @@ def cut(data, network):
     """The small list. Only what is named here gets into it."""
     if not isinstance(data, dict) or not isinstance(data.get("validators"), list): raise ValueError("this is not the list we know")
     at, version, out = data.get("generated_at_ts"), data.get("expected_version"), {}
-    if data.get("network") != network or type(at) is not int or not SINCE <= at <= time.time() + 3600 or not isinstance(version, str) or not VERSION.fullmatch(version):
-        raise ValueError("this is not the list we know")
+    if (data.get("network") != network or type(at) is not int or not SINCE <= at <= time.time() + 3600 or not isinstance(version, str)
+            or not VERSION.fullmatch(version) or ADDRESS.search(version)): raise ValueError("this is not the list we know")
+    seen = set()
     for row in data["validators"]:
         if not isinstance(row, dict): raise ValueError("this is not the list we know")
-        state = current(row)
-        if type(row.get("id")) is int: out[row["id"]] = [clean(row.get("name"))] + ([] if state is None else [state])
+        i, state = row.get("id"), current(row)
+        if type(i) is not int or not 0 < i < 1 << 32: continue
+        out[i] = [""] if i in seen else [clean(row.get("name"))] + ([] if state is None else [state])    # an ID that comes twice: no name is surely its own
+        seen.add(i)
     if len(out) < 100: raise ValueError("only %d validators in the list" % len(out))
     return {"at": at, "expected": version, "validators": out}
 
 
 def write(path, data):
     """In one step, so that nobody reads half a file, through a file of its own name, so that two writers do not meet; never an older list."""
-    try:
+    try:                                                                            # no file, or a broken one: written anew. One that cannot be read: kept
         with open(path, encoding="utf-8") as f: held = json.load(f).get("at")
-    except (OSError, ValueError, AttributeError): held = None
+    except (FileNotFoundError, ValueError, AttributeError): held = None
     if type(held) is int and held > data["at"]: raise ValueError("the list is older than the file")
     fd, new = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".validators-", suffix=".new")
     try:
@@ -72,22 +80,34 @@ def write(path, data):
         raise
 
 
+def fetch(url, seconds, most=8_000_000):
+    """The whole answer within `seconds`, or an error: a server that sends its bytes one by one does not hold the run, and the lock, for long."""
+    end, parts, size = time.monotonic() + seconds, [], 0
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "monwin"}), timeout=10) as answer:
+        while True:
+            if time.monotonic() > end: raise TimeoutError("no whole answer in %d s" % seconds)
+            part = answer.read1(65536)
+            if not part: return b"".join(parts)
+            size += len(part); parts.append(part)
+            if size > most: raise ValueError("an answer of more than %d bytes" % most)
+
+
 def main(folder):
-    failed = 0
+    """One run at a time: a run that finds another one writing stops at once. Without the lock nothing is written."""
+    try: lock = os.open(folder, os.O_RDONLY)
+    except OSError as e: print("cannot open %s: %s" % (folder, e), file=sys.stderr); return 1
     try:
-        import fcntl                                                                # one run at a time: the second waits for the first
-        lock = os.open(folder, os.O_RDONLY); fcntl.flock(lock, fcntl.LOCK_EX)
-    except (ImportError, OSError): lock = None                                     # no lock where there is no flock; a missing folder fails below, with a message
-    for network in ("mainnet", "testnet"):
-        try:
-            request = urllib.request.Request(SOURCE % network, headers={"User-Agent": "monwin"})
-            with urllib.request.urlopen(request, timeout=20) as answer: data = json.loads(answer.read(8_000_000))
-            write(os.path.join(folder, "validators-%s.json" % network), cut(data, network))
-        except Exception as e:
-            failed = 1
-            print("%s: no new list, the old one stays. %s: %s" % (network, type(e).__name__, str(e)[:100]), file=sys.stderr)
-    if lock is not None: os.close(lock)
-    return failed
+        try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError: print("another run is writing the lists now, so this one stops", file=sys.stderr); return 0
+        except OSError as e: print("cannot lock %s, so nothing is written: %s" % (folder, e), file=sys.stderr); return 1
+        failed = 0
+        for network in ("mainnet", "testnet"):
+            try: write(os.path.join(folder, "validators-%s.json" % network), cut(json.loads(fetch(SOURCE % network, WAIT)), network))
+            except Exception as e:
+                failed = 1
+                print("%s: no new list, the old one stays. %s: %s" % (network, type(e).__name__, str(e)[:100]), file=sys.stderr)
+        return failed
+    finally: os.close(lock)
 
 
 if __name__ == "__main__":

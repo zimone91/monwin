@@ -11,13 +11,14 @@ servers: a list, one per port, each a dict: by (the provider), slots (the newest
 1500 by default as on most public servers, null for all of them as on one of them), and what is wrong with it: lag (blocks behind the
 tip), ignore_block (answers about its newest block whatever block is asked), tamper ({id: wei}), empty, short_multicall, duplicate_ids,
 stuck_cursor, stale_consensus (its list of the next epoch is the one from before the end of the epoch), batch_limit (larger batches get HTTP 413), redirect (to the server that has trap: true), reverse (answers in reverse
-order), dead (HTTP 500), bad_slots ({block: round} it gives instead of the true one), far (k: for the ten blocks around the last one of
+order), dead (HTTP 500), drip (sends its answers one byte a second), bad_slots ({block: round} it gives instead of the true one), far (k: for the ten blocks around the last one of
 the epoch it gives rounds from k rounds after the true ones on, each led by the true author of its block), no_jsonrpc (answers without
 "jsonrpc": "2.0"). Default: two good servers. A trap server is not given to the programs.
 
 GET /truth?id=&a=&b= on any port gives the own rounds in [a, b) of the true chain, GET /round?b= the true round of block b,
-GET /hits how many requests a server got, how many batches it refused, and the blocks its reads of the epoch, the lists and the stakes asked for."""
-import bisect, functools, http.server, json, os, re, sys, threading, urllib.parse
+GET /hits how many requests a server got, how many batches it refused, the blocks its reads of the epoch, the lists and the stakes asked
+for, and times: [[seconds, calls, User-Agent]] for every request."""
+import bisect, functools, http.server, json, os, re, sys, threading, time, urllib.parse
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(HERE))
 import pauses                                                 # draw() of this repository, checked against the network by the tests
 SC = json.loads(sys.argv[1]); F = json.load(open(os.path.join(HERE, "fixtures.json")))["epochs"][0]
@@ -43,7 +44,7 @@ STRANGER = {int(k): v for k, v in SC.get("stranger_authors", {}).items()}
 SERVERS = SC.get("servers") or [{"by": "Foundation"}, {"by": "other"}]
 
 class Server:
-    def __init__(self, i, conf): self.i, self.c, self.hits, self.rejected, self.tags = i, conf, 0, 0, set()
+    def __init__(self, i, conf): self.i, self.c, self.hits, self.rejected, self.tags, self.times = i, conf, 0, 0, set(), []
     def height(self): return TIP - self.c.get("lag", 0)
     def block(self, tag):                                     # the block a call speaks of, or None if this server does not have it
         b = self.height() if tag == "latest" or self.c.get("ignore_block") else int(tag, 16)
@@ -105,12 +106,15 @@ def validator(i, cons, snap):
 def handler(srv):
     class H(http.server.BaseHTTPRequestHandler):
         def log_message(self, *a): pass
-        def reply(self, obj, code=200, more=()):
+        def reply(self, obj, code=200, more=(), drip=False):
             b = json.dumps(obj).encode(); self.send_response(code); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b)))
             for k, v in more: self.send_header(k, v)
-            self.end_headers(); self.wfile.write(b)
+            self.end_headers()
+            if not drip: return self.wfile.write(b)
+            for i in range(len(b)): self.wfile.write(b[i:i + 1]); self.wfile.flush(); time.sleep(1)
         def do_POST(self):
             srv.hits += 1; qs = json.loads(self.rfile.read(int(self.headers["Content-Length"]))); one = not isinstance(qs, list); qs = [qs] if one else qs
+            srv.times.append([time.monotonic(), len(qs), self.headers.get("User-Agent", "")])
             if srv.c.get("dead"): return self.reply({"error": "down"}, 500)
             if srv.c.get("redirect"): return self.reply({}, 307, [("Location", TRAP)])
             if len(qs) > srv.c.get("batch_limit", 1000): srv.rejected += 1; return self.reply({"error": "batch too large"}, 413)
@@ -122,10 +126,10 @@ def handler(srv):
             if srv.c.get("no_jsonrpc"):
                 for x in out: del x["jsonrpc"]
             if srv.c.get("reverse"): out.reverse()
-            self.reply(out[0] if one else out)
+            self.reply(out[0] if one else out, drip=srv.c.get("drip", False))
         def do_GET(self):
             u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
-            if u.path == "/hits": return self.reply({"hits": srv.hits, "rejected": srv.rejected, "tags": sorted(srv.tags)})
+            if u.path == "/hits": return self.reply({"hits": srv.hits, "rejected": srv.rejected, "tags": sorted(srv.tags), "times": srv.times})
             if u.path == "/round": return self.reply({"round": round_of(int(q["b"][0]))})
             i, a, b = int(q["id"][0]), int(q["a"][0]), int(q["b"][0])
             self.reply({"own": [r for r in range(a, b) if true_leader(r) == i], "start": START, "border_round": round_of(BORDER)})

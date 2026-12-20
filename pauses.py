@@ -4,7 +4,8 @@
   python3 pauses.py 109                     mainnet, pauses of 4 minutes and longer
   python3 pauses.py 132 testnet 300         testnet, 5 minutes and longer
 
-The last line can go straight to wait-for-pause.sh."""
+It lists the pauses that the page puts into its command: the first 12 ahead that are long enough. The last line can go straight to
+wait-for-pause.sh."""
 import bisect, datetime as dt, json, random, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -23,6 +24,8 @@ BEHIND, LAG = 30, 60                                 # blocks between the newest
 BATCH, PAGES = 10, 10                                # calls in one request (two of the public servers take no more); pages of the list of validators
 BACK = (1000, 400, 150)                              # blocks back for the length of a round: most servers give rounds only for the newest ~1000 blocks
 M32, M64 = (1 << 32) - 1, (1 << 64) - 1
+TIMEOUT, MOST = 15, 4_000_000                        # seconds for a whole answer of a server, and its bytes at most
+CLEAR, ROWS = 4, 12                                  # rounds after our last block when a pause has begun, as in wait-for-pause.sh; pauses in the list
 
 class Refused(Exception):
     """MONwin gives no pauses, and the message says why."""
@@ -95,14 +98,22 @@ OPENER = urllib.request.build_opener(NoRedirect)
 class Server:
     """One RPC server. It sends at most BATCH calls in a request and no more than its rate a second, and it checks every answer."""
     def __init__(self, url, by, rate):
-        self.url, self.by, self.host, self.gap, self.free, self.misses, self.out = url, by, urllib.parse.urlsplit(url).netloc, 1 / rate, 0, 0, False
+        self.url, self.by, self.host, self.rate, self.sent, self.misses, self.out = url, by, urllib.parse.urlsplit(url).netloc, rate, [], 0, False
     def post(self, calls):
-        now = time.monotonic()
-        if self.free > now: time.sleep(self.free - now)
-        self.free = max(self.free, time.monotonic()) + len(calls) * self.gap
+        while True:                                  # no more than `rate` calls in any second, counted when they are sent
+            now = time.monotonic(); self.sent = [x for x in self.sent if x > now - 1]
+            if len(self.sent) + len(calls) <= self.rate: self.sent += [now] * len(calls); break
+            time.sleep(self.sent[len(self.sent) + len(calls) - self.rate - 1] + 1 - now + 0.001)
         body = json.dumps([{"jsonrpc": "2.0", "id": i, "method": m, "params": p} for i, (m, p) in enumerate(calls)]).encode()
         try:
-            with OPENER.open(urllib.request.Request(self.url, data=body, headers={"Content-Type": "application/json", "User-Agent": "monwin"}), timeout=15) as r: raw = r.read()
+            end, raw = time.monotonic() + TIMEOUT, b""     # the whole answer in time: a server that sends one byte at a time does not hold it up
+            with OPENER.open(urllib.request.Request(self.url, data=body, headers={"Content-Type": "application/json", "User-Agent": "monwin"}), timeout=TIMEOUT) as r:
+                while True:
+                    if time.monotonic() > end: raise TimeoutError("no whole answer in %d s" % TIMEOUT)
+                    part = r.read1(65536)
+                    if not part: break
+                    raw += part
+                    if len(raw) > MOST: raise ValueError("an answer of more than %d bytes" % MOST)
         except urllib.error.HTTPError as e: raise ValueError("answers HTTP %d" % e.code)
         except Exception as e: raise ValueError("cannot be reached (%s)" % e)
         try: out = json.loads(raw)
@@ -291,18 +302,21 @@ def find_pauses(network, vid, say=lambda text: None):
             "known_until": end, "share": now.share(vid) or (nxt.share(vid) if nxt else 0), "turns": sum(1 for r in mine if r >= rnd),
             "pauses": [(a, b) for a, b in zip(mine, mine[1:]) if b > rnd]}
 
-if __name__ == "__main__":
-    args = sys.argv[1:]
-    if not args or not re.fullmatch(r"[0-9]{1,9}", args[0]) or (len(args) > 2 and not re.fullmatch(r"[0-9]{1,5}", args[2])): sys.exit(__doc__)
+def main(args):
+    """The command line: ID, then the network and the shortest pause in seconds if not the defaults."""
+    if not 1 <= len(args) <= 3 or not re.fullmatch(r"[1-9][0-9]{0,8}", args[0]) or (len(args) > 2 and not re.fullmatch(r"[1-9][0-9]{0,4}", args[2])): sys.exit(__doc__)
     vid, net, short = int(args[0]), args[1] if len(args) > 1 else "mainnet", int(args[2]) if len(args) > 2 else 240
     try: r = find_pauses(net, vid, lambda text: print(text + "...", file=sys.stderr))
     except Refused as e: sys.exit(str(e))
     if not r["in_set"]:
         sys.exit("Validator %d is not in the active set of %s that the public RPC gave for epoch %d, so there are no pauses for it. Check the number and the network." % (vid, net, r["epoch"]))
-    rnd, pace, t = r["round"], r["pace"], r["head_time"]
+    rnd, tip, pace, t = r["round"], r["tip"], r["pace"], r["head_time"]
     utc = lambda x: dt.datetime.fromtimestamp(t + (x - rnd) * pace, dt.timezone.utc).strftime("%H:%M")
-    good = [(a, b) for a, b in r["pauses"] if a >= rnd and (b - a) * pace >= short]   # ahead, and long enough
-    print("%s, epoch %d, round %d. The schedule is known until about %s UTC." % (net, r["epoch"], rnd, utc(r["known_until"])))
-    print("Validator %d: %d rounds until then, %d pauses of %d s and longer ahead." % (vid, r["turns"], len(good), short))
+    good = [(a, b) for a, b in r["pauses"] if a + CLEAR > tip and (b - a) * pace >= short][:ROWS]     # ahead of the newest round and long enough, as on the page
+    print("%s, epoch %d: block %d in round %d at %s UTC; the newest round is about %d. The schedule is known until about %s UTC."
+          % (net, r["epoch"], r["head"], rnd, utc(rnd), tip, utc(r["known_until"])))
+    print("Validator %d: %d rounds until then. %s of %d s and longer ahead%s:" % (vid, r["turns"], "No pause" if not good else "%d pause%s" % (len(good), "s" * (len(good) > 1)), short, ", the first %d" % ROWS if len(good) == ROWS else ""))
     for a, b in good: print("  %s UTC  %2d min %02d s  %d-%d" % (utc(a), (b - a) * pace // 60, (b - a) * pace % 60, a, b))
     print('PAUSES="%s"' % " ".join("%d-%d" % p for p in good))
+
+if __name__ == "__main__": main(sys.argv[1:])

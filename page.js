@@ -50,17 +50,17 @@ const entry = (id) => { const e = book?.validators?.[id]; return Array.isArray(e
 // ---- drawing
 function who() {                                                      // a name is text from a stranger: textContent, nothing else
   const [name, current] = entry(asked.id), share = shown.share * 100, stake = new Intl.NumberFormat('en', { notation: 'compact', maximumSignificantDigits: 3 }).format(shown.stake);
-  const age = shown.headTime + now() - shown.seenAt - book?.at;                                           // by the blocks, so a wrong clock does not matter
+  // by the blocks and by this computer, whichever says older: a stuck chain or a wrong clock alone does not make a list look new
+  const age = Math.max(shown.headTime + now() - shown.seenAt, now()) - book?.at;
   $('name').textContent = name || `Validator ${asked.id}`;
   $('facts').textContent = `${name ? `Validator ${asked.id}. ` : ''}Stake ${stake} MON, ${share < 0.01 ? 'under 0.01' : share.toFixed(2)} % of the total. Commission ${Number((shown.commission * 100).toFixed(2))} %.`
-    + (typeof current === 'boolean' && Math.abs(age) < OLD ? ` ${current ? 'Runs' : 'Not on'} ${book.expected}, the version the Foundation expects (seen at ${utc(book.at)} UTC).` : '');
+    + (typeof current === 'boolean' && age > -300 && age < OLD ? ` ${current ? 'Runs' : 'Not on'} ${book.expected}, the version the Foundation expects (seen at ${utc(book.at)} UTC).` : '');
 }
 
 function absent({ net, id }, epoch) {                                   // the signs around the name keep one written from right to left in its place
   // Never advice to restart: the number may be mistyped, and the set from the RPC may be wrong.
-  const [name] = entry(id), who = `Validator ${id}${name ? ` (\u2068${name}\u2069)` : ''}`;
-  const listed = book?.validators && name === undefined ? ' The Foundation does not list it either.' : '';
-  return `${who} is not in the active set of ${net} that the public RPC gave for epoch ${epoch}, so this page has no pauses for it.${listed} Check the number and the network.`;
+  const [name] = entry(id), who = `Validator ${id}${name ? ` (\u2068${name}\u2069)` : ''}`;      // a list without it proves nothing: it may be incomplete
+  return `${who} is not in the active set of ${net} that the public RPC gave for epoch ${epoch}, so this page has no pauses for it. Check the number and the network.`;
 }
 
 function card() {
@@ -186,7 +186,7 @@ async function load(again) {                                          // again: 
 
 // ---- hands
 const idOf = (e) => Number(e.target.closest?.('[data-rw]')?.dataset.rw.split('-')[1]) || null;
-const ID = /^[0-9]{1,9}$/;                                            // a validator ID: a whole number, small enough to be exact
+const ID = /^[1-9][0-9]{0,8}$/;                                       // a validator ID: a whole number from 1, small enough to be exact
 $('form').addEventListener('submit', (e) => {
   e.preventDefault(); const id = String($('id').value).trim();
   if (!ID.test(id)) { clear(); asked = null; return say('A validator ID is a whole number, for example 109.', true); }

@@ -86,7 +86,7 @@ done
 (( now <= from + LATE )) || die "missed the start of the pause: round $now. Run it again"
 # right before the answer: the time is not up, the block is still fresh, and NEED fits, counted from this moment and with the clocks
 # as far apart as they may be
-t=$(uptime_s) && (( t < end )) || die "round $from did not come in time"
+{ t=$(uptime_s) && (( t < end )); } || die "round $from did not come in time"
 ms=$(age "$stamp") || die "round $now of the log is no longer fresh. Run it again"
 lag=$(( (ms + AHEAD_MS + FAST_MS - 1) / FAST_MS ))                  # rounds the network may be ahead of our log
 (( to - now - lag >= need )) || die "round $now: only $(( to - now - lag )) rounds of the pause are left, and NEED=$NEED s may take $need. Run it again"

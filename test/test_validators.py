@@ -1,5 +1,5 @@
 """python3 -m unittest discover test      The list of names: what gets into it, what does not, and that a bad answer changes nothing."""
-import contextlib, io, json, os, sys, tempfile, threading, unittest
+import contextlib, io, json, os, sys, tempfile, threading, time, unittest
 from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import validators as v
@@ -46,11 +46,13 @@ class List(unittest.TestCase):
                            ("Example 🦏", "Example 🦏"), ("Node ❤️ by X", "Node ❤️ by X"), ("Z" + "̵" * 30 + "o", "Z̵̵o"), ("Café", "Café"),
                            ("x" * 40, "x" * 40), ("x" * 41, "x" * 39 + "…"), ("deadbeef", "deadbeef"),
                            ("192.0.2.11:9000 (Host City)", ""), ("node at 192.0.2.11", ""), ("node.example.com:8000", ""), ("2001:db8::1", ""),
-                           ("[2001:db8::7]:30303", ""), ("::1", ""), ("Node 2.0", "Node 2.0"), ("v0.17.1", "v0.17.1"), ("12:30 club", "12:30 club")]:
+                           ("[2001:db8::7]:30303", ""), ("::1", ""), ("Node 2.0", "Node 2.0"), ("v0.17.1", "v0.17.1"), ("12:30 club", "12:30 club"),
+                           ("Node 192.0.2.11.", ""), ("host:8000", ""), ("node.example.com.:8000", ""), ("Node:1", "Node:1"), ("192.0.2.4.5", "192.0.2.4.5")]:   # Н
             self.assertEqual(v.clean(text), want, ascii(text))
 
     def test_strange_answers(self):
         bad = [source("testnet"), source(expected_version="<b>1</b>"), source(expected_version="192.0.2.7"), source(expected_version="0.17"), source(expected_version=17),
+               source(expected_version="0.17.1-192.0.2.7"),                                                          # Н: an address after the version
                source(generated_at_ts="1797480306"), source(generated_at_ts=0), source(generated_at_ts=4102444800), source(generated_at_ts=True),
                source(rows=[row(1)]), source(rows=[row(i) for i in range(1, 151)] + ["x"]), {"network": "mainnet"}, {"network": "mainnet", "validators": {}}, [], {}, None]
         for data in bad:
@@ -103,6 +105,54 @@ class List(unittest.TestCase):
                 code, said = run({"mainnet": answer, "testnet": good("testnet")})
                 self.assertEqual((code, read(path)), (1, before)); self.assertIn("mainnet: no new list", said); self.assertNotIn("testnet:", said)
             self.assertEqual(sorted(os.listdir(folder)), ["validators-mainnet.json", "validators-testnet.json"])
+
+    # ---- the second review of the fixes (Codex, 20 December): Н, М and И
+    def test_twice_and_strange_shapes(self):
+        rows = [row(i, "Node %d" % i) for i in range(1, 151)] + [row(7, "Other 7"), {"id": 0, "name": "zero"}, {"id": 2 ** 32, "name": "big"}, {"id": "8", "name": "text"}]
+        out = v.cut(source(rows=rows), "mainnet")["validators"]
+        self.assertEqual(out[7], [""], "an ID that comes twice keeps a name"); self.assertNotIn(0, out); self.assertNotIn(2 ** 32, out); self.assertEqual(out[8], ["Node 8", True])
+        for r in ({"id": 1, "metrics": {"has_metrics": True}, "compliance": {"status": "green", "reasons": ["unknown"]}},
+                  {"id": 1, "metrics": {"has_metrics": True}, "compliance": {"status": "green", "reasons": [{"code": 7}]}},
+                  {"id": 1, "metrics": {"has_metrics": True}, "compliance": "green"}, {"id": 1, "metrics": "yes", "compliance": {"status": "green"}}):
+            self.assertIsNone(v.current(r), r)
+
+    def test_without_the_lock_nothing_is_written(self):
+        def opened(request, timeout): return contextlib.nullcontext(io.BytesIO(json.dumps(source("testnet" if "testnet" in request.full_url else "mainnet")).encode()))
+        def no(fd, how): raise OSError("no locks on this disk")
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(v.urllib.request, "urlopen", opened), mock.patch.object(v.fcntl, "flock", no), contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(v.main(folder), 1); self.assertEqual(os.listdir(folder), []); self.assertIn("nothing is written", said.getvalue())
+
+    def test_a_second_run_stops_while_the_first_one_writes(self):
+        inside, go = threading.Event(), threading.Event()
+        def opened(request, timeout):
+            if threading.current_thread().name == "first": inside.set(); go.wait(10)
+            return contextlib.nullcontext(io.BytesIO(json.dumps(source("testnet" if "testnet" in request.full_url else "mainnet")).encode()))
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(v.urllib.request, "urlopen", opened), contextlib.redirect_stderr(io.StringIO()) as said:
+            codes = []; first = threading.Thread(target=lambda: codes.append(("first", v.main(folder))), name="first", daemon=True); first.start(); inside.wait(5)
+            second = threading.Thread(target=lambda: codes.append(("second", v.main(folder))), name="second", daemon=True); second.start(); second.join(3)
+            waited = second.is_alive(); files = os.listdir(folder); go.set(); first.join(10); second.join(10)
+            self.assertFalse(waited, "the second run waited for the first one"); self.assertEqual(files, [], "the second run wrote")
+            self.assertEqual(sorted(codes), [("first", 0), ("second", 0)]); self.assertIn("another run is writing", said.getvalue())
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads any file")
+    def test_a_file_that_cannot_be_read_stays(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "validators-mainnet.json"); v.write(path, v.cut(source(generated_at_ts=1797480306 + 600), "mainnet")); before = read(path)
+            os.chmod(path, 0)
+            try:
+                with self.assertRaises(OSError): v.write(path, v.cut(source(), "mainnet"))      # older than the file, which cannot be read now
+            finally: os.chmod(path, 0o644)
+            self.assertEqual(read(path), before)
+
+    def test_a_slow_answer_ends_in_time(self):
+        class Drip(io.RawIOBase):
+            def readable(self): return True
+            def read1(self, n=-1): time.sleep(0.2); return b" "
+            def read(self, n=-1): time.sleep(30); return b""
+        def opened(request, timeout): return contextlib.nullcontext(Drip())
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(v.urllib.request, "urlopen", opened), mock.patch.object(v, "WAIT", 1, create=True), contextlib.redirect_stderr(io.StringIO()):
+            codes = []; run = threading.Thread(target=lambda: codes.append(v.main(folder)), daemon=True); run.start(); run.join(6)
+            self.assertFalse(run.is_alive(), "a server that sends one byte at a time held the run"); self.assertEqual(codes, [1])
 
 
 if __name__ == "__main__":

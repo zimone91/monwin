@@ -62,12 +62,16 @@ export function unpackResults(hex) {
   return out;
 }
 
-/** One RPC server. It sends at most BATCH calls in a request and no more than its rate a second, and it checks every answer. */
+const sent = new Map();                           // the times of the calls to each server in the last second, for every reading of this page
+/** One RPC server. It sends at most BATCH calls in a request and no more than its rate in any second, and it checks every answer. */
 class Server {
-  constructor(url, by, rate) { this.url = url; this.by = by; this.host = new URL(url).host; this.gap = 1000 / rate; this.free = 0; this.misses = 0; }
+  constructor(url, by, rate) { this.url = url; this.by = by; this.host = new URL(url).host; this.rate = rate; this.misses = 0; if (!sent.has(url)) sent.set(url, []); }
   async post(calls) {
-    const now = Date.now(); if (this.free > now) await wait(this.free - now);
-    this.free = Math.max(this.free, Date.now()) + calls.length * this.gap;
+    for (const log = sent.get(this.url); ;) {      // counted when the calls are sent, over all readings at once
+      const now = Date.now(); while (log.length && log[0] <= now - 1000) log.shift();
+      if (log.length + calls.length <= this.rate) { for (let i = 0; i < calls.length; i++) log.push(now); break; }
+      await wait(log[log.length + calls.length - this.rate - 1] + 1001 - now);
+    }
     let res, out;
     const body = JSON.stringify(calls.map(([method, params], id) => ({ jsonrpc: '2.0', id, method, params })));
     try { res = await fetch(this.url, { method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(15000) }); }

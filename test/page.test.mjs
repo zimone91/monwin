@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { browser, fakeRpc, PLAIN } from './dom.mjs';
 import { NETWORKS } from '../chain.js';
 
@@ -55,7 +56,7 @@ test('without a picked pause the page does not show one as on by the clock alone
 test('a validator ID that is not a whole number is refused before any request (Codex 8.4)', async () => {
   const p = await page(PLAIN);
   try {
-    for (const id of ['12abc', '1e3', '99999999999999999999']) {
+    for (const id of ['12abc', '1e3', '99999999999999999999', '0', '007']) {
       await p.ask(id); assert.match(p.$('state').textContent, /whole number/, p.$('state').textContent); assert.equal(p.$('out').hidden, true);
     }
   } finally { p.rpc.stop(); }
@@ -224,4 +225,25 @@ test('8.4 an ID after the # that is not a whole number: no request at all', asyn
     const b = browser(); location.hash = '#net=mainnet&id=1e3'; await import(`../page.js?page=${++n}`); await settle();
     assert.equal((await rpc.hits(0)) + (await rpc.hits(1)), 0); assert.equal(b.$('id').value, '');
   } finally { rpc.stop(); }
+});
+
+// ---- the second review of the fixes: О and Н
+const cli = (rpc, args) => JSON.parse(execFileSync('python3', ['-I', new URL('./find.py', import.meta.url).pathname, JSON.stringify({ net: 'mainnet', cli: args, rpc: rpc.urls, by: rpc.by })], { encoding: 'utf8' }).trim().split('\n').at(-1));
+
+test('О the command line lists the pauses that the page puts into its command', async () => {
+  const p = await page(PLAIN);
+  try {
+    await p.ask(109); const onPage = p.$('code').textContent.match(/PAUSES="([^"]+)"/)[1], said = cli(p.rpc, ['109', 'mainnet', '240']);
+    assert.equal(said.out.match(/PAUSES="([^"]*)"/)?.[1], onPage, said.out);
+  } finally { p.rpc.stop(); }
+});
+
+test('Н the list of names proves nothing by what it lacks, and a version from the future is not shown', async () => {
+  const p = await page(PLAIN), real = globalThis.fetch; let at = 1798069800 - 60;
+  globalThis.fetch = (url, o) => (String(url).endsWith('validators-mainnet.json') ? Promise.resolve(new Response(JSON.stringify({ at, expected: '0.17.1', validators: { 109: ['Example node', true] } }))) : real(url, o));
+  try {
+    await p.ask(999); assert.match(p.$('state').textContent, /not in the active set/); assert.doesNotMatch(p.$('state').textContent, /Foundation/, p.$('state').textContent);
+    await p.ask(109); assert.match(p.$('facts').textContent, /Runs 0\.17\.1/);
+    at = 1798069800 + 600; await p.ask(109); assert.doesNotMatch(p.$('facts').textContent, /Runs 0\.17\.1/, 'a list from ten minutes ahead speaks for the node');
+  } finally { globalThis.fetch = real; p.rpc.stop(); }
 });

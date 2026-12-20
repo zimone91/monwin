@@ -14,8 +14,8 @@ const python = (q) => new Promise((ok) => execFile('python3', ['-I', FIND_PY, JS
   try { ok(JSON.parse(out.trim().split('\n').at(-1))); } catch { ok({ error: 'pauses.py stopped: ' + String(errText).trim().split('\n').at(-1) }); }
 }));
 /** findPauses in a thread of its own, so that a search that never ends can be stopped: its answer, { error } or { hang: true } */
-async function js(rpc, id) {
-  const w = new Worker(new URL('./find.mjs', import.meta.url), { workerData: { net: 'mainnet', id, conf: { rpc: rpc.urls, by: rpc.by, rate: 1000 } } });
+async function js(rpc, id, { rate = 1000, twice = false } = {}) {
+  const w = new Worker(new URL('./find.mjs', import.meta.url), { workerData: { net: 'mainnet', id, twice, conf: { rpc: rpc.urls, by: rpc.by, rate } } });
   try { return await new Promise((ok) => { const t = setTimeout(() => ok({ hang: true }), SECONDS * 1000); w.on('message', (m) => { clearTimeout(t); ok(m); }); w.on('error', (e) => { clearTimeout(t); ok({ error: e.message }); }); }); }
   finally { await w.terminate(); }
 }
@@ -160,4 +160,24 @@ test('1.2 the epoch, the lists and the stakes are read at block H of the answer,
   scene(PLAIN, async (rpc) => {
     const out = await run(rpc, 109); await holds(rpc, 109, out);
     for (const i of [0, 1]) assert.deepEqual(await rpc.tags(i), ['0x' + out.js.head.toString(16)], `server ${i + 1}`);
+  }));
+
+test('К no more than 15 calls to one server in any second, also from two readings at once', () =>
+  scene(PLAIN, async (rpc) => {
+    const [a, b] = await Promise.all([js(rpc, 109, { rate: 15, twice: true }), python({ net: 'mainnet', id: 109, rpc: rpc.urls, by: rpc.by, rate: 15 })]);
+    assert.ok(a.inSet && b.inSet, JSON.stringify([a.error, b.error]));
+    for (const i of [0, 1]) {
+      const all = await rpc.times(i);
+      for (const who of ['JS', 'Python']) {                          // Python says "monwin", the fetch of Node something else
+        const t = all.filter((x) => (x[2] === 'monwin') === (who === 'Python'));
+        const worst = Math.max(0, ...t.map(([s]) => t.filter(([u]) => u >= s && u < s + 1).reduce((n, x) => n + x[1], 0)));
+        assert.ok(worst <= 15, `server ${i + 1}, ${who}: ${worst} calls in one second`);
+      }
+    }
+  }));
+
+test('И servers that send one byte a second do not hold the reading up', () =>
+  scene({ ...PLAIN, servers: [{ by: MF, drip: true }, { by: GS, drip: true }, { by: MF }] }, async (rpc) => {
+    const r = await python({ net: 'mainnet', id: 109, rpc: rpc.urls, by: rpc.by, timeout: 2 });     // JS: the signal of its fetch ends the whole answer
+    assert.ok(!r.hang, 'the reading never ended'); assert.match(r.error ?? '', /does not answer/, JSON.stringify(r));
   }));

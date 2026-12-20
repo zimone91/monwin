@@ -4,6 +4,6 @@ import { workerData, parentPort } from 'node:worker_threads';
 const chain = await import('../chain.js');
 Object.assign(chain.NETWORKS[workerData.net], workerData.conf);
 try {
-  const r = await chain.findPauses(workerData.net, workerData.id);
+  const [r] = await Promise.all(Array.from({ length: workerData.twice ? 2 : 1 }, () => chain.findPauses(workerData.net, workerData.id)));   // twice: two readings at once
   parentPort.postMessage(r.inSet ? { inSet: true, round: r.round, head: r.head, pace: r.pace, knownUntil: r.knownUntil, starts: r.starts, pauses: r.pauses } : { inSet: false });
 } catch (e) { parentPort.postMessage({ error: e.message }); }
