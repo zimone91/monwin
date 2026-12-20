@@ -18,19 +18,25 @@ die() { echo "wait-for-pause: $*" >&2; exit 1; }
 if [ $# -gt 0 ]; then PAUSES=$1; else PAUSES=${PAUSES:-}; fi           # an empty argument is an empty list, not the old one
 UNIT=${UNIT:-monad-ledger-tail}; NEED=${NEED:-160}; STALE_MS=${STALE_MS:-5000}; READ_S=${READ_S:-10}; SLACK=${SLACK:-100}
 CLEAR=4; LATE=60                    # rounds after the last own block: from here on our block is safely in the chain; from here on it is too late
-FAST_MS=250; AHEAD_MS=2000          # a round never takes less than this; a block may look this much ahead of our clock
+FAST_MS=250; AHEAD_MS=2000          # a round never takes less than this; the clocks of the node and of the block may differ this much, either way
+FAR=60000                           # rounds: no schedule is known further ahead than this
 
 [[ $NEED =~ ^[1-9][0-9]{0,3}$ ]] || die "NEED is the number of seconds your restart needs, for example NEED=160"
+[[ $READ_S =~ ^[1-9][0-9]?$ && $STALE_MS =~ ^[1-9][0-9]{2,4}$ && $SLACK =~ ^[0-9]{1,4}$ ]] || die "READ_S, STALE_MS and SLACK are small whole numbers; leave them out for the defaults"
 [[ $PAUSES =~ ^[1-9][0-9]{0,11}-[1-9][0-9]{0,11}(\ [1-9][0-9]{0,11}-[1-9][0-9]{0,11})*$ ]] || die "give the list of pauses, for example \"131601362-131602431 131604765-131605913\""
-for p in $PAUSES; do (( 10#${p%-*} < 10#${p#*-} )) || die "in $p the first round is not before the second one"; done
+last=0; for p in $PAUSES; do
+  (( 10#${p%-*} < 10#${p#*-} )) || die "in $p the first round is not before the second one"
+  (( 10#${p%-*} >= last )) || die "the pauses of the list do not follow each other at $p; the pauses of one validator always do. Take a new list"
+  last=$((10#${p#*-})); done
 command -v python3 >/dev/null || die "python3 is needed to read the log"
 need=$(( (NEED * 1000 + FAST_MS - 1) / FAST_MS ))                     # rounds that NEED seconds may take at the fastest
+clocks=$(( (AHEAD_MS + FAST_MS) / FAST_MS ))                          # rounds the answer counts for the clocks even with a block that is new
 
-# The newest proposed block in the log, as "round age_in_ms", or nothing. A failed read, a block older than STALE_MS, or one from the future do not count.
+# The newest proposed block in the log, as "round stamp_ms", or nothing; a failed read gives nothing. Its age is counted apart, by age().
 # No "-n" for journalctl: with --since it gives the first lines of the range on Ubuntu 22.04, not the last ones.
 read -r -d '' NEWEST <<'PY'
 import json, re, sys
-now, stale, ahead = (int(x) for x in sys.argv[1:4]); best = None
+best = None
 for line in sys.stdin:
     try: f = json.loads(line).get("fields")
     except Exception: continue
@@ -38,43 +44,50 @@ for line in sys.stdin:
     r, t = f.get("round"), f.get("block_ts_ms")
     if isinstance(r, str) and isinstance(t, str) and re.fullmatch(r"[0-9]{1,15}", r) and re.fullmatch(r"[0-9]{1,15}", t) and (best is None or int(r) > best[0]):
         best = (int(r), int(t))
-if best and -ahead <= now - best[1] <= stale: print(best[0], max(0, now - best[1]))
+if best: print(best[0], best[1])
 PY
 newest() {
-  local out now
-  out=$(timeout "$READ_S" journalctl -u "$UNIT" --since=-30s --no-pager -o cat 2>/dev/null) || return 1
-  now=$(date +%s%3N) && [[ $now =~ ^[0-9]{13}$ ]] || return 1
-  python3 -I -c "$NEWEST" "$now" "$STALE_MS" "$AHEAD_MS" <<<"$out"
+  local out
+  out=$(timeout -k 2 "$READ_S" journalctl -u "$UNIT" --since=-30s --no-pager -o cat 2>/dev/null) || return 1
+  python3 -I -c "$NEWEST" <<<"$out"
 }
+# Milliseconds since a stamp, by the clock of this machine at this moment, or nothing: a block older than STALE_MS, or one more than
+# AHEAD_MS ahead of the clock, does not count. Asked right before every decision, so that the time of reading counts too.
+age() { local now; now=$(date +%s%3N) && [[ $now =~ ^[0-9]{13}$ ]] || return 1; (( now - $1 >= -AHEAD_MS && now - $1 <= STALE_MS )) || return 1; echo $(( now - $1 )); }
 uptime_s() { local u; read -r u _ < /proc/uptime && [[ $u =~ ^[0-9]+ ]] && echo "${BASH_REMATCH[0]}"; }   # seconds since boot: a clock that never jumps
 
-got=""; for _ in 1 2 3 4 5; do got=$(newest) && [ -n "$got" ] && break; got=""; sleep 1; done
+got=""; for _ in 1 2 3 4 5; do got=$(newest) && [ -n "$got" ] && age "${got#* }" >/dev/null && break; got=""; sleep 1; done
 [ -n "$got" ] || die "no fresh round in the log of $UNIT. Is the node in sync, and does the service run? To start it: systemctl start $UNIT"
 now=${got% *}
 from=""; for p in $PAUSES; do
   a=$((10#${p%-*})); b=$((10#${p#*-}))
   (( now < a )) || continue
-  if (( b - a - CLEAR >= need )); then from=$a; to=$b; break; fi
+  if (( b - a - CLEAR - clocks >= need )); then from=$a; to=$b; break; fi        # what the answer at the start will ask for, at least
   echo "Skipping $p: it holds less than NEED=$NEED s after the start."
 done
 [ -n "$from" ] || die "no pause of the list is ahead and long enough for NEED=$NEED s. Take a new list, or a smaller NEED if your restart is faster"
+(( from - now <= FAR )) || die "the next pause of the list is $((from - now)) rounds away, further than a schedule is ever known. Is the list for this network and this validator?"
 [ -n "${TMUX:-}${STY:-}" ] || echo "Note: this does not look like tmux. If the connection drops, the wait ends."
 t0=$(uptime_s) || die "cannot read /proc/uptime"
 left=$(( (from - now) * 3 / 10 )); end=$(( t0 + left * 4 / 3 + SLACK ))
 echo "Round $now. The next pause starts after round $from, in about $((left / 60)) min $((left % 60)) s, and lasts about $(( (to - from) * 3 / 10 )) s. NEED=$NEED s. Ctrl-C to stop waiting."
 shown=""
 while :; do
-  got=$(newest) || got=""
+  got=$(newest) && [ -n "$got" ] && age "${got#* }" >/dev/null || got=""
   t=$(uptime_s) || die "cannot read /proc/uptime"
   (( t < end )) || die "round $from did not come in time"           # also after a read that took long
   if [ -n "$got" ]; then
-    now=${got% *}; age=${got#* }
+    now=${got% *}; stamp=${got#* }
     (( now >= from + CLEAR )) && break                               # four rounds later our own block is safely in the chain
     m=$(( (from - now) / 200 )); [ "$m" = "$shown" ] || { shown=$m; echo "  about $m min left"; }
   fi
   sleep 1
 done
 (( now <= from + LATE )) || die "missed the start of the pause: round $now. Run it again"
-lag=$(( (age + FAST_MS - 1) / FAST_MS ))                           # rounds the network may be ahead of our log
+# right before the answer: the time is not up, the block is still fresh, and NEED fits, counted from this moment and with the clocks
+# as far apart as they may be
+t=$(uptime_s) && (( t < end )) || die "round $from did not come in time"
+ms=$(age "$stamp") || die "round $now of the log is no longer fresh. Run it again"
+lag=$(( (ms + AHEAD_MS + FAST_MS - 1) / FAST_MS ))                  # rounds the network may be ahead of our log
 (( to - now - lag >= need )) || die "round $now: only $(( to - now - lag )) rounds of the pause are left, and NEED=$NEED s may take $need. Run it again"
-echo "Round $now. The pause has started, about $(( (to - now) * 3 / 10 )) s of it are left."
+echo "Round $now. The pause has started, at least $(( (to - now - lag) * FAST_MS / 1000 )) s of it are left."

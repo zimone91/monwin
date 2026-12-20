@@ -6,13 +6,15 @@ T=$(mktemp -d) || { echo "cannot make a temporary folder"; exit 1; }
 [ -n "$T" ] && [ -d "$T" ] || { echo "cannot make a temporary folder"; exit 1; }
 trap 'rm -rf -- "$T"' EXIT
 [ -z "${INNER:-}" ] || exit 3                                     # only the first check below runs this file once more
-mkdir "$T/bin" "$T/d" || exit 1; bad=0
+mkdir "$T/bin" "$T/d" "$T/p" || exit 1; bad=0
 
-# The pretend journalctl: each call takes the first line of $Q, "round age_ms exit_code sleep_s", and keeps the last line for good.
+# The pretend journalctl: each call takes the first line of $Q, "round age_ms exit_code sleep_s deaf", and keeps the last line for good.
+# deaf=1: it does not stop on TERM.
 # Around the newest proposed block it prints lines that must not count: another message that names proposed_block, one without a round, a finalized block.
 cat > "$T/bin/journalctl" <<'J'
 #!/bin/bash
-read -r r age rc nap < "$Q"; [ "$(wc -l < "$Q")" -gt 1 ] && sed -i 1d "$Q"
+read -r r age rc nap deaf < "$Q"; [ "$(wc -l < "$Q")" -gt 1 ] && sed -i 1d "$Q"
+[ "${deaf:-0}" = 1 ] && trap '' TERM
 sleep "${nap:-0}"; now=$(command -p date +%s%3N); ts=$((now - ${age:-0}))
 line() { printf '{"timestamp":"x","level":"INFO","fields":{"message":"%s","round":"%s","parent_round":"%s","epoch":"2629","block_ts_ms":"%s"}}\n' "$1" "$2" "$(($2 - 1))" "$3"; }
 printf '{"fields":{"message":"other","note":"proposed_block","round":"%s","block_ts_ms":"%s"}}\n' "$((r + 500))" "$ts"
@@ -21,9 +23,11 @@ line proposed_block $((r - 2)) $((ts - 600)); line finalized_block $((r - 3)) $(
 exit "${rc:-0}"
 J
 printf '#!/bin/bash\n[ "$1" = "+%%s%%3N" ] && exit 1\nexec /usr/bin/date "$@"\n' > "$T/d/date"      # a date that cannot give milliseconds
-chmod +x "$T/bin/journalctl" "$T/d/date"
+# a python3 that is held back PYNAP seconds from its second call on, as a machine under load may hold a process back
+printf '#!/bin/bash\nn=$(( $(cat "$Q.n" 2>/dev/null || echo 0) + 1 )); echo $n > "$Q.n"\n[ "$n" -ge 2 ] && sleep "${PYNAP:-0}"\nexec /usr/bin/python3 "$@"\n' > "$T/p/python3"
+chmod +x "$T/bin/journalctl" "$T/d/date" "$T/p/python3"
 
-q() { tr '|' '\n' <<<"$1" > "$T/q"; }                               # the log the next run will see
+q() { tr '|' '\n' <<<"$1" > "$T/q"; rm -f "$T/q.n"; }              # the log the next run will see
 w() { env Q="$T/q" PATH="$T/bin:$PATH" TMUX=x "$@"; }                # run with the pretend journalctl
 check() {                                                           # name, expected exit code, patterns joined by " ;; ", then the command
   local name=$1 want=$2 pats=$3 out code ok=1 pat; shift 3; local t0; t0=$(date +%s)
@@ -40,14 +44,25 @@ check stops-without-a-temporary-folder 1 'cannot make a temporary folder' env TM
 # when it returns 0: four rounds after our last block, with NEED seconds of the pause still ahead (NEED=160 s: 640 rounds at 0.25 s)
 q "999 0|1000 0|1001 0|1002 0|1003 0|1004 0"; check starts-four-rounds-after-our-block 0 '^Round 1004\. The pause has started' run "1000-2000"
 q "999 0|1003 0"; check not-on-our-block-or-the-three-after 1 'round 1000 did not come in time' w SLACK=1 timeout 60 bash wait-for-pause.sh "1000-2000"
-q "999 0|1004 0"; check takes-the-first-pause-ahead 0 'after round 1000, ;; ^Round 1004\. The pause has started' run "500-1400 1000-2000"
+q "999 0|1004 0"; check takes-the-first-pause-ahead 0 'after round 1000, ;; ^Round 1004\. The pause has started' run "500-900 1000-2000"
 q "999 0|1604 0"; check skips-a-pause-shorter-than-NEED 0 '^Skipping 1000-1500 ;; ^Round 1604\. The pause has started' run "1000-1500 1600-2600"
 q "999 0"; check refuses-when-no-pause-is-long-enough 1 'no pause of the list is ahead and long enough' run "1000-1500"
 q "999 0|1004 0"; check a-smaller-NEED-fits-a-shorter-pause 0 '^Round 1004\. The pause has started' w NEED=100 timeout 60 bash wait-for-pause.sh "1000-1500"
 q "999 0|1800 0"; check refuses-after-the-end-of-the-pause 1 'missed the start of the pause: round 1800' run "1000-1700"
 q "999 0|1060 0"; check takes-it-sixty-rounds-late 0 '^Round 1060\. The pause has started' run "1000-2000"
 q "999 0|1061 0"; check refuses-it-sixty-one-rounds-late 1 'missed the start of the pause: round 1061' run "1000-2000"
-q "999 0|1060 2000"; check counts-the-lag-of-the-log 1 'only 63[0-2] rounds of the pause are left' run "1000-1700"   # 1700-1060 = 640 would pass without the lag of 2 s
+q "999 0|1060 2000"; check counts-the-lag-of-the-log 1 'only 62[0-9] rounds of the pause are left' run "1000-1700"   # 1700-1060 = 640 would pass without the lag of 2 s and the 2 s for the clocks
+
+# Г, П and И of the second review (Codex, 20 December): the age of the reading at the moment of the answer, a list that cannot be right, reads that do not stop
+q "999 0|1004 0"; check counts-two-seconds-for-the-clocks 1 'no pause of the list is ahead and long enough' run "1000-1650"   # 646 rounds after ours, 640 needed and 9 for the clocks
+q "999 0|1004 0"; check a-reading-held-back-is-old 1 'round 1000 did not come in time' env Q="$T/q" PATH="$T/p:$T/bin:$PATH" TMUX=x PYNAP=2 STALE_MS=1000 SLACK=5 timeout 60 bash wait-for-pause.sh "1000-2000"
+q "999 0|1004 0"; check a-reading-held-back-counts-its-time 1 'rounds of the pause are left' env Q="$T/q" PATH="$T/p:$T/bin:$PATH" TMUX=x PYNAP=4 NEED=1 timeout 60 bash wait-for-pause.sh "1000-1022"
+q "999 0|1004 0"; check refuses-pauses-that-overlap 1 'do not follow each other' run "1000-2000 1050-2050"
+q "999 0|1004 0"; check takes-pauses-that-share-an-end 0 '^Round 1004\. The pause has started' run "500-1000 1000-2000"
+q "999 0"; check refuses-a-list-of-another-network 1 'further than a schedule is ever known' w timeout 10 bash wait-for-pause.sh "131601362-131602431"
+q "999 0|999 0 0 8 1"; check a-read-deaf-to-TERM-is-killed 1 'round 1000 did not come in time' w READ_S=1 SLACK=1 timeout 60 bash wait-for-pause.sh "1000-2000"
+[ "$took" -lt 6 ] || { echo "FAIL a-read-deaf-to-TERM-is-killed: took $took s"; bad=$((bad + 1)); }
+for v in READ_S=0 STALE_MS=0 SLACK=x; do q "999 0|1004 0"; check "refuses-$v" 1 'small whole numbers' w env "$v" timeout 60 bash wait-for-pause.sh "1000-2000"; done
 
 # what it refuses to read
 check refuses-a-pair-the-wrong-way-round 1 'first round is not before the second' run "1000-999"
