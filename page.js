@@ -149,7 +149,7 @@ async function load(again) {                                          // again: 
   const mine = again ? run : ++run, q = asked, file = readList(q.net); tried = now();
   if (!again) { if (picked) drop(); clearInterval(timer); shown = null; $('out').hidden = $('copy').hidden = $('go').disabled = true; $('code').textContent = NOTHING; book = null; }
   try {
-    const r = await findPauses(q.net, q.id, (t) => { if (!again && mine === run) say(t + '…'); }, again ? shown : null), names = await file;
+    const r = await findPauses(q.net, q.id, (t) => { if (!again && mine === run) say(t + '…'); }), names = await file;
     if (mine !== run) return;
     book = names ?? book;
     if (!r.inSet) { if (picked) drop(); clearInterval(timer); shown = null; $('out').hidden = true; return say(absent(q, r.epoch)); }

@@ -1,23 +1,46 @@
 // What the schedule needs from the chain: the validators of an epoch with their stakes, and the round of a block.
-// Public RPC only, about seven requests for a question. Nothing is sent anywhere else.
+// Everything is read at one block, from two public RPC servers, of two providers where the network has them, and the two have to give
+// the same answers. Public RPC only, nothing is sent anywhere else.
 import { Schedule, pauses } from './schedule.js';
 
-// skipped: rounds that had no block since the start, on 17 December 2026. Only a first guess, the search goes on from there.
+// by: who runs each server, as docs.monad.xyz listed them on 20 December 2026: the Monad Foundation or one of two other providers; two
+// servers of different providers are compared where the network has them. least: a set of fewer validators than this is not believed
+// (that day the active set had 197 validators on mainnet and 200 on testnet). rate: calls a second to one server, under its limit.
 export const NETWORKS = {
-  mainnet: { rpc: ['https://rpc.monad.xyz', 'https://rpc1.monad.xyz', 'https://rpc2.monad.xyz', 'https://rpc3.monad.xyz', 'https://rpc-mainnet.monadinfra.com'], skipped: 160990 },
-  testnet: { rpc: ['https://testnet-rpc.monad.xyz', 'https://rpc-testnet.monadinfra.com'], skipped: 667500 },
+  mainnet: {
+    rpc: ['https://rpc.monad.xyz', 'https://rpc1.monad.xyz', 'https://rpc2.monad.xyz', 'https://rpc3.monad.xyz', 'https://rpc-mainnet.monadinfra.com'],
+    by: ['Foundation', 'Foundation', 'other 1', 'other 2', 'Foundation'], least: 100, rate: 15,
+  },
+  testnet: {
+    rpc: ['https://testnet-rpc.monad.xyz', 'https://rpc-testnet.monadinfra.com'],
+    by: ['Foundation', 'Foundation'], least: 100, rate: 15,
+  },
 };
 const STAKING = '0x0000000000000000000000000000000000001000', MULTICALL = '0xcA11bde05977b3631167028862bE2a173976CA11';
 const GET = { epoch: '0x757991a8', consensus: '0xfb29b729', snapshot: '0xde66a368', validator: '0x2b6d639a', proposer: '0xfbacb0be', aggregate3: '0x82ad56cb' };
-const EPOCH_BLOCKS = 50000, START_DELAY = 5000;        // blocks in an epoch; rounds from its last block to the start of the next one
-const LOOK = 10, ENOUGH = 8;                           // authors read to find the round, and how many of them have to fit
+const EPOCH_BLOCKS = 50000, START_DELAY = 5000;   // blocks in an epoch; rounds from its last block to the start of the next one
+const LOOK = 10, SKIPS = 4;                       // blocks whose authors are read together; rounds without a block among them, at most
+const BEHIND = 30, LAG = 60;                      // blocks between the newest one and the one that is read; a server further behind is not used
+const BATCH = 10, PAGES = 10;                     // calls in one request (two of the public servers take no more); pages of the list of validators
+const BACK = [1000, 400, 150];                    // blocks back for the length of a round: most servers give rounds only for the newest ~1000 blocks
 
-const word = (n) => n.toString(16).padStart(64, '0');
+const word = (n) => BigInt(n).toString(16).padStart(64, '0'), hexOf = (n) => '0x' + n.toString(16);
 const words = (hex) => { const out = []; for (let i = 2; i + 64 <= hex.length; i += 64) out.push(BigInt('0x' + hex.slice(i, i + 64))); return out; };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), clock = () => Date.now() / 1000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), clock = () => Date.now() / 1000, same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 let wait = sleep;
 /** A hidden tab holds timers back, up to a minute. While the page has to be on time it gives another way to wait here. */
 export const setWait = (f) => { wait = f ?? sleep; };
+
+/** a whole number from a hex string of the RPC, or an error that says what it was */
+function num(x, what) {
+  if (typeof x !== 'string' || !/^0x[0-9a-fA-F]{1,13}$/.test(x)) throw new Error(`gives ${what} that is not a number`);
+  return Number(x);
+}
+/** the 32-byte words of an answer of eth_call */
+function wordsOf(x, what) {
+  if (typeof x !== 'string' || !/^0x([0-9a-fA-F]{64})*$/.test(x)) throw new Error(`gives ${what} that cannot be read`);
+  return words(x.toLowerCase());
+}
 
 /** many calls to the staking precompile in one, through Multicall3.aggregate3 */
 export function packCalls(datas) {
@@ -27,133 +50,229 @@ export function packCalls(datas) {
   return GET.aggregate3 + word(32) + word(items.length) + heads.join('') + items.join('');
 }
 export function unpackResults(hex) {
-  const num = (byte) => Number(BigInt('0x' + hex.slice(2 + 2 * byte, 66 + 2 * byte))), out = [];
+  const num = (byte) => { const w = hex.slice(2 + 2 * byte, 66 + 2 * byte); if (w.length !== 64) throw new Error('gives a Multicall answer that cannot be read'); return Number(BigInt('0x' + w)); }, out = [];
   for (let i = 0, n = num(32); i < n; i++) {
-    const t = 64 + num(64 + 32 * i);
+    const t = 64 + num(64 + 32 * i), len = num(t + 64), data = hex.slice(2 + 2 * (t + 96), 2 + 2 * (t + 96 + len));
     if (!num(t)) throw new Error('A read from the staking contract failed');
-    out.push('0x' + hex.slice(2 + 2 * (t + 96), 2 + 2 * (t + 96 + num(t + 64))));
+    if (data.length !== 2 * len) throw new Error('gives a Multicall answer that cannot be read');
+    out.push('0x' + data);
   }
   return out;
 }
 
+/** One RPC server. It sends at most BATCH calls in a request and no more than its rate a second, and it checks every answer. */
+class Server {
+  constructor(url, by, rate) { this.url = url; this.by = by; this.host = new URL(url).host; this.gap = 1000 / rate; this.free = 0; this.misses = 0; }
+  async post(calls) {
+    const now = Date.now(); if (this.free > now) await wait(this.free - now);
+    this.free = Math.max(this.free, Date.now()) + calls.length * this.gap;
+    let res, out;
+    const body = JSON.stringify(calls.map(([method, params], id) => ({ jsonrpc: '2.0', id, method, params })));
+    try { res = await fetch(this.url, { method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(15000) }); }
+    catch (e) { throw new Error(`cannot be reached (${e.message})`); }
+    if (!res.ok) throw new Error(`answers HTTP ${res.status}`);
+    try { out = await res.json(); } catch { throw new Error('gives an answer that is not JSON'); }
+    if (!Array.isArray(out) || out.length !== calls.length) throw new Error(`gives ${Array.isArray(out) ? out.length : 'no list of'} answers to ${calls.length} questions`);
+    const got = [];
+    for (const x of out) { if (!Number.isInteger(x?.id) || x.id < 0 || x.id >= calls.length || got[x.id]) throw new Error('gives an answer with a wrong or repeated id'); got[x.id] = x; }
+    return got.map((x) => { if (x.error != null || x.result == null) throw new Error(`gives an error: ${String(x.error?.message ?? 'no result').slice(0, 100)}`); return x.result; });
+  }
+  async ask(calls) { const out = []; for (let i = 0; i < calls.length; i += BATCH) out.push(...(await this.post(calls.slice(i, i + BATCH)))); return out; }
+}
+
+/** Two servers that answer the same questions about the same block. One that fails, lags or answers nonsense gives its place to another. */
 export class Chain {
-  constructor(network) { this.net = NETWORKS[network]; this.turn = 0; }       // turn: the servers take turns, so none gets all the requests
-  /** calls: [[method, params], ...] in one request, the answers in the same order */
-  async ask(calls) {
-    const body = calls.map(([method, params], id) => ({ jsonrpc: '2.0', id, method, params }));
-    let last;
-    for (let k = 0; k < 8; k++) {
-      try {
-        const res = await fetch(this.net.rpc[this.turn++ % this.net.rpc.length], { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const out = await res.json(), bad = Array.isArray(out) ? out.find((x) => x.error || x.result == null) : out;
-        if (bad || out.length !== body.length) throw new Error(bad?.error?.message ?? 'an answer is missing');
-        return out.sort((a, b) => a.id - b.id).map((x) => x.result);
-      } catch (e) { last = e; await wait(250 * (k + 1)); }
-    }
-    throw new Error('The public RPC does not answer: ' + last.message);
+  constructor(network) {
+    const net = NETWORKS[network]; if (!net) throw new Error('The network is mainnet or testnet.');
+    this.net = net; this.network = network; this.why = '';
+    this.pool = net.rpc.map((url, i) => new Server(url, net.by?.[i] ?? url, net.rate ?? 15));
+    for (let i = this.pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [this.pool[i], this.pool[j]] = [this.pool[j], this.pool[i]]; }  // none gets all the requests
+    this.pair = [this.pool[0], null]; this.pair[1] = this.pick(this.pair[0]);
   }
-  read(data, block = 'latest') { return ['eth_call', [{ to: STAKING, data }, block]]; }
-  async height() { return Number((await this.ask([['eth_blockNumber', []]]))[0]); }
-  /** { epoch, nextKnown }: nextKnown is true in the last 5000 rounds of an epoch, when the stakes of the next one are fixed */
-  async epoch() { const w = words((await this.ask([this.read(GET.epoch)]))[0]); return { epoch: Number(w[0]), nextKnown: w[1] === 1n }; }
-  /** the schedule of the running epoch ('now') or of the next one ('next') */
-  async schedule(which, nextKnown) {
-    const view = which === 'now' && nextKnown ? 'snapshot' : 'consensus', ids = [];
-    for (let start = 0; ;) {
-      const w = words((await this.ask([this.read(GET[view] + word(start))]))[0]), n = Number(w[3] ?? 0n);
-      for (let i = 0; i < n; i++) ids.push(Number(w[4 + i]));
-      if (w[0] === 1n || !n) break;
-      start = Number(w[1]);
+  /** a server that is not in use and has not failed, of another provider than `other` if there is one */
+  pick(other) { const free = this.pool.filter((s) => !s.out && !this.pair.includes(s)); return free.find((s) => s.by !== other?.by) ?? free[0] ?? null; }
+  drop(i, why) { const s = this.pair[i]; s.out = true; this.why = `${s.host} ${why}`; this.pair[i] = this.pick(this.pair[1 - i]); }
+  /** the calls on the server in place i, its answer through read(); a server gets two tries */
+  async one(i, calls, read = (x) => x) {
+    for (;;) {
+      const s = this.pair[i]; if (!s) throw new Error(`The public RPC does not answer: ${this.why}. Try again in a few minutes.`);
+      try { const out = read(await s.ask(calls)); s.misses = 0; return out; }
+      catch (e) { if (++s.misses < 2) await wait(1000); else if (this.pair[i] === s) this.drop(i, e.message); }
     }
-    const [all] = await this.ask([['eth_call', [{ to: MULTICALL, data: packCalls(ids.map((id) => GET.validator + word(id))) }, 'latest']]]);
-    return new Schedule(unpackResults(all).map((hex, i) => {
-      const w = words(hex), at = 2 + Number(w[10]) * 2, len = Number(BigInt('0x' + hex.slice(at, at + 64)));
-      return { id: ids[i], key: hex.slice(at + 64, at + 64 + 2 * len), stake: w[view === 'snapshot' ? 8 : 6], commission: w[view === 'snapshot' ? 9 : 7] };
-    }));
   }
-  /** the authors of LOOK blocks in a row and the times of a few more blocks, in one request */
-  async look(block, times = []) {
-    const calls = []; for (let i = 0; i < LOOK; i++) calls.push(this.read(GET.proposer, '0x' + (block + i).toString(16)));
-    for (const b of times) calls.push(['eth_getBlockByNumber', ['0x' + b.toString(16), false]]);
-    const out = await this.ask(calls);
-    return { authors: out.slice(0, LOOK).map((hex) => Number(BigInt(hex))), times: out.slice(LOOK).map((b) => Number(b.timestamp)) };
+  /** the same calls on both servers; join() puts the two answers together or says that they differ */
+  async both(calls, read, what, join = (a, b) => (same(a, b) ? a : null)) {
+    const [a, b] = await Promise.all([this.one(0, calls, read), this.one(1, calls, read)]), out = join(a, b);
+    if (out === null) throw new Error(`Two public RPC servers, ${this.pair[0]?.host} and ${this.pair[1]?.host}, disagree about ${what}. MONwin gives no pauses from such answers. Try again in a few minutes.`);
+    return out;
+  }
+  read(data, block) { return ['eth_call', [{ to: STAKING, data }, hexOf(block)]]; }
+
+  /** the newest block, as the slower of the two servers has it (one: from one server only), and when it was seen */
+  async height(one = false) {
+    for (;;) {
+      const get = (i) => this.one(i, [['eth_blockNumber', []]], ([h]) => num(h, 'a block number'));
+      if (one) return { latest: await get(0), seenAt: clock() };
+      const [a, b] = await Promise.all([get(0), get(1)]);
+      if (Math.abs(a - b) <= LAG) return { latest: Math.min(a, b), seenAt: clock() };
+      this.drop(a < b ? 0 : 1, `is ${Math.abs(a - b)} blocks behind`);
+    }
+  }
+  /** { epoch, nextKnown } at block H: nextKnown from the last block of an epoch on, when the stakes of the next one are fixed */
+  async epoch(H) {
+    return this.both([this.read(GET.epoch, H)], ([x]) => {
+      const w = wordsOf(x, 'the epoch');
+      if (w.length < 2 || w[0] < 1n || w[0] >= 1n << 32n || w[1] > 1n) throw new Error('gives an epoch that cannot be read');
+      return { epoch: Number(w[0]), nextKnown: w[1] === 1n };
+    }, `the epoch at block ${H}`);
+  }
+  /** the validators of the running epoch ('snapshot' while the next one is known, else 'consensus') or of the next one ('consensus') */
+  async schedule(H, view) {
+    const ids = [];
+    for (let start = 0n, page = 0; ; page++) {
+      if (page === PAGES) throw new Error(`The list of validators from the RPC does not end after ${PAGES} pages. MONwin gives no pauses from it.`);
+      const { done, next, part } = await this.both([this.read(GET[view] + word(start), H)], ([x]) => {
+        const w = wordsOf(x, 'a list of validators'), n = w.length > 3 ? Number(w[3]) : -1;
+        if (n < 0 || n > 1000 || w[0] > 1n || w[2] !== 96n || w.length < 4 + n) throw new Error('gives a list of validators that cannot be read');
+        return { done: w[0] === 1n, next: w[1].toString(), part: w.slice(4, 4 + n).map(String) };
+      }, `the validators at block ${H}`);
+      ids.push(...part.map(BigInt));
+      if (done) break;
+      if (BigInt(next) <= start) throw new Error('The list of validators from the RPC does not move on. MONwin gives no pauses from it.');
+      start = BigInt(next);
+    }
+    if (ids.some((id) => id < 1n || id >= 1n << 32n) || new Set(ids).size !== ids.length) throw new Error('The list of validators from the RPC holds a wrong or repeated ID. MONwin gives no pauses from it.');
+    if (!ids.length) return new Schedule([]);
+    const rows = await this.both([['eth_call', [{ to: MULTICALL, data: packCalls(ids.map((id) => GET.validator + word(id))) }, hexOf(H)]]], ([x]) => {
+      wordsOf(x, 'the stakes'); const out = unpackResults(x.toLowerCase());
+      if (out.length !== ids.length) throw new Error(`gives the stakes of ${out.length} validators for ${ids.length}`);
+      return out.map((hex, i) => {
+        const w = wordsOf(hex, 'a validator'), at = w.length > 10 ? Number(w[10]) : -1, len = at >= 0 && at + 32 <= (hex.length - 2) / 2 ? Number(BigInt('0x' + hex.slice(2 + 2 * at, 66 + 2 * at))) : -1;
+        const key = len === 33 ? hex.slice(66 + 2 * at, 66 + 2 * at + 66) : '', stake = w[view === 'snapshot' ? 8 : 6], commission = w[view === 'snapshot' ? 9 : 7];
+        if (!/^0[23][0-9a-f]{64}$/.test(key) || commission > 10n ** 18n) throw new Error(`gives validator ${ids[i]} that cannot be read`);
+        return { id: Number(ids[i]), key, stake: stake.toString(), commission: commission.toString() };
+      });
+    }, `the stakes at block ${H}`);
+    if (new Set(rows.map((v) => v.key)).size !== rows.length) throw new Error('Two validators from the RPC have the same key. MONwin gives no pauses from it.');
+    return new Schedule(rows.map((v) => ({ ...v, stake: BigInt(v.stake), commission: BigInt(v.commission) })));
+  }
+  /** blocks from..to: { b, t, slot, author }; slot is the round, when the server gives it (slotNumber) */
+  async blocks(from, to, one = false) {
+    const bs = []; for (let b = from; b <= to; b++) bs.push(b);
+    const calls = [...bs.map((b) => ['eth_getBlockByNumber', [hexOf(b), false]]), ...bs.map((b) => this.read(GET.proposer, b))];
+    const read = (out) => bs.map((b, i) => {
+      const h = out[i], w = wordsOf(out[bs.length + i], 'an author');
+      if (!h || typeof h !== 'object' || num(h.number, 'a block number') !== b) throw new Error(`gives another block for block ${b}`);
+      if (w.length !== 1 || w[0] < 1n || w[0] >= 1n << 32n) throw new Error(`gives an author of block ${b} that cannot be read`);
+      return { b, t: num(h.timestamp, 'a time'), slot: h.slotNumber == null ? null : num(h.slotNumber, 'a round'), author: Number(w[0]) };
+    });
+    const join = (a, c) => (a.every((x, i) => x.t === c[i].t && x.author === c[i].author && (x.slot === null || c[i].slot === null || x.slot === c[i].slot))
+      ? a.map((x, i) => ({ ...x, slot: x.slot ?? c[i].slot })) : null);
+    const out = one ? await this.one(0, calls, read) : await this.both(calls, read, `blocks ${from}–${to}`, join);
+    for (let i = 1; i < out.length; i++) if (out[i].t < out[i - 1].t) throw new Error(`The times of blocks ${from}–${to} from the RPC go back. MONwin gives no pauses from it.`);
+    return out;
+  }
+}
+
+/** Throws unless every block has its round, the rounds grow, and the author of each block leads its round by fits(round, author). */
+function check(blocks, fits) {
+  const where = `blocks ${blocks[0].b}–${blocks.at(-1).b}`;
+  for (const [i, x] of blocks.entries()) {
+    if (x.slot === null) throw new Error(`The public RPC gives no round (slotNumber) for block ${x.b}. Try again in a minute.`);
+    if (x.slot < x.b || (i && x.slot <= blocks[i - 1].slot)) throw new Error(`The rounds of ${where} from the RPC cannot be right. MONwin gives no pauses from them.`);
+    if (!fits(x.slot, x.author)) throw new Error(`The authors of ${where} do not fit the schedule from the validators that the RPC gives. MONwin gives no pauses from it. Try again in a few minutes.`);
   }
 }
 
 /**
- * The round of the first of these blocks. The RPC does not give it, so we look for the one place in the schedule
- * where the same authors follow each other. Rounds run ahead of blocks by the number of skipped rounds.
+ * The rounds that the block at `anchor` among these LOOK blocks can have had, from their authors alone: every way to give the blocks
+ * rounds that their authors lead, one after another, with at most SKIPS rounds without a block between the first and the last, and
+ * the last block in a round from lo to hi. All of them are tried, so more than one answer means that the authors cannot tell.
  */
-export async function findRound(authors, schedule, guess, tick = () => {}) {
-  const lead = new Map(), n = authors.length;
-  const at = (r) => { let v = lead.get(r); if (v === undefined) lead.set(r, (v = schedule.leader(r))); return v; };
-  // how many rounds had to be skipped to fit the authors from round c on, or Infinity if they do not fit
-  const skips = (c) => { let k = 0, gaps = 0; for (let r = c; k < n; r++) { if (at(r) === authors[k]) k++; else if (!k || ++gaps > 4) break; } return k >= ENOUGH ? gaps : Infinity; };
-  for (let step = 0; step < 900000; step++) {
-    for (const c of step ? [guess + step, guess - step] : [guess]) if ((c >= guess || step < 6000) && skips(c) < Infinity) {
-      // the first author may have led a round just before, too: take the place with the fewest skipped rounds
-      let best = c; for (let d = c + 1; d <= c + 5; d++) if (skips(d) < skips(best)) best = d;
-      return best;
-    }
-    if (step % 4000 === 3999) { tick(step); await wait(0); if (lead.size > 60000) lead.clear(); }
-  }
-  throw new Error('Could not find the current round. Try again in a minute, and if it stays so, please tell us.');
+export function roundsFromAuthors(authors, schedule, lo, hi, anchor) {
+  const lead = new Map(), found = new Set(), at = [], n = authors.length;
+  const leader = (r) => { let v = lead.get(r); if (v === undefined) lead.set(r, (v = schedule.leader(r))); return v; };
+  const place = (i, r, left) => {                 // block i is in round r, and `left` more rounds may go without a block
+    at[i] = r;
+    if (i === 0) { found.add(at[anchor]); return; }
+    for (let q = r - 1; q >= r - 1 - left; q--) if (leader(q) === authors[i - 1]) place(i - 1, q, left - (r - 1 - q));
+  };
+  for (let r = hi; r >= lo; r--) if (leader(r) === authors[n - 1]) place(n - 1, r, SKIPS);
+  return [...found].sort((a, b) => a - b);
 }
 
 /**
  * Everything the page shows. pauses holds every gap between two rounds of the validator, { from, to }, in the order of time.
- * before: an earlier answer for the same question, it only makes the search shorter.
  *
- * Two clocks: seenAt is the moment, on the clock of this computer, when the chain was at block `tip`. headTime is the time written in
- * block `head`. Countdowns go by the first, so a wrong clock does not matter. Times of the day go by the second.
+ * Two clocks: seenAt is the moment, on the clock of this computer, when the chain was at block `latest`. headTime is the time written
+ * in block `head`. Countdowns go by the first, so a wrong clock does not matter. Times of the day go by the second.
  */
-export async function findPauses(network, id, say = () => {}, before = null) {
+export async function findPauses(network, id, say = () => {}) {
   const chain = new Chain(network);
   say('Reading the validators');
-  let epoch, nextKnown, now, next, same = false;
-  while (!same) {
-    ({ epoch, nextKnown } = await chain.epoch());
-    [now, next] = await Promise.all([chain.schedule('now', nextKnown), nextKnown ? chain.schedule('next', nextKnown) : null]);
-    const after = await chain.epoch(); same = after.epoch === epoch && after.nextKnown === nextKnown;   // the epoch may change while we read
+  let latest, seenAt, H, epoch, nextKnown;
+  for (let tries = 0; ; tries++) {
+    ({ latest, seenAt } = await chain.height()); H = latest - BEHIND;
+    ({ epoch, nextKnown } = await chain.epoch(H));
+    if (H - LOOK + 1 >= (epoch - 1) * EPOCH_BLOCKS + START_DELAY - 1) break;      // from that block on, every block belongs to this epoch
+    if (tries === 2) throw new Error(`Epoch ${epoch} has only just begun. Try again in a minute.`);
+    await wait(10000);
+  }
+  const border = epoch * EPOCH_BLOCKS - 1;                                   // the last block of this epoch
+  if (nextKnown !== H >= border) throw new Error(`The epoch that the RPC gives does not fit block ${H}. MONwin gives no pauses from it.`);
+  const now = await chain.schedule(H, nextKnown ? 'snapshot' : 'consensus'), next = nextKnown ? await chain.schedule(H, 'consensus') : null;
+  for (const s of [now, next]) if (s && s.list.length < chain.net.least) {
+    throw new Error(`The public RPC gave only ${s.list.length} validators in the active set of ${network}, fewer than the ${chain.net.least} that MONwin expects. That is suspiciously small, so there are no pauses from it.`);
   }
   if (!now.has(id) && !next?.has(id)) return { epoch, nextKnown, inSet: false };
+
   say('Finding the current round');
-  const ahead = before ? before.round - before.head : chain.net.skipped, back = 10000;
-  let tip, seenAt, head, seen, round;
-  for (let tries = 0; round === undefined; tries++) {
-    tip = await chain.height(); seenAt = clock(); head = tip - 30; seen = await chain.look(head, [head, head - back]);
-    // in the first seconds of an epoch these blocks still belong to the one before, so one more try
-    try { round = await findRound(seen.authors, now, head + ahead); } catch (e) { if (tries) throw e; await wait(12000); }
-  }
-  const pace = (seen.times[0] - seen.times[1]) / back;
-  // an epoch holds 50000 blocks, so its rounds are known at least this far; the epoch after it is never guessed
-  const border = epoch * EPOCH_BLOCKS - 1;
-  let start = round + (border - head) + START_DELAY, end = start;
+  const head = await chain.blocks(H - LOOK + 1, H);
+  check(head, (r, who) => now.leader(r) === who);
+  const round = head.at(-1).slot, headTime = head.at(-1).t;
+  let back = null;
+  for (const d of BACK) { const [x] = await chain.blocks(H - d, H - d); if (x.slot !== null) { back = x; break; } }
+  if (!back) throw new Error('The public RPC gives no rounds (slotNumber) for recent blocks. Try again in a minute.');
+  const pace = (headTime - back.t) / (round - back.slot);                    // seconds a round, counted in rounds, not in blocks
+  if (!(pace > 0.01 && pace < 10)) throw new Error('The times of the blocks from the RPC make no sense. MONwin gives no pauses from them.');
+
+  // the first round of the next epoch: 5000 rounds after the round of the last block of this one
+  let starts;
   if (nextKnown) {
-    const from = border - LOOK + 1, { authors } = await chain.look(from);
-    let r = await findRound(authors, now, round - (head - from));
-    for (let k = 0; k < LOOK; r++) if (now.leader(r) === authors[k]) k++;      // r ends one round after the last block of the epoch
-    start = r - 1 + START_DELAY; end = start + EPOCH_BLOCKS;
-  }
+    say('Reading the end of the epoch');
+    const w = Math.min(border - 4, H - LOOK + 1), last = w + LOOK - 1, win = await chain.blocks(w, last);
+    if (win.every((x) => x.slot !== null)) { check(win, (r, who) => now.leader(r) === who); starts = [win[border - w].slot + START_DELAY]; }
+    else {                                       // the next epoch has not begun at H, so the round of the last block is at most 4999 rounds back
+      starts = roundsFromAuthors(win.map((x) => x.author), now, round - (START_DELAY - 1) + (last - border), round - (H - last), border - w).map((r) => r + START_DELAY);
+      if (!starts.length) throw new Error(`The authors of blocks ${w}–${last} do not fit the schedule from the validators that the RPC gives. MONwin gives no pauses from it. Try again in a few minutes.`);
+    }
+  } else starts = [round + (border - H) + START_DELAY];                    // the earliest it can begin; until then this schedule holds
+  if (starts[0] <= round) throw new Error(`The end of epoch ${epoch} that the RPC gives does not fit the current round. MONwin gives no pauses from it.`);
+  const first = starts[0], lastStart = starts.at(-1), end = next ? first + EPOCH_BLOCKS : first;
+
   say('Counting the pauses');
   // begin a little earlier to see a pause that is already on, but never before the start of this epoch
-  const past = Math.max(0, Math.min(3000, head - (epoch - 1) * EPOCH_BLOCKS - START_DELAY));
-  const mine = now.roundsOf(id, round - past, start).concat(next ? next.roundsOf(id, start, end) : []);
-  const self = [...now.list, ...(next?.list ?? [])].find((v) => v.id === id);                    // as it counts in this epoch
+  const past = Math.max(0, Math.min(3000, H - ((epoch - 1) * EPOCH_BLOCKS + START_DELAY - 1)));
+  const mine = now.roundsOf(id, round - past, first);
+  if (next) {
+    // when the authors cannot tell in which round the next epoch begins, a round in doubt is the validator's if it is so by either set
+    for (let r = first; r < lastStart; r++) if (now.leader(r) === id || next.leader(r) === id) mine.push(r);
+    mine.push(...next.roundsOf(id, lastStart, end));
+  }
+  const fits = (r, who) => (r < first || !next ? now.leader(r) === who : r >= lastStart ? next.leader(r) === who : now.leader(r) === who || next.leader(r) === who);
+  const self = (now.has(id) ? now : next).list.find((v) => v.id === id);       // as it counts in this epoch
   return {
-    chain, leaders: { leader: (r) => (next && r >= start ? next : now).leader(r) },
-    epoch, nextKnown, inSet: true, head, round, pace, headTime: seen.times[0], tip: round + (tip - head), seenAt,
+    chain, fits, epoch, nextKnown, inSet: true, head: H, round, pace, headTime, tip: round + (latest - H), seenAt, starts, servers: chain.pair.map((s) => s.host),
     stake: Number(self.stake) / 1e18, commission: Number(self.commission) / 1e18,                // in MON, and as a part of 1
     knownUntil: end, share: now.share(id) || next?.share(id) || 0, turns: mine.filter((r) => r >= round).length, pauses: pauses(mine, 1).filter((p) => p.to > round),
   };
 }
 
-/** Reads the round again for an answer of findPauses and puts the new times into it. Two requests, the pauses stay as they are. */
+/** Reads the round again for an answer of findPauses and puts the new times into it. One server, two requests; the pauses stay as they are. */
 export async function readAgain(r) {
-  const height = await r.chain.height(), seenAt = clock(), head = height - 30, { authors, times } = await r.chain.look(head, [head]);
-  const round = await findRound(authors, r.leaders, r.round + (head - r.head));
-  Object.assign(r, { head, round, headTime: times[0], tip: round + (height - head), seenAt });
+  const { latest, seenAt } = await r.chain.height(true), head = latest - BEHIND, win = await r.chain.blocks(head - LOOK + 1, head, true);
+  check(win, r.fits);
+  Object.assign(r, { head, round: win.at(-1).slot, headTime: win.at(-1).t, tip: win.at(-1).slot + (latest - head), seenAt });
 }
 /** The round that the network has reached at least: skipped rounds since the last reading can only add to it. One request. */
-export async function roundAtLeast(r) { return r.round + (await r.chain.height()) - r.head; }
+export async function roundAtLeast(r) { return r.round + (await r.chain.height(true)).latest - r.head; }

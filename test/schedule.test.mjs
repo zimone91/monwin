@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Schedule, draw, pauses } from '../schedule.js';
-import { NETWORKS, findRound, packCalls, unpackResults } from '../chain.js';
+import * as chain from '../chain.js';
+const { NETWORKS, packCalls, unpackResults } = chain;
 const F = JSON.parse(readFileSync(new URL('./fixtures.json', import.meta.url)));
 test('the random draw is the one of rand_chacha', () => { for (const [round, hex] of F.draws) assert.equal(draw(round).toString(16).padStart(64, '0'), hex); });
 for (const f of F.epochs) test(`${f.network}, epoch ${f.epoch}: the rounds of validator ${f.id} as the network had them`, () => {
@@ -19,16 +20,17 @@ test('pauses', () => {
   assert.deepEqual(pauses([10, 20, 500, 505, 1200], 400), [{ from: 20, to: 500 }, { from: 505, to: 1200 }]);
   assert.deepEqual(pauses([10], 1), []); assert.deepEqual(pauses([], 1), []);
 });
-test('the round of a block is found from its authors', async () => {
+test('the round of a block from its authors: the true one is always among the answers, and only near ones besides', () => {
   const f = F.epochs[0], s = new Schedule(f.validators.map(([id, key, stake]) => ({ id, key, stake: BigInt(stake) }))), from = f.rounds[0];
-  let twice = 0;
+  let twice = 0, doubt = 0;
   for (let R = from; R < from + 400; R++) {
     const row = Array.from({ length: 10 }, (_, i) => s.leader(R + i));
     if (row[0] === s.leader(R - 1) || row[0] === s.leader(R - 2)) twice++; else if (R % 20) continue;      // all the tricky ones, some of the others
-    assert.equal(await findRound(row, s, R - 37), R);                                  // no round skipped
-    assert.equal(await findRound([...row.slice(0, 4), ...Array.from({ length: 6 }, (_, i) => s.leader(R + 6 + i))], s, R + 25), R);   // two rounds skipped
+    const plain = chain.roundsFromAuthors(row, s, R + 9 - 30, R + 9 + 30, 0);                                    // no round skipped
+    const skipped = chain.roundsFromAuthors([...row.slice(0, 4), ...Array.from({ length: 6 }, (_, i) => s.leader(R + 6 + i))], s, R + 11 - 30, R + 11 + 30, 0);   // two rounds skipped
+    for (const c of [plain, skipped]) { assert.ok(c.includes(R)); assert.ok(c.every((r) => Math.abs(r - R) <= 4)); if (c.length > 1) doubt++; }
   }
-  assert.ok(twice > 5, 'the tricky case is in the data');
+  assert.ok(twice > 5, 'the tricky case is in the data'); assert.ok(doubt > 0, 'and the answers show the doubt');
 });
 test('many calls in one', () => {
   const data = packCalls(['0x2b6d639a' + '0'.repeat(62) + '6d', '0x757991a8']);

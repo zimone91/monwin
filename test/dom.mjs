@@ -58,13 +58,21 @@ export function browser() {
   };
 }
 
-/** The pretend RPC of test/fakerpc.py for one scenario: { url, truth(id, a, b), stop() } */
+/** The pretend RPC of test/fakerpc.py for one scenario: { urls, by, truth(id, a, b), hits(i), stop() }. use(NETWORKS) points a network at it. */
 export async function fakeRpc(scenario) {
   const p = spawn('python3', ['-I', fileURLToPath(new URL('./fakerpc.py', import.meta.url)), JSON.stringify(scenario)], { stdio: ['ignore', 'pipe', 'inherit'] });
-  const port = await new Promise((ok, no) => { p.stdout.on('data', (d) => { const m = String(d).match(/port (\d+)/); if (m) ok(Number(m[1])); }); p.on('exit', () => no(new Error('fakerpc.py stopped'))); });
-  const url = `http://127.0.0.1:${port}`;
-  return { url, stop: () => p.kill(), truth: async (id, a, b) => (await (await fetch(`${url}/truth?id=${id}&a=${a}&b=${b}`)).json()).own };
+  const ports = await new Promise((ok, no) => { p.stdout.on('data', (d) => { const m = String(d).match(/ports ([\d ]+)/); if (m) ok(m[1].trim().split(' ').map(Number)); }); p.on('exit', () => no(new Error('fakerpc.py stopped'))); });
+  const all = ports.map((x) => `http://127.0.0.1:${x}`), servers = scenario.servers ?? [{ by: 'Foundation' }, { by: 'other' }];
+  const urls = all.filter((_, i) => !servers[i].trap), by = servers.filter((s) => !s.trap).map((s) => s.by ?? 'Foundation');
+  return {
+    urls, by, stop: () => p.kill(),
+    use(NETWORKS, net = 'mainnet') { Object.assign(NETWORKS[net], { rpc: urls, by, rate: 1000 }); },
+    round: async (b) => (await (await fetch(`${all[0]}/round?b=${b}`)).json()).round,
+    truth: async (id, a, b) => (await (await fetch(`${all[0]}/truth?id=${id}&a=${a}&b=${b}`)).json()).own,
+    hits: async (i) => (await (await fetch(`${all[i]}/hits`)).json()).hits,
+    rejected: async (i) => (await (await fetch(`${all[i]}/hits`)).json()).rejected,
+  };
 }
 
 /** A chain as it was in epoch 2629 of mainnet, nothing wrong with it */
-export const PLAIN = { epoch: 2629, next_known: 0, tip: 131405040, offsets: [[0, 160990]] };
+export const PLAIN = { epoch: 2629, tip: 131405040, offsets: [[0, 160990]] };

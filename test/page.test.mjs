@@ -6,14 +6,14 @@ import { NETWORKS } from '../chain.js';
 
 let n = 0;
 async function page(scenario) {                                     // a fresh page.js on a fresh document, reading the pretend chain
-  const rpc = await fakeRpc(scenario); NETWORKS.mainnet.rpc = [rpc.url];
+  const rpc = await fakeRpc(scenario); rpc.use(NETWORKS);
   const b = browser(); await import(`../page.js?page=${++n}`);
   return { ...b, rpc };
 }
 const settle = () => new Promise((r) => setTimeout(r, 50));
 
 test('a validator that is not in the set: no advice to restart at any moment (Codex 1.4)', async () => {
-  for (const [scenario, id] of [[{ ...PLAIN, empty: true }, 109], [PLAIN, 999]]) {      // an empty answer of the RPC; a mistyped number
+  for (const [scenario, id] of [[{ ...PLAIN, servers: [{ empty: true }, { by: 'other', empty: true }] }, 109], [PLAIN, 999]]) {      // an empty answer of the RPC; a mistyped number
     const p = await page(scenario);
     try {
       await p.ask(id); const said = p.$('state').textContent;

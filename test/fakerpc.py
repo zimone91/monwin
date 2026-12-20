@@ -1,80 +1,122 @@
-"""A pretend Monad RPC for the tests: a true chain made of the real stakes in fixtures.json, and what the servers say about it.
+"""A pretend Monad RPC for the tests: a true chain made of the real stakes in fixtures.json, and several servers that speak about it.
 
-  python3 -I test/fakerpc.py SCENARIO_JSON      prints "port N" when it listens on 127.0.0.1:N
+  python3 -I test/fakerpc.py SCENARIO_JSON      prints "ports A B ..." when every server listens on 127.0.0.1
 
-GET /truth?id=&a=&b= gives the own rounds in [a, b) of the true chain, to check every pause a program gives.
-A scenario: epoch, next_known, tip, offsets [[first block, rounds minus blocks from there on], ...], now and next ({id: wei added}),
-and what goes wrong: stale_consensus, tamper ({id: wei}), empty, ghost_authors ({block: id}), short_multicall, stuck_cursor, duplicate_ids."""
-import bisect, http.server, json, os, re, sys, urllib.parse
+The chain: epoch, tip, offsets [[first block, rounds minus blocks from there on], ...], now and next ({id: wei added} to the real
+stakes), round_seconds (0.3), stranger_authors ({block: id} that every server names as the author). Its last block of the epoch is
+epoch * 50000 - 1; from that block on the stakes of the next epoch are fixed (as getEpoch on mainnet shows), and the next epoch begins
+5000 rounds after its round.
+
+servers: a list, one per port, each a dict: by (the provider), slots (the newest blocks whose header holds slotNumber, the round;
+1500 by default as on most public servers, null for all of them as on one of them), and what is wrong with it: lag (blocks behind the
+tip), ignore_block (answers about its newest block whatever block is asked), tamper ({id: wei}), empty, short_multicall, duplicate_ids,
+stuck_cursor, stale_consensus (its list of the next epoch is the one from before the end of the epoch), batch_limit (larger batches get HTTP 413), redirect (to the server that has trap: true), reverse (answers in reverse
+order), dead (HTTP 500). Default: two good servers. A trap server is not given to the programs.
+
+GET /truth?id=&a=&b= on any port gives the own rounds in [a, b) of the true chain, GET /round?b= the true round of block b,
+GET /hits how many requests a server got and how many batches it refused."""
+import bisect, http.server, json, os, re, sys, threading, urllib.parse
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(HERE))
 import pauses                                                 # draw() of this repository, checked against the network by the tests
 SC = json.loads(sys.argv[1]); F = json.load(open(os.path.join(HERE, "fixtures.json")))["epochs"][0]
 word = lambda n: format(n % (1 << 256), "064x")
+PAGE = 100                                                    # validator IDs on one page of the list, as the public servers give them
 
 class Set:
     def __init__(self, tweak):
-        rows = [(k, i, int(w) + int(tweak.get(str(i), 0))) for i, k, w in F["validators"]]
-        self.rows = sorted(r for r in rows if r[2] > 0); self.upper, t = [], 0
-        for r in self.rows: t += r[2]; self.upper.append(t)
+        self.rows = [(k, i, int(w) + int(tweak.get(str(i), 0))) for i, k, w in F["validators"]]
+        live = sorted(r for r in self.rows if r[2] > 0); self.keys, self.upper, t = live, [], 0
+        for r in live: t += r[2]; self.upper.append(t)
         self.total = t
-    def leader(self, r): return self.rows[bisect.bisect_right(self.upper, pauses.draw(r) % self.total)][1]
+    def leader(self, r): return self.keys[bisect.bisect_right(self.upper, pauses.draw(r) % self.total)][1]
 
 NOW, NEXT = Set(SC.get("now", {})), Set(SC.get("next", {}))
-EPOCH, KNOWN, TIP = SC["epoch"], SC["next_known"], SC["tip"]
-SEG = sorted(SC["offsets"])
+EPOCH, TIP, PACE = SC["epoch"], SC["tip"], SC.get("round_seconds", 0.3)
+SEG = sorted(SC["offsets"]); BORDER = EPOCH * 50000 - 1
 def round_of(b): return b + SEG[bisect.bisect_right([s[0] for s in SEG], b) - 1][1]
-BORDER = EPOCH * 50000 - 1; START = round_of(BORDER) + 5000
-def true_leader(r): return (NEXT if KNOWN and r >= START else NOW).leader(r)
-GHOST = {int(k): v for k, v in SC.get("ghost_authors", {}).items()}
+START = round_of(BORDER) + 5000                               # the first round of the next epoch
+def known(b): return b >= BORDER                                # the stakes of the next epoch are fixed from this block on
+def true_leader(r): return (NEXT if r >= START and TIP > BORDER else NOW).leader(r)
+STRANGER = {int(k): v for k, v in SC.get("stranger_authors", {}).items()}
+SERVERS = SC.get("servers") or [{"by": "Foundation"}, {"by": "other"}]
 
-def served(view):                                             # the set and the stakes a server gives for a view
-    if SC.get("empty"): return []
-    rows = NOW.rows if view == "snapshot" or not KNOWN or SC.get("stale_consensus") else NEXT.rows
-    tamper = {int(k): int(v) for k, v in SC.get("tamper", {}).items()}
-    return [(k, i, w + tamper.get(i, 0)) for k, i, w in rows]
+class Server:
+    def __init__(self, i, conf): self.i, self.c, self.hits, self.rejected = i, conf, 0, 0
+    def height(self): return TIP - self.c.get("lag", 0)
+    def block(self, tag):                                     # the block a call speaks of, or None if this server does not have it
+        b = self.height() if tag == "latest" or self.c.get("ignore_block") else int(tag, 16)
+        return b if b <= self.height() else None
+    def rows(self, view, b):
+        if self.c.get("empty"): return []
+        tamper = {int(k): int(v) for k, v in self.c.get("tamper", {}).items()}
+        s = NEXT if view == "consensus" and known(b) and not self.c.get("stale_consensus") else NOW
+        return [(k, i, w + tamper.get(i, 0)) for k, i, w in s.rows]
+    def call(self, p):
+        to, data = p[0]["to"].lower(), p[0]["data"].lower(); sel = data[2:10]; b = self.block(p[1] if len(p) > 1 else "latest")
+        if b is None: raise ValueError("block not found")
+        if to.endswith("1000"):
+            if sel == "757991a8": return "0x" + word(EPOCH) + word(1 if known(b) else 0)
+            if sel in ("fb29b729", "de66a368"):
+                ids = [r[1] for r in self.rows("consensus" if sel == "fb29b729" else "snapshot", b)]; start = int(data[10:74] or "0", 16)
+                if self.c.get("stuck_cursor"): return "0x" + word(0) + word(0) + word(96) + word(1) + word(ids[0] if ids else 1)
+                part = ids[start:start + PAGE]; done = start + PAGE >= len(ids)
+                return "0x" + word(1 if done else 0) + word(start + PAGE) + word(96) + word(len(part)) + "".join(word(x) for x in part)
+            if sel == "fbacb0be": return "0x" + word(STRANGER.get(b, true_leader(round_of(b))))
+        if to == "0xca11bde05977b3631167028862be2a173976ca11":
+            ids = [int(x, 16) for x in re.findall(r"2b6d639a([0-9a-f]{64})", data)]
+            cons, snap = {r[1]: r for r in self.rows("consensus", b)}, {r[1]: r for r in self.rows("snapshot", b)}
+            items = [validator(i, cons, snap) for i in ids][: max(0, len(ids) - self.c.get("short_multicall", 0))]
+            heads, body, at = "", "", 32 * len(items)
+            for d in items: item = word(1) + word(64) + word(len(d) // 2) + d; heads += word(at); at += len(item) // 2; body += item
+            return "0x" + word(32) + word(len(items)) + heads + body
+        raise ValueError("unknown call " + data[:10])
+    def answer(self, q):
+        m, p = q["method"], q.get("params", [])
+        if m == "eth_blockNumber": return hex(self.height())
+        if m == "eth_getBlockByNumber":
+            b = self.block(p[0])
+            if b is None: return None
+            out = {"number": hex(b), "timestamp": hex(1797600000 + int(round_of(b) * PACE) - 39000000)}
+            reach = self.c.get("slots", 1500)
+            if reach is None or b >= self.height() - reach: out["slotNumber"] = hex(round_of(b))
+            return out
+        if m == "eth_call": return self.call(p)
+        raise ValueError(m)
 
 def validator(i, cons, snap):
     key = (cons.get(i) or snap.get(i) or ("02" + "00" * 32,))[0]
     c, s = (cons[i][2] if i in cons else 0), (snap[i][2] if i in snap else 0)
     return "".join(word(x) for x in [0, 0, c, 0, 9 * 10**16, 0, c, 9 * 10**16, s, 9 * 10**16, 384, 480]) + word(33) + key.ljust(128, "0") + word(0)
 
-def call(p):
-    to, data, block = p[0]["to"].lower(), p[0]["data"].lower(), p[1]; sel = data[2:10]
-    if to.endswith("1000"):
-        if sel == "757991a8": return "0x" + word(EPOCH) + word(KNOWN)
-        if sel in ("fb29b729", "de66a368"):
-            rows = served("consensus" if sel == "fb29b729" else "snapshot")
-            if SC.get("stuck_cursor"): return "0x" + word(0) + word(0) + word(96) + word(1) + word(rows[0][1] if rows else 1)
-            return "0x" + word(1) + word(0) + word(96) + word(len(rows)) + "".join(word(r[1]) for r in rows)
-        if sel == "fbacb0be": b = int(block, 16); return "0x" + word(GHOST.get(b, true_leader(round_of(b))))
-    if to == "0xca11bde05977b3631167028862be2a173976ca11":
-        ids = [int(x, 16) for x in re.findall(r"2b6d639a([0-9a-f]{64})", data)]
-        cons, snap = {r[1]: r for r in served("consensus")}, {r[1]: r for r in served("snapshot")}
-        items = [validator(i, cons, snap) for i in ids][: max(0, len(ids) - SC.get("short_multicall", 0))]
-        heads, body, at = "", "", 32 * len(items)
-        for d in items: item = word(1) + word(64) + word(len(d) // 2) + d; heads += word(at); at += len(item) // 2; body += item
-        return "0x" + word(32) + word(len(items)) + heads + body
-    raise ValueError("unknown call " + data[:10])
+def handler(srv):
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def reply(self, obj, code=200, more=()):
+            b = json.dumps(obj).encode(); self.send_response(code); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b)))
+            for k, v in more: self.send_header(k, v)
+            self.end_headers(); self.wfile.write(b)
+        def do_POST(self):
+            srv.hits += 1; qs = json.loads(self.rfile.read(int(self.headers["Content-Length"]))); one = not isinstance(qs, list); qs = [qs] if one else qs
+            if srv.c.get("dead"): return self.reply({"error": "down"}, 500)
+            if srv.c.get("redirect"): return self.reply({}, 307, [("Location", TRAP)])
+            if len(qs) > srv.c.get("batch_limit", 1000): srv.rejected += 1; return self.reply({"error": "batch too large"}, 413)
+            out = []
+            for q in qs:
+                try: out.append({"jsonrpc": "2.0", "id": q["id"], "result": srv.answer(q)})
+                except Exception as e: out.append({"jsonrpc": "2.0", "id": q["id"], "error": {"code": -32000, "message": str(e)}})
+            if srv.c.get("duplicate_ids") and len(out) > 1: out[1]["id"] = out[0]["id"]
+            if srv.c.get("reverse"): out.reverse()
+            self.reply(out[0] if one else out)
+        def do_GET(self):
+            u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
+            if u.path == "/hits": return self.reply({"hits": srv.hits, "rejected": srv.rejected})
+            if u.path == "/round": return self.reply({"round": round_of(int(q["b"][0]))})
+            i, a, b = int(q["id"][0]), int(q["a"][0]), int(q["b"][0])
+            self.reply({"own": [r for r in range(a, b) if true_leader(r) == i], "start": START, "border_round": round_of(BORDER)})
+    return H
 
-def answer(q):
-    m, p = q["method"], q.get("params", [])
-    if m == "eth_blockNumber": return hex(TIP)
-    if m == "eth_getBlockByNumber": b = int(p[0], 16); return {"number": p[0], "timestamp": hex(1797600000 + int(round_of(b) * 0.3) - 39000000)}
-    if m == "eth_call": return call(p)
-    raise ValueError(m)
-
-class H(http.server.BaseHTTPRequestHandler):
-    def log_message(self, *a): pass
-    def reply(self, obj):
-        b = json.dumps(obj).encode(); self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
-    def do_POST(self):
-        qs = json.loads(self.rfile.read(int(self.headers["Content-Length"]))); one = not isinstance(qs, list); qs = [qs] if one else qs; out = []
-        for q in qs:
-            try: out.append({"jsonrpc": "2.0", "id": q["id"], "result": answer(q)})
-            except Exception as e: out.append({"jsonrpc": "2.0", "id": q["id"], "error": {"code": -32000, "message": str(e)}})
-        if SC.get("duplicate_ids") and len(out) > 1: out[1]["id"] = out[0]["id"]
-        self.reply(out[0] if one else out)
-    def do_GET(self):
-        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query); i, a, b = int(q["id"][0]), int(q["a"][0]), int(q["b"][0])
-        self.reply({"own": [r for r in range(a, b) if true_leader(r) == i], "start": START})
-server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); print("port", server.server_address[1], flush=True); server.serve_forever()
+servers = [(Server(i, c), http.server.ThreadingHTTPServer(("127.0.0.1", 0), None)) for i, c in enumerate(SERVERS)]
+for s, h in servers: h.RequestHandlerClass = handler(s)
+TRAP = next((f"http://127.0.0.1:{h.server_address[1]}/" for s, h in servers if s.c.get("trap")), "http://127.0.0.1:9/")
+for s, h in servers[1:]: threading.Thread(target=h.serve_forever, daemon=True).start()
+print("ports", *[h.server_address[1] for s, h in servers], flush=True); servers[0][1].serve_forever()
