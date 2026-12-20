@@ -53,9 +53,10 @@
     <pre id="rw-code">Type your validator ID above, then the pauses stand here.</pre>
     <button id="rw-copy" class="rw-plain" type="button" hidden>Copy</button>
     <p>Leave out <code>monad-rpc</code> if your node does not run it.</p>
+    <p><code>NEED</code> is how many seconds your node needs from the stop until it is in sync again. A plain restart of ours took 77 seconds, so 160 leaves room. Measure your own node, and give more for an upgrade, a reboot or a long sync. The script skips a pause that leaves less than <code>NEED</code> after its start.</p>
     <p><strong>What stands after <code>&amp;&amp;</code> runs by itself when the pause starts,</strong> maybe when you are away. So it has to bring the node back without you.</p>
     <p>For an upgrade, write a script that stops the node, installs the new version and starts it again. Try it on testnet and put it in place of the restart:</p>
-    <pre>bash wait-for-pause.sh "$PAUSES" &amp;&amp; bash my-upgrade.sh</pre>
+    <pre>NEED=300 bash wait-for-pause.sh "$PAUSES" &amp;&amp; bash my-upgrade.sh</pre>
     <p>The script reads the round from the log of <code>monad-ledger-tail</code>, so that service has to run.</p>
   </details>
 

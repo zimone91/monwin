@@ -3,6 +3,7 @@ import { findPauses, readAgain, roundAtLeast, setWait } from './chain.js';
 import { Alarm, Sound, CLEAR } from './sound.js';
 const CODE_URL = 'https://github.com/zimone91/monwin';                // the repository on GitHub
 const FRESH = 300, AHEAD = 3 * 3600, ROWS = 12, OLD = 1800;           // seconds until the round is read again, seconds on the strip, rows in the table, seconds that a version is worth showing
+const NEED = 160;                                                     // seconds a restart needs, as in wait-for-pause.sh; the command says it, so it can be changed there
 const SIGNALS = 'two short beeps a minute before, three rising notes at the start, two falling notes at the end';
 const $ = (id) => document.getElementById('rw-' + id), two = (n) => String(n).padStart(2, '0'), make = (tag, set = {}) => Object.assign(document.createElement(tag), set);
 const TITLE = document.title, NOTHING = $('code').textContent;
@@ -40,7 +41,7 @@ function view() {
  * Without it, as on your own computer, the page shows what the chain gives.
  */
 async function readList(net) {
-  try { const res = await fetch(new URL(`validators-${net}.json`, import.meta.url), { cache: 'no-cache', signal: AbortSignal.timeout(4000) }); return res.ok ? await res.json() : null; } catch { return null; }
+  try { const res = await fetch(new URL(`validators-${net}.json`, import.meta.url), { cache: 'no-cache', redirect: 'error', signal: AbortSignal.timeout(4000) }); return res.ok ? await res.json() : null; } catch { return null; }
 }
 const entry = (id) => { const e = book?.validators?.[id]; return Array.isArray(e) ? e : []; };            // [name, does it run the expected version]
 
@@ -54,13 +55,15 @@ function who() {                                                      // a name 
 }
 
 function absent({ net, id }, epoch) {                                   // the signs around the name keep one written from right to left in its place
-  const [name] = entry(id), start = `Validator ${id}${name ? ` (\u2068${name}\u2069)` : ''} is not in the active set of ${net} in epoch ${epoch}`;
-  return book?.validators && name === undefined ? `${start}, and the Foundation does not list it. Check the number and the network.` : `${start}. It makes no blocks now, so any moment is fine for a restart.`;
+  // Never advice to restart: the number may be mistyped, and the set from the RPC may be wrong.
+  const [name] = entry(id), who = `Validator ${id}${name ? ` (\u2068${name}\u2069)` : ''}`;
+  const listed = book?.validators && name === undefined ? ' The Foundation does not list it either.' : '';
+  return `${who} is not in the active set of ${net} that the public RPC gave for epoch ${epoch}, so this page has no pauses for it.${listed} Check the number and the network.`;
 }
 
 function card() {
   const list = view(), p = picked ?? list.on ?? list.rows[0], on = p && (picked ? alarm.state === 'on' : isOn(p)), late = picked && alarm.state === 'missed', set = (what, clock, when) => { $('what').textContent = what; $('clock').textContent = clock; $('when').textContent = when; };
-  $('next').className = on ? 'rw-next rw-on' : 'rw-next'; $('sound').hidden = $('off').hidden = !picked;
+  $('next').className = on && picked ? 'rw-next rw-on' : 'rw-next'; $('sound').hidden = $('off').hidden = !picked;   // green only when the chain has said so
   if (!p) return set('No pause is left in the known schedule', 'Come back later', 'The schedule of the next epoch appears about 25 minutes before it starts.');
   const start = day(p.from), times = `at ${utc(start)} UTC, ${local(start)} your time`, length = span(lasts(p)), end = span(until(p.to));
   if (picked) {
@@ -74,7 +77,7 @@ function card() {
       : `The sound is on: ${SIGNALS}. Keep this tab open and the computer awake. On a phone, keep the page on the screen and the ringer on. The exact round is known only to the script on the node, see below.`;
     document.title = late ? TITLE : `${digits(on ? until(p.to) : before)} ${on ? 'left' : 'to go'} | ${TITLE}`;
   } else if (on) {
-    set('A pause is on. It ends in about', end, list.none ? `There is no other of ${list.size} until ${utc(day(shown.knownUntil))} UTC.` : `For a full restart wait for the next one, at ${utc(day(list.rows[0].from))} UTC.`);
+    set('By the forecast a pause is on. It ends in about', end, `Only the script on the node knows the exact round. ${list.none ? `There is no other of ${list.size} until ${utc(day(shown.knownUntil))} UTC.` : `For a full restart wait for the next one, at ${utc(day(list.rows[0].from))} UTC.`}`);
   } else if (longest) set(`The longest pause, ${length}, starts in about`, span(until(p.from + CLEAR)), times);
   else if (list.none) set(`No pause of ${list.size} is left in the known schedule. The longest, ${length}, starts in about`, span(until(p.from + CLEAR)), times);
   else set(`The next pause of ${length} starts in about`, span(until(p.from + CLEAR)), times);
@@ -102,8 +105,11 @@ function draw() {
   who();
   $('known').textContent = `Epoch ${shown.epoch}. One round in ${Math.round(1 / shown.share)} is yours, on average one every ${span(shown.pace / shown.share)}. The schedule is known until about ${utc(day(shown.knownUntil))} UTC.${end < 100 ? ' The hatched part is not known yet.' : ''}`;
   $('fresh').textContent = failed ? `Calculated at ${utc(at)} UTC. The public RPC does not answer now, so the times may be a minute or two off.` : `Calculated at ${utc(at)} UTC. The page reads the round again every five minutes.`;
-  const code = picked ? [picked] : [...list].sort((a, b) => a.from - b.from);                    // the script takes the first one that is still ahead
-  $('code').textContent = code.length ? `PAUSES="${code.map((p) => `${p.from}-${p.to}`).join(' ')}"\nbash wait-for-pause.sh "$PAUSES" && systemctl restart monad-bft monad-execution monad-rpc` : 'No pause to wait for.';
+  // The command never holds a pause shorter than the chosen length, not even one of the longest shown for want of others.
+  const fits = (p) => lasts(p) >= Number($('min').value), size = `${$('min').value / 60} minutes`;
+  const code = picked ? [picked].filter(fits) : shown.pauses.filter((p) => until(p.to) > 0 && !isOn(p) && fits(p)).slice(0, ROWS);   // the script takes the first one that is still ahead
+  $('code').textContent = code.length ? `PAUSES="${code.map((p) => `${p.from}-${p.to}`).join(' ')}"\nNEED=${NEED} bash wait-for-pause.sh "$PAUSES" && systemctl restart monad-bft monad-execution monad-rpc`
+    : picked ? `The pause you picked is shorter than ${size}, so there is no command for it.` : `No pause of ${size} or longer to wait for.`;
   $('copy').hidden = !code.length; card();
 }
 
@@ -127,8 +133,9 @@ function tick() {
 async function pick(from) {
   if (picked?.from === from) return drop();
   const p = shown.pauses.find((x) => x.from === from); if (!p || isOn(p)) return;
-  alarm?.stop(); sound ??= new Sound(); const ok = await sound.on();                                      // first of all, while this is still the click
-  if (!ok) { drop(); return say('The browser does not allow the sound. Pick the pause once more.', true); }
+  alarm?.stop(); let ok = false;
+  try { sound ??= new Sound(); ok = await sound.on(); } catch { ok = false; }                              // first of all, while this is still the click
+  if (!ok) { drop(); return say('The browser does not allow the sound. Pick the pause once more, or rely on the script on the node.', true); }
   say(''); picked = { from: p.from, to: p.to }; sound.play('ready'); setWait((ms) => sound.after(ms / 1000));
   alarm = new Alarm(picked, { until, readAgain: () => readAgain(shown), roundAtLeast: () => roundAtLeast(shown), play: (n, s) => { const tone = sound.play(n, s); if (n === 'start') note(n); return tone; }, after: (s) => sound.after(s), time: () => sound.time, tell: (state) => { note(state); if (state === 'over') { drop(); say('The pause you picked is over.'); } else card(); } });
   alarm.run(); note('picked'); draw();
@@ -156,7 +163,12 @@ async function load(again) {                                          // again: 
 
 // ---- hands
 const idOf = (e) => Number(e.target.closest?.('[data-rw]')?.dataset.rw.split('-')[1]) || null;
-$('form').addEventListener('submit', (e) => { e.preventDefault(); asked = { net: $('net').value, id: Number($('id').value) }; load(false); });
+const ID = /^[0-9]{1,9}$/;                                            // a validator ID: a whole number, small enough to be exact
+$('form').addEventListener('submit', (e) => {
+  e.preventDefault(); const id = String($('id').value).trim();
+  if (!ID.test(id)) { $('out').hidden = true; return say('A validator ID is a whole number, for example 109.', true); }
+  asked = { net: $('net').value, id: Number(id) }; load(false);
+});
 $('min').addEventListener('change', () => { longest = false; history.replaceState(null, '', location.hash.replace(/min=\d+/, 'min=' + $('min').value)); draw(); });
 $('longest').addEventListener('click', () => { longest = !longest; draw(); });
 $('strip').addEventListener('click', (e) => { const from = idOf(e); if (from) pick(from); });
@@ -164,9 +176,13 @@ $('rows').addEventListener('click', (e) => { const from = Number(e.target.closes
 for (const [type, show] of [['pointerover', true], ['focusin', true], ['pointerout', false], ['focusout', false]]) $('strip').addEventListener(type, (e) => { tipped = show ? idOf(e) : null; tip(); });
 $('off').addEventListener('click', () => drop());
 document.addEventListener('visibilitychange', tick);
-$('copy').addEventListener('click', async () => { await navigator.clipboard.writeText($('code').textContent); $('copy').textContent = 'Copied'; setTimeout(() => ($('copy').textContent = 'Copy'), 1500); });
+$('copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('code').textContent); $('copy').textContent = 'Copied'; }
+  catch { $('copy').textContent = 'The browser does not let the page copy: select the text and copy it by hand'; }
+  setTimeout(() => ($('copy').textContent = 'Copy'), 4000);
+});
 if (CODE_URL) { const a = $('source').querySelector('a'); a.href = CODE_URL; a.textContent = CODE_URL.replace('https://', ''); $('source').hidden = false; }
 const q = new URLSearchParams(location.hash.slice(1));
 if (q.get('net') in { mainnet: 1, testnet: 1 }) $('net').value = q.get('net');
 if ([...$('min').options].some((o) => o.value === q.get('min'))) $('min').value = q.get('min');
-if (/^\d+$/.test(q.get('id') || '')) { $('id').value = q.get('id'); $('form').requestSubmit(); }
+if (ID.test(q.get('id') || '')) { $('id').value = q.get('id'); $('form').requestSubmit(); }
