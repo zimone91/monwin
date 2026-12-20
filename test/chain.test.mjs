@@ -14,12 +14,13 @@ const python = (q) => new Promise((ok) => execFile('python3', ['-I', FIND_PY, JS
   try { ok(JSON.parse(out.trim().split('\n').at(-1))); } catch { ok({ error: 'pauses.py stopped: ' + String(errText).trim().split('\n').at(-1) }); }
 }));
 /** findPauses in a thread of its own, so that a search that never ends can be stopped: its answer, { error } or { hang: true } */
-async function js(rpc, id, { rate = 1000, twice = false } = {}) {
-  const w = new Worker(new URL('./find.mjs', import.meta.url), { workerData: { net: 'mainnet', id, twice, conf: { rpc: rpc.urls, by: rpc.by, rate } } });
+async function js(rpc, id, { rate = 1000, twice = false, fixed = false } = {}) {
+  const w = new Worker(new URL('./find.mjs', import.meta.url), { workerData: { net: 'mainnet', id, twice, fixed, conf: { rpc: rpc.urls, by: rpc.by, rate } } });
   try { return await new Promise((ok) => { const t = setTimeout(() => ok({ hang: true }), SECONDS * 1000); w.on('message', (m) => { clearTimeout(t); ok(m); }); w.on('error', (e) => { clearTimeout(t); ok({ error: e.message }); }); }); }
   finally { await w.terminate(); }
 }
-const run = async (rpc, id) => { const [a, b] = await Promise.all([js(rpc, id), python({ net: 'mainnet', id, rpc: rpc.urls, by: rpc.by })]); return { js: a, py: b }; };
+// fixed: the servers in the order of the scenario, the first two as the pair, so that a test knows which ones are asked
+const run = async (rpc, id, fixed = false) => { const [a, b] = await Promise.all([js(rpc, id, { fixed }), python({ net: 'mainnet', id, rpc: rpc.urls, by: rpc.by, fixed })]); return { js: a, py: b }; };
 
 /** No pause may hold a round in which the validator truly leads; a pause begins and ends with such a round, or with a round in doubt about the start of the next epoch. */
 async function truthful(rpc, id, r, who) {
@@ -205,3 +206,28 @@ test('№ 3 a reading that is called off between two requests of one question se
     assert.equal(sent, 1, 'a second request went out after the reading was called off');
   } finally { globalThis.fetch = real; rpc.stop(); }
 });
+
+// ---- № 13 of the third review: a server without the round of one of the newest ten blocks is not used for this reading, and a server
+// from the pool takes its place for the same blocks. Rpc2 of mainnet left the round out at H−4 and H−1 on 20 December.
+const H1 = PLAIN.tip - 30 - 1;                                        // block H−1 of a reading of PLAIN
+test('№ 13 a server without the round of block H−1: a reserve takes its place, and both programs give the true answer', () =>
+  scene({ ...PLAIN, servers: [{ by: MF, bad_slots: { [H1]: null } }, { by: GS }, { by: MF }] }, async (rpc) => {
+    await holds(rpc, 109, await run(rpc, 109, true));
+    assert.ok((await rpc.hits(2)) > 0, 'the reserve was not asked');
+  }));
+
+test('№ 13 the same without a reserve: refused, and the message names the server and the block', () =>
+  scene({ ...PLAIN, servers: [{ by: MF, bad_slots: { [H1]: null } }, { by: GS }] }, async (rpc) =>
+    refuse(rpc, 109, await run(rpc, 109, true), new RegExp(`127\\.0\\.0\\.1:\\d+ gives no round \\(slotNumber\\) for block ${H1}`))));
+
+test('№ 13 a wrong round of block H−1 is no missing one: refused as two servers that disagree, and no reserve is asked', () =>
+  scene({ ...PLAIN, servers: [{ by: MF, bad_slots: { [H1]: H1 + 160990 + 1 } }, { by: GS }, { by: MF }] }, async (rpc) => {
+    await refuse(rpc, 109, await run(rpc, 109, true), /disagree/);
+    assert.equal(await rpc.hits(2), 0, 'a reserve was asked about a disagreement');
+  }));
+
+test('№ 13 the reserve is of another provider than the server that stays, where the pool has one', () =>
+  scene({ ...PLAIN, servers: [{ by: MF }, { by: 'other 1', bad_slots: { [H1]: null } }, { by: MF }, { by: 'other 2' }] }, async (rpc) => {
+    await holds(rpc, 109, await run(rpc, 109, true));
+    assert.ok((await rpc.hits(3)) > 0, 'other 2 was not asked'); assert.equal(await rpc.hits(2), 0, 'a second server of the Foundation was asked');
+  }));

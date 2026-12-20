@@ -11,7 +11,7 @@ servers: a list, one per port, each a dict: by (the provider), slots (the newest
 1500 by default as on most public servers, null for all of them as on one of them), and what is wrong with it: lag (blocks behind the
 tip), ignore_block (answers about its newest block whatever block is asked), tamper ({id: wei}), empty, short_multicall, duplicate_ids,
 stuck_cursor, stale_consensus (its list of the next epoch is the one from before the end of the epoch), batch_limit (larger batches get HTTP 413), redirect (to the server that has trap: true), reverse (answers in reverse
-order), dead (HTTP 500), drip (sends its answers one byte a second), bad_slots ({block: round} it gives instead of the true one), far (k: for the ten blocks around the last one of
+order), dead (HTTP 500), drip (sends its answers one byte a second), bad_slots ({block: round} it gives instead of the true one, null: no slotNumber at all), far (k: for the ten blocks around the last one of
 the epoch it gives rounds from k rounds after the true ones on, each led by the true author of its block), no_jsonrpc (answers without
 "jsonrpc": "2.0"), time_shift (seconds added to the time of every block). Default: two good servers. A trap server is not given to the programs.
 
@@ -85,7 +85,9 @@ class Server:
             reach = self.c.get("slots", 1500)
             if reach is None or b >= self.height() - reach: out["slotNumber"] = hex(round_of(b))
             wrong = {**(far_rounds(self.c["far"]) if "far" in self.c else {}), **{int(k): v for k, v in self.c.get("bad_slots", {}).items()}}
-            if b in wrong: out["slotNumber"] = hex(wrong[b])
+            if b in wrong:
+                if wrong[b] is None: out.pop("slotNumber", None)
+                else: out["slotNumber"] = hex(wrong[b])
             return out
         if m == "eth_call": return self.call(p)
         raise ValueError(m)

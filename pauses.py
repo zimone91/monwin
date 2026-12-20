@@ -217,8 +217,10 @@ class Chain:
         rows = self.both([("eth_call", [{"to": MULTICALL, "data": pack_calls([GET["validator"] + word(i) for i in ids])}, hex(H)])], stakes, "the stakes at block %d" % H)
         if len(set(r[0] for r in rows)) != len(rows): raise Refused("Two validators from the RPC have the same key. MONwin gives no pauses from it.")
         return Schedule(rows)
-    def blocks(self, a, b, one=False):
-        """blocks a..b: [(block, time, slot, author)]; slot is the round (slotNumber) when both servers give it, else None: one server alone is not believed"""
+    def blocks(self, a, b, one=False, full=False):
+        """blocks a..b: [(block, time, slot, author)]; slot is the round (slotNumber) when both servers give it, else None: one server alone is not
+        believed. full: every block needs its round; a server that leaves one out is not used for the rest of this reading, and a server
+        from the pool takes its place for the same blocks, of another provider than the one that stays if there is one."""
         bs = list(range(a, b + 1))
         calls = [("eth_getBlockByNumber", [hex(x), False]) for x in bs] + [self.read(GET["proposer"], x) for x in bs]
         def read(out):
@@ -229,7 +231,9 @@ class Chain:
                 if len(w) != 1 or not 1 <= w[0] < 1 << 32: raise ValueError("gives an author of block %d that cannot be read" % x)
                 t = num(h.get("timestamp"), "a time")
                 if not TIMES[0] <= t <= TIMES[1]: raise ValueError("gives a time of block %d that cannot be right" % x)
-                rows.append((x, t, None if h.get("slotNumber") is None else num(h["slotNumber"], "a round"), w[0]))
+                slot = None if h.get("slotNumber") is None else num(h["slotNumber"], "a round")
+                if full and slot is None: raise ValueError("gives no round (slotNumber) for block %d" % x)
+                rows.append((x, t, slot, w[0]))
             return rows
         def join(p, q):
             if any(x[1] != y[1] or x[3] != y[3] or (x[2] is not None and y[2] is not None and x[2] != y[2]) for x, y in zip(p, q)): return None
@@ -265,7 +269,7 @@ def find_pauses(network, vid, say=lambda text: None):
     if not now.has(vid) and not (nxt and nxt.has(vid)): return {"epoch": epoch, "next_known": next_known, "in_set": False}
 
     say("Finding the current round")
-    head = chain.blocks(H - LOOK + 1, H)
+    head = chain.blocks(H - LOOK + 1, H, full=True)                                  # these ten need their rounds: a server without them gives its place
     check(head, lambda r, who: now.leader(r) == who)
     rnd, head_time = head[-1][2], head[-1][1]
     back = None

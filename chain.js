@@ -186,8 +186,12 @@ export class Chain {
     const read = ([h]) => { if (!h || typeof h !== 'object') throw new Error('gives no newest block'); return { b: num(h.number, 'a block number'), slot: h.slotNumber == null ? null : num(h.slotNumber, 'a round') }; };
     return Promise.all([0, 1].map((i) => this.one(i, [['eth_getBlockByNumber', ['latest', false]]], read)));
   }
-  /** blocks from..to: { b, t, slot, author }; slot is the round (slotNumber) when both servers give it, else null: one server alone is not believed */
-  async blocks(from, to, one = false) {
+  /**
+   * blocks from..to: { b, t, slot, author }; slot is the round (slotNumber) when both servers give it, else null: one server alone is not
+   * believed. full: every block needs its round; a server that leaves one out is not used for the rest of this reading, and a server
+   * from the pool takes its place for the same blocks, of another provider than the one that stays if there is one.
+   */
+  async blocks(from, to, { one = false, full = false } = {}) {
     const bs = []; for (let b = from; b <= to; b++) bs.push(b);
     const calls = [...bs.map((b) => ['eth_getBlockByNumber', [hexOf(b), false]]), ...bs.map((b) => this.read(GET.proposer, b))];
     const read = (out) => bs.map((b, i) => {
@@ -195,7 +199,9 @@ export class Chain {
       if (!h || typeof h !== 'object' || num(h.number, 'a block number') !== b) throw new Error(`gives another block for block ${b}`);
       if (w.length !== 1 || w[0] < 1n || w[0] >= 1n << 32n) throw new Error(`gives an author of block ${b} that cannot be read`);
       const t = num(h.timestamp, 'a time'); if (t < TIMES[0] || t > TIMES[1]) throw new Error(`gives a time of block ${b} that cannot be right`);
-      return { b, t, slot: h.slotNumber == null ? null : num(h.slotNumber, 'a round'), author: Number(w[0]) };
+      const slot = h.slotNumber == null ? null : num(h.slotNumber, 'a round');
+      if (full && slot === null) throw new Error(`gives no round (slotNumber) for block ${b}`);
+      return { b, t, slot, author: Number(w[0]) };
     });
     const join = (a, c) => (a.every((x, i) => x.t === c[i].t && x.author === c[i].author && (x.slot === null || c[i].slot === null || x.slot === c[i].slot))
       ? a.map((x, i) => ({ ...x, slot: c[i].slot === null ? null : x.slot })) : null);
@@ -241,7 +247,7 @@ export async function findPauses(network, id, say = () => {}, limit = {}) {
   if (!now.has(id) && !next?.has(id)) return { epoch, nextKnown, inSet: false };
 
   say('Finding the current round');
-  const head = await chain.blocks(H - LOOK + 1, H);
+  const head = await chain.blocks(H - LOOK + 1, H, { full: true });  // these ten need their rounds: a server without them gives its place
   check(head, (r, who) => now.leader(r) === who);
   const round = head.at(-1).slot, headTime = head.at(-1).t;
   let back = null;
@@ -294,7 +300,7 @@ export async function findPauses(network, id, say = () => {}, limit = {}) {
  */
 export async function readAgain(r, seconds = 10) {
   const mine = r.reads = (r.reads ?? 0) + 1, until = Date.now() + seconds * 1000;
-  const { latest, seenAt } = await r.chain.height(true), head = latest - BEHIND, win = await r.chain.blocks(head - LOOK + 1, head, true);
+  const { latest, seenAt } = await r.chain.height(true), head = latest - BEHIND, win = await r.chain.blocks(head - LOOK + 1, head, { one: true });
   check(win, r.fits);
   if (mine !== r.reads || head < r.head || Date.now() > until) return false;
   Object.assign(r, { head, round: win.at(-1).slot, headTime: win.at(-1).t, tip: win.at(-1).slot + (latest - head), seenAt });
