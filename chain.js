@@ -152,11 +152,10 @@ export class Chain {
   }
   read(data, block) { return ['eth_call', [{ to: STAKING, data }, hexOf(block)]]; }
 
-  /** the newest block, as the slower of the two servers has it (one: from one server only), and when it was seen */
-  async height(one = false) {
+  /** the newest block, as the slower of the two servers has it, and when it was seen */
+  async height() {
     for (;;) {
       const get = (i) => this.one(i, [['eth_blockNumber', []]], ([h]) => num(h, 'a block number'));
-      if (one) return { latest: await get(0), seenAt: clock() };
       const [a, b] = await Promise.all([get(0), get(1)]);
       if (Math.abs(a - b) <= LAG) return { latest: Math.min(a, b), seenAt: clock() };
       this.drop(a < b ? 0 : 1, `is ${Math.abs(a - b)} blocks behind`);
@@ -219,7 +218,7 @@ export class Chain {
    * believed. full: every block needs its round; a server that leaves one out is not used for the rest of this reading, and a server
    * from the pool takes its place for the same blocks, of another provider than the one that stays if there is one.
    */
-  async blocks(from, to, { one = false, full = false } = {}) {
+  async blocks(from, to, { full = false } = {}) {
     const bs = []; for (let b = from; b <= to; b++) bs.push(b);
     const calls = [...bs.map((b) => ['eth_getBlockByNumber', [hexOf(b), false]]), ...bs.map((b) => this.read(GET.proposer, b))];
     const read = (out) => bs.map((b, i) => {
@@ -233,7 +232,7 @@ export class Chain {
     });
     const join = (a, c) => (a.every((x, i) => x.t === c[i].t && x.author === c[i].author && (x.slot === null || c[i].slot === null || x.slot === c[i].slot))
       ? a.map((x, i) => ({ ...x, slot: c[i].slot === null ? null : x.slot })) : null);
-    const out = one ? await this.one(0, calls, read) : await this.both(calls, read, `blocks ${from}-${to}`, join);
+    const out = await this.both(calls, read, `blocks ${from}-${to}`, join);
     for (let i = 1; i < out.length; i++) if (out[i].t < out[i - 1].t) throw new Error(`The times of blocks ${from}-${to} from the RPC go back. MONwin gives no pauses from it.`);
     return out;
   }
@@ -299,7 +298,6 @@ export async function findPauses(network, id, say = () => {}, limit = {}) {
       starts = [s];
     } else starts = [early, late];               // not known exactly: every start in between is possible, and a round in doubt counts as own
   } else starts = [round + (border - H) + START_DELAY];                    // the earliest it can begin; until then this schedule holds
-  if (starts[0] <= round) throw misfit;
   const first = starts[0], lastStart = starts.at(-1), end = next ? first + EPOCH_BLOCKS : first;
 
   say('Counting the pauses');
@@ -317,7 +315,7 @@ export async function findPauses(network, id, say = () => {}, limit = {}) {
   return {
     chain, fits, epoch, nextKnown, inSet: true, head: H, round, pace, headTime, tip: round + (latest - H), seenAt, starts, servers: chain.pair.map((s) => s.host),
     stake: Number(self.stake) / 1e18, commission: Number(self.commission) / 1e18,                // in MON, and as a part of 1
-    knownUntil: end, share: now.share(id) || next?.share(id) || 0, turns: mine.filter((r) => r >= round).length, pauses: pauses(mine, 1).filter((p) => p.to > round),
+    knownUntil: end, share: now.share(id) || next?.share(id) || 0, pauses: pauses(mine, 1).filter((p) => p.to > round),
   };
 }
 

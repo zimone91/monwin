@@ -193,11 +193,10 @@ class Chain:
         return out
     def read(self, data, block): return ("eth_call", [{"to": STAKING, "data": data}, hex(block)])
 
-    def height(self, one=False):
-        """the newest block, as the slower of the two servers has it (one: from one server only), and when it was seen"""
+    def height(self):
+        """the newest block, as the slower of the two servers has it, and when it was seen"""
         while True:
             get = lambda i: self.one(i, [("eth_blockNumber", [])], lambda x: num(x[0], "a block number"))
-            if one: return get(0), time.time()
             with ThreadPoolExecutor(2) as ex: a, b = ex.map(get, (0, 1))
             if abs(a - b) <= LAG: return min(a, b), time.time()
             with self.lock: self.drop(0 if a < b else 1, "is %d blocks behind" % abs(a - b))
@@ -237,7 +236,7 @@ class Chain:
         rows = self.both([("eth_call", [{"to": MULTICALL, "data": pack_calls([GET["validator"] + word(i) for i in ids])}, hex(H)])], stakes, "the stakes at block %d" % H)
         if len(set(r[0] for r in rows)) != len(rows): raise Refused("Two validators from the RPC have the same key. MONwin gives no pauses from it.")
         return Schedule(rows)
-    def blocks(self, a, b, one=False, full=False):
+    def blocks(self, a, b, full=False):
         """blocks a..b: [(block, time, slot, author)]; slot is the round (slotNumber) when both servers give it, else None: one server alone is not
         believed. full: every block needs its round; a server that leaves one out is not used for the rest of this reading, and a server
         from the pool takes its place for the same blocks, of another provider than the one that stays if there is one."""
@@ -258,7 +257,7 @@ class Chain:
         def join(p, q):
             if any(x[1] != y[1] or x[3] != y[3] or (x[2] is not None and y[2] is not None and x[2] != y[2]) for x, y in zip(p, q)): return None
             return [(x[0], x[1], None if y[2] is None else x[2], x[3]) for x, y in zip(p, q)]
-        out = self.one(0, calls, read) if one else self.both(calls, read, "blocks %d-%d" % (a, b), join)
+        out = self.both(calls, read, "blocks %d-%d" % (a, b), join)
         if any(out[i][1] < out[i - 1][1] for i in range(1, len(out))): raise Refused("The times of blocks %d-%d from the RPC go back. MONwin gives no pauses from it." % (a, b))
         return out
 
@@ -315,7 +314,6 @@ def find_pauses(network, vid, say=lambda text: None):
             starts = [s]
         else: starts = [early, late]             # not known exactly: every start in between is possible, and a round in doubt counts as own
     else: starts = [rnd + (border - H) + START_DELAY]                             # the earliest it can begin; until then this schedule holds
-    if starts[0] <= rnd: raise misfit
     first, last_start = starts[0], starts[-1]; end = first + EPOCH_BLOCKS if nxt else first
 
     say("Counting the pauses")
@@ -323,11 +321,8 @@ def find_pauses(network, vid, say=lambda text: None):
     mine = now.rounds_of(vid, rnd - past, first)
     if nxt:                                      # a round in doubt about the start of the next epoch is the validator's if it is so by either set
         mine += [r for r in range(first, last_start) if now.leader(r) == vid or nxt.leader(r) == vid] + nxt.rounds_of(vid, last_start, end)
-    def fits(r, who):
-        if r < first or not nxt: return now.leader(r) == who
-        return nxt.leader(r) == who if r >= last_start else who in (now.leader(r), nxt.leader(r))
     me = next(r for r in (now.rows if now.has(vid) else nxt.rows) if r[1] == vid)
-    return {"chain": chain, "fits": fits, "epoch": epoch, "next_known": next_known, "in_set": True, "head": H, "round": rnd, "pace": pace, "head_time": head_time,
+    return {"epoch": epoch, "next_known": next_known, "in_set": True, "head": H, "round": rnd, "pace": pace, "head_time": head_time,
             "tip": rnd + (latest - H), "seen_at": seen_at, "starts": starts, "servers": [s.host for s in chain.pair], "stake": me[2] / 1e18, "commission": me[3] / 1e18,
             "known_until": end, "share": now.share(vid) or (nxt.share(vid) if nxt else 0), "turns": sum(1 for r in mine if r >= rnd),
             "pauses": [(a, b) for a, b in zip(mine, mine[1:]) if b > rnd]}

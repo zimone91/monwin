@@ -57,13 +57,11 @@ def cut(data, network):
     at, version, out = data.get("generated_at_ts"), data.get("expected_version"), {}
     if (data.get("network") != network or type(at) is not int or not SINCE <= at <= time.time() + 3600 or not isinstance(version, str)
             or not VERSION.fullmatch(version) or ADDRESS.search(version)): raise ValueError("this is not the list we know")
-    seen = set()
     for row in data["validators"]:
         if not isinstance(row, dict): raise ValueError("this is not the list we know")
         i, state = row.get("id"), current(row)
         if type(i) is not int or not 0 < i < 1 << 32: continue
-        out[i] = [""] if i in seen else [clean(row.get("name"))] + ([] if state is None else [state])    # an ID that comes twice: no name is surely its own
-        seen.add(i)
+        out[i] = [""] if i in out else [clean(row.get("name"))] + ([] if state is None else [state])     # an ID that comes twice: no name is surely its own
     if len(out) < 100: raise ValueError("only %d validators in the list" % len(out))
     return {"at": at, "expected": version, "validators": out}
 

@@ -33,14 +33,15 @@ const isOn = (p) => until(p.from + CLEAR) <= 0, describe = (p) => `${span(lasts(
 /**
  * The pauses to show. on: the one that runs now, if it is long enough. rows: those ahead, and caption says what they are:
  * the ones of the chosen length in the order of time, or the longest, or three of them if there is none of that length (none: true).
+ * fit: the pauses ahead of the chosen length in the order of time, whatever the rows are: the command takes them.
  */
 function view() {
   const left = shown.pauses.filter((p) => until(p.to) > 0), ahead = left.filter((p) => !isOn(p)), size = `${$('min').value / 60} minutes or longer`, end = `until ${utc(day(shown.knownUntil))} UTC`;
   const fits = (p) => lasts(p) >= Number($('min').value), fit = ahead.filter(fits), on = longest ? null : left.find((p) => isOn(p) && fits(p)), byLength = [...ahead].sort((a, b) => b.to - b.from - (a.to - a.from));
-  if (!ahead.length) return { on, rows: [], none: true, size, caption: `No pause is left ${end}` };
-  if (longest) { const n = ahead.length; return { rows: byLength.slice(0, ROWS), size, caption: n === 1 ? `The last pause ${end}` : `${n > ROWS ? `The ${ROWS} longest` : `All ${n}`} pauses ${end}, the longest first` }; }
-  if (fit.length) return { on, rows: fit, size, caption: `${fit.length > ROWS ? `The first ${ROWS} of ` : ''}${fit.length} ${fit.length > 1 ? 'pauses' : 'pause'} of ${size} ${end}` };
-  const rows = byLength.slice(0, 3); return { on, rows, none: true, size, caption: `No ${on ? 'other ' : ''}pause of ${size} ${end}. ${['This is the longest', 'These are the two longest', 'These are the three longest'][rows.length - 1]}:` };
+  if (!ahead.length) return { on, rows: [], fit, none: true, size, caption: `No pause is left ${end}` };
+  if (longest) { const n = ahead.length; return { rows: byLength.slice(0, ROWS), fit, size, caption: n === 1 ? `The last pause ${end}` : `${n > ROWS ? `The ${ROWS} longest` : `All ${n}`} pauses ${end}, the longest first` }; }
+  if (fit.length) return { on, rows: fit, fit, size, caption: `${fit.length > ROWS ? `The first ${ROWS} of ` : ''}${fit.length} ${fit.length > 1 ? 'pauses' : 'pause'} of ${size} ${end}` };
+  const rows = byLength.slice(0, 3); return { on, rows, fit, none: true, size, caption: `No ${on ? 'other ' : ''}pause of ${size} ${end}. ${['This is the longest', 'These are the two longest', 'These are the three longest'][rows.length - 1]}:` };
 }
 
 /**
@@ -94,7 +95,7 @@ const left = (round) => Math.min(100, Math.max(0, (until(round) / AHEAD) * 100))
 const place = (b) => { b.style.left = left(b.pause.from) + '%'; b.style.width = left(b.pause.to) - left(b.pause.from) + '%'; return b; };
 function draw() {
   if (!shown) return;
-  const { on, rows, caption } = view(), list = rows.slice(0, ROWS), held = document.activeElement?.dataset?.rw, end = left(shown.knownUntil);
+  const { on, rows, fit, caption } = view(), list = rows.slice(0, ROWS), held = document.activeElement?.dataset?.rw, end = left(shown.knownUntil);
   const bars = [on, ...rows, !rows.some((p) => same(p, picked)) && !same(on, picked) && picked].filter(Boolean).filter((p) => until(p.from) < AHEAD).sort((a, b) => a.from - b.from);
   $('strip').replaceChildren(...bars.map((p) => {
     const b = make('button', { type: 'button', className: same(p, picked) ? 'rw-picked' : '' }); b.dataset.rw = 'bar-' + p.from; b.setAttribute('aria-label', 'Pause of ' + describe(p)); b.setAttribute('aria-pressed', same(p, picked));
@@ -116,7 +117,7 @@ function draw() {
   // The command never holds a pause shorter than the chosen length, not even one of the longest shown for want of others, and nothing
   // that the last reading did not confirm.
   const fits = (p) => lasts(p) >= Number($('min').value), size = `${$('min').value / 60} minutes`;
-  const code = failed ? [] : picked ? [picked].filter(fits) : shown.pauses.filter((p) => until(p.to) > 0 && !isOn(p) && fits(p)).slice(0, ROWS);   // the script takes the first one that is still ahead
+  const code = failed ? [] : picked ? [picked].filter(fits) : fit.slice(0, ROWS);                       // the script takes the first one that is still ahead
   // the first line says for which network and validator the list is: a list of another one has rounds of its own in these pauses
   const text = code.length ? `# ${asked.net}, validator ${asked.id}\nPAUSES="${code.map((p) => `${p.from}-${p.to}`).join(' ')}"\nNEED=${NEED} bash wait-for-pause.sh "$PAUSES" && systemctl restart monad-bft monad-execution monad-rpc`
     : failed ? FAILED
