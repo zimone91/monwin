@@ -82,10 +82,10 @@ function card() {
     $('sound').textContent = late ? 'The page learned too late that it had started.' : on ? 'You will hear two falling notes at the end.'
       : sound.ctx.state !== 'running' ? 'The browser has stopped the sound. Pick the pause again.'
       : alarm.state === 'unsure' ? `The public RPC does not tell the round now for sure: its two servers do not fit each other, or their newest blocks are more than ${SKEW} s old or ahead by the clock of this device. Until it does there will be no start signal. The script on the node does not need the RPC.`
-      : `The sound is on: ${SIGNALS}. Keep this tab open and the computer awake. On a phone, keep the page on the screen and the ringer on. The exact round is known only to the script on the node, see below.`;
+      : `The sound is on: ${SIGNALS}. Keep this tab open and the computer awake. On a phone, keep the page on the screen and the ringer on. The script on the node goes by the newest round proposed in its own log, see below.`;
     document.title = late ? TITLE : `${digits(on ? until(p.to) : before)} ${on ? 'left' : 'to go'} | ${TITLE}`;
   } else if (on) {
-    set('By the forecast a pause is on. It ends in about', end, `Only the script on the node knows the exact round. ${list.none ? `There is no other of ${list.size} until ${utc(day(shown.knownUntil))} UTC.` : `For a full restart wait for the next one, at ${utc(day(list.rows[0].from))} UTC.`}`);
+    set('By the forecast a pause is on. It ends in about', end, `The script on the node goes by the newest round proposed in its log. ${list.none ? `There is no other of ${list.size} until ${utc(day(shown.knownUntil))} UTC.` : `For a full restart wait for the next one, at ${utc(day(list.rows[0].from))} UTC.`}`);
   } else if (longest) set(`The longest pause, ${length}, starts in about`, span(until(p.from + CLEAR)), times);
   else if (list.none) set(`No pause of ${list.size} is left in the known schedule. The longest, ${length}, starts in about`, span(until(p.from + CLEAR)), times);
   else set(`The next pause of ${length} starts in about`, span(until(p.from + CLEAR)), times);
@@ -112,8 +112,11 @@ function draw() {
   if (held) document.querySelector(`.rw [data-rw="${held}"]`)?.focus({ preventScroll: true });
   $('longest').setAttribute('aria-pressed', longest);
   who();
-  $('known').textContent = `Epoch ${shown.epoch}. One round in ${Math.round(1 / shown.share)} is yours, on average one every ${span(shown.pace / shown.share)}. The schedule is known until about ${utc(day(shown.knownUntil))} UTC.${end < 100 ? ' The hatched part is not known yet.' : ''}`;
-  $('fresh').textContent = failed ? `Calculated at ${utc(at)} UTC. The last new reading failed; the page tries again every minute.` : `Calculated at ${utc(at)} UTC. The page reads the round again every five minutes.`;
+  // the share is that of the running epoch, or of the next one for a validator that joins the set there
+  const share = `one round in ${Math.round(1 / shown.share)} is yours, on average one every ${span(shown.pace / shown.share)}`;
+  $('known').textContent = `Epoch ${shown.epoch}${shown.shareEpoch === shown.epoch ? `: ${share}` : `. From epoch ${shown.shareEpoch}, ${share.replace('is yours', 'will be yours')}`}. The schedule is known until about ${utc(day(shown.knownUntil))} UTC.${end < 100 ? ' The hatched part is not known yet.' : ''}`;
+  $('fresh').textContent = failed ? `Calculated at ${utc(at)} UTC. The last new reading failed. The page tries again every minute while this tab is visible.`
+    : `Calculated at ${utc(at)} UTC. The page reads the chain again every five minutes while this tab is visible or a pause is picked, but not within 45 seconds of the start of a picked pause.`;
   // The command never holds a pause shorter than the chosen length, not even one of the longest shown for want of others, and nothing
   // that the last reading did not confirm.
   const fits = (p) => lasts(p) >= Number($('min').value), size = `${$('min').value / 60} minutes`;

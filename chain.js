@@ -315,7 +315,7 @@ export async function findPauses(network, id, say = () => {}, limit = {}) {
   return {
     chain, fits, epoch, nextKnown, inSet: true, head: H, round, pace, headTime, tip: round + (latest - H), seenAt, starts, servers: chain.pair.map((s) => s.host),
     stake: Number(self.stake) / 1e18, commission: Number(self.commission) / 1e18,                // in MON, and as a part of 1
-    knownUntil: end, share: now.share(id) || next?.share(id) || 0, pauses: pauses(mine, 1).filter((p) => p.to > round),
+    knownUntil: end, share: now.share(id) || next?.share(id) || 0, shareEpoch: now.share(id) ? epoch : epoch + 1, pauses: pauses(mine, 1).filter((p) => p.to > round),
   };
 }
 

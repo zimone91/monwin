@@ -4,8 +4,9 @@
   python3 pauses.py 109                     mainnet, pauses of 4 minutes and longer
   python3 pauses.py 132 testnet 300         testnet, 5 minutes and longer
 
-It lists the pauses that the page puts into its command: the first 12 ahead that are long enough. The last line can go straight to
-wait-for-pause.sh."""
+It lists the pauses that the page puts into its command when no pause is picked: the first 12 ahead that are long enough by the
+forecast. The two lists can differ by a pause that starts within seconds, because each checks the pauses against the round at the
+moment it runs. The last line can go straight to wait-for-pause.sh."""
 import bisect, datetime as dt, json, random, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -340,7 +341,7 @@ def main(args):
     good = [(a, b) for a, b in r["pauses"] if a + CLEAR > tip and (b - a) * pace >= short][:ROWS]     # ahead of the newest round and long enough, as on the page
     print("%s, epoch %d: block %d in round %d at %s UTC; the newest round is about %d. The schedule is known until about %s UTC."
           % (net, r["epoch"], r["head"], rnd, utc(rnd), tip, utc(r["known_until"])))
-    print("Validator %d: %d rounds until then. %s of %d s and longer ahead%s:" % (vid, r["turns"], "No pause" if not good else "%d pause%s" % (len(good), "s" * (len(good) > 1)), short, ", the first %d" % ROWS if len(good) == ROWS else ""))
+    print("Validator %d: at most %d rounds until then. %s of %d s and longer ahead by the forecast%s:" % (vid, r["turns"], "No pause" if not good else "%d pause%s" % (len(good), "s" * (len(good) > 1)), short, ", the first %d" % ROWS if len(good) == ROWS else ""))
     for a, b in good: print("  %s UTC  %2d min %02d s  %d-%d" % (utc(a), (b - a) * pace // 60, (b - a) * pace % 60, a, b))
     print('PAUSES="%s"' % " ".join("%d-%d" % p for p in good))
 

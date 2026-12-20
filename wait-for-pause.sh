@@ -3,10 +3,12 @@
 #
 #   NEED=160 bash wait-for-pause.sh "131601362-131602431 131604765-131605913" && systemctl restart monad-bft monad-execution monad-rpc
 #
-# NEED: the seconds your node needs from the stop until it is in sync again, with room to spare. The script returns 0 only when your
-# last block before the pause is four rounds back and at least NEED seconds of the pause are still ahead. Measure your own restart.
+# NEED: the seconds your command needs from the moment this script returns until the node is in sync again, with room to spare.
+# The script returns 0 only when the log shows your last round before the pause four rounds back and at least NEED seconds of the
+# pause are still ahead, as long as a round takes at least 0.25 seconds and the clocks of the node and of the blocks differ by less
+# than two seconds. Neither is a rule of the protocol (see Limits in the README). Measure your own restart.
 #
-# Run it inside tmux. The wait can take an hour, and a lost connection would end it. What you put after && runs on its own when the
+# Run it inside tmux. The wait can take an hour, and a lost connection can end it. What you put after && runs on its own when the
 # pause starts, so it has to bring the node back without you.
 #
 # Each pair is your last round before a pause and your first round after it. The list comes from the page or from pauses.py.
@@ -18,8 +20,8 @@ die() { echo "wait-for-pause: $*" >&2; exit 1; }
 [ $# -le 1 ] || die "give the list of pauses as one argument, in quotes, for example \"131601362-131602431 131604765-131605913\""
 if [ $# -gt 0 ]; then PAUSES=$1; else PAUSES=${PAUSES:-}; fi           # an empty argument is an empty list, not the old one
 UNIT=${UNIT:-monad-ledger-tail}; NEED=${NEED:-160}; STALE_MS=${STALE_MS:-5000}; READ_S=${READ_S:-10}; SLACK=${SLACK:-100}
-CLEAR=4; LATE=60                    # rounds after the last own block: from here on our block is safely in the chain; from here on it is too late
-FAST_MS=250; AHEAD_MS=2000          # a round never takes less than this; the clocks of the node and of the block may differ this much, either way
+CLEAR=4; LATE=60                    # rounds after the last own round: from here on our block is out, by the log; from here on it is too late
+FAST_MS=250; AHEAD_MS=2000          # assumed: a round takes at least this; the clocks of the node and of the block differ by at most this
 FAR=60000                           # rounds: no schedule is known further ahead than this
 HANDOFF=4                           # rounds for the step from this script to the command after &&: a second at the fastest
 
@@ -68,7 +70,7 @@ from=""; for p in $PAUSES; do
 done
 [ -n "$from" ] || die "no pause of the list is ahead and long enough for NEED=$NEED s. Take a new list, or a smaller NEED if your restart is faster"
 (( to - now <= FAR )) || die "the pause $from-$to of the list ends $((to - now)) rounds from now, further than a schedule is ever known. Is the list for this network and this validator?"
-[ -n "${TMUX:-}${STY:-}" ] || echo "Note: this does not look like tmux. If the connection drops, the wait ends."
+[ -n "${TMUX:-}${STY:-}" ] || echo "Note: this does not look like tmux. If the connection drops, the wait can end."
 t0=$(uptime_s) || die "cannot read /proc/uptime"
 left=$(( (from - now) * 3 / 10 )); end=$(( t0 + left * 4 / 3 + SLACK ))
 echo "Round $now. The next pause starts after round $from, in about $((left / 60)) min $((left % 60)) s, and lasts about $(( (to - from) * 3 / 10 )) s. NEED=$NEED s. Ctrl-C to stop waiting."
@@ -79,7 +81,7 @@ while :; do
   (( t < end )) || die "round $from did not come in time"           # also after a read that took long
   if [ -n "$got" ]; then
     now=${got% *}; stamp=${got#* }
-    (( now >= from + CLEAR )) && break                               # four rounds later our own block is safely in the chain
+    (( now >= from + CLEAR )) && break                               # four rounds past our last round: our block is out, by the log
     m=$(( (from - now) / 200 )); [ "$m" = "$shown" ] || { shown=$m; echo "  about $m min left"; }
   fi
   sleep 1

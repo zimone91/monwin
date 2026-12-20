@@ -58,3 +58,30 @@ test('the texts after the second review (Codex, 20 December): what the code does
   'index.html': ['from the moment the script returns', 'does not check that', '0.25 seconds', 'the earliest round in which the next epoch can start', 'end earlier'] };
   for (const [name, list] of Object.entries(kept)) for (const k of list) assert.ok(texts[name].includes(k), `${name} lacks "${k}"`);
 });
+
+test('the texts after the third review (Codex, 20 December): no promise beyond the code, and its numbers', () => {
+  const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
+  const files = Object.fromEntries(['README.md', 'index.html', 'page.js', 'pauses.py', 'wait-for-pause.sh', 'chain.js'].map((f) => [f, read(f)]));
+  const gone = { 'README.md': ['The rounds are exact', 'Every pause is checked', 'A name that holds an address is written empty', 'does not learn which one',
+    'the last block of the one before', 'the next one is further ahead', 'the slower one at least 4 rounds'],
+  'index.html': ['counts a round as 0.25 seconds and adds'], 'page.js': ['exact round', 'reads the round again every five minutes'], 'pauses.py': ['"Validator %d: %d rounds'],
+  'wait-for-pause.sh': ['would end it', 'the wait ends', 'safely in the chain', 'a round never takes less'] };
+  const kept = { 'README.md': ['boundary block', 'nine blocks around it', 'within 4 seconds', 'more than 5 seconds old', 'within 5 seconds', 'can still be refused',
+    'only when no server of another provider is left', 'does not catch every address', 'whatever ID somebody types', 'within 45 seconds of the start', 'Check them yourself',
+    'the pause stays picked', 'differ by a pause that starts within seconds', 'names the network and the validator', 'the higher block has the higher round'],
+  'index.html': ['Its first line names the network and the validator', 'can still be refused', 'no rule of the protocol says so', 'can be in one list and not in the other',
+    'does not know how long your restart takes'],
+  'page.js': ['newest round proposed', 'while this tab is visible', 'within 45 seconds of the start', 'will be yours'],
+  'pauses.py': ['at most %d rounds', 'when no pause is picked', 'by the forecast'], 'wait-for-pause.sh': ['can end it', 'the wait can end', 'Neither is a rule of the protocol'] };
+  for (const [name, list] of Object.entries(gone)) for (const g of list) assert.ok(!files[name].includes(g), `${name} still says "${g}"`);
+  for (const [name, list] of Object.entries(kept)) for (const k of list) assert.ok(files[name].includes(k), `${name} lacks "${k}"`);
+  // the numbers of the README are those of the code: the rounds the script keeps on top of NEED, a round, the clocks of the start signal
+  const sh = (k) => Number(files['wait-for-pause.sh'].match(new RegExp(`\\b${k}=(\\d+)`))?.[1]), fast = sh('FAST_MS'), clocks = (sh('AHEAD_MS') + fast) / fast;
+  const readme = files['README.md'], extra = sh('CLEAR') + clocks + sh('HANDOFF');
+  assert.ok(readme.includes(`holds \`NEED\` and ${extra} rounds more`) && readme.includes(`${sh('CLEAR')} rounds for your last block`) && readme.includes(`${clocks} for the clocks`)
+    && readme.includes(`${sh('HANDOFF')} (a second)`), `README.md: the rounds on top of NEED are ${sh('CLEAR')} + ${clocks} + ${sh('HANDOFF')} = ${extra} in the script`);
+  assert.ok(readme.includes(`counts a round as ${fast / 1000} seconds`), `README.md: the script counts a round as ${fast / 1000} s`);
+  const skew = Number(files['chain.js'].match(/export const SKEW = (\d+)/)?.[1]), took = Number(files['chain.js'].match(/z\.took <= (\d+)/)?.[1]) / 1000;
+  assert.ok(readme.includes(`within ${skew} seconds`) && readme.includes(`more than ${skew} seconds old`), `README.md: the clocks of the start signal are ${skew} s in chain.js`);
+  assert.ok(readme.includes(`answer within ${took} seconds`), `README.md: an answer for the start signal has ${took} s in chain.js`);
+});

@@ -368,3 +368,12 @@ test('№ 3 a reading that is called off asks the servers nothing more', async (
     assert.equal(calls, at, 'the reading went on after it was called off');
   } finally { globalThis.fetch = real; p.rpc.stop(); }
 });
+
+test('the share under the table says its epoch: of the running one, or of the next one for a validator that only joins there', async () => {
+  const F = JSON.parse(readFileSync(new URL('./fixtures.json', import.meta.url), 'utf8')).epochs[0], stake = String(F.validators.find((v) => v[0] === 109)[2]);
+  const BORDER = { epoch: 2629, tip: 131452999, offsets: [[0, 162127], [131449999, 162128]] };
+  for (const [now, said] of [[{}, /^Epoch 2629: one round in \d+ is yours, on average one every /], [{ 109: '-' + stake }, /^Epoch 2629\. From epoch 2630, one round in \d+ will be yours, on average /]]) {
+    const p = await page({ ...BORDER, now });
+    try { await p.ask(109); assert.match(p.$('known').textContent, said, p.$('known').textContent); } finally { p.rpc.stop(); }
+  }
+});

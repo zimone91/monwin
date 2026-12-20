@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
 import { fakeRpc, PLAIN } from './dom.mjs';
 
 const MF = 'Foundation', GS = 'other', SECONDS = 90, FIND_PY = fileURLToPath(new URL('./find.py', import.meta.url));
@@ -279,3 +280,13 @@ test('№ 10 a rate below one call a second is refused in both programs, before 
 
 test('№ 8 answers larger than 4 MB are not read: both programs refuse', () =>
   scene({ ...PLAIN, servers: [{ by: MF, pad: 4_000_001 }, { by: GS, pad: 4_000_001 }] }, async (rpc) => refuse(rpc, 109, await run(rpc, 109), /more than 4000000 bytes/)));
+
+test('the share of a validator that is only in the next set is said to be of the next epoch, the share of one in the running set of this one', async () => {
+  const { findPauses, NETWORKS } = await import('../chain.js'), F = JSON.parse(readFileSync(new URL('./fixtures.json', import.meta.url), 'utf8')).epochs[0];
+  const stake = String(F.validators.find((v) => v[0] === 109)[2]);
+  for (const [now, epoch] of [[{}, 2629], [{ 109: '-' + stake }, 2630]]) {
+    const rpc = await fakeRpc({ ...BORDER, tip: 131452999, now }); rpc.use(NETWORKS);
+    try { const r = await findPauses('mainnet', 109, () => {}); assert.equal(r.inSet, true); assert.equal(r.epoch, 2629); assert.equal(r.shareEpoch, epoch); assert.ok(r.share > 0); }
+    finally { rpc.stop(); }
+  }
+});
