@@ -1,34 +1,80 @@
 #!/bin/bash
-# Tests of wait-for-pause.sh with a pretend journalctl. No Monad machine needed, but Linux: bash test/wait.test.sh
-cd "$(dirname "$0")/.." || exit 1; T=$(mktemp -d); bad=0; mkdir "$T/bin"
+# Tests of wait-for-pause.sh with a pretend log. No Monad machine needed, but Linux: bash test/wait.test.sh. No root needed.
+[ "$(uname)" = Linux ] || { echo "test/wait.test.sh needs Linux"; exit 2; }
+cd "$(dirname "$0")/.." || exit 1
+T=$(mktemp -d) || { echo "cannot make a temporary folder"; exit 1; }
+[ -n "$T" ] && [ -d "$T" ] || { echo "cannot make a temporary folder"; exit 1; }
+trap 'rm -rf -- "$T"' EXIT
+[ -z "${INNER:-}" ] || exit 3                                     # only the first check below runs this file once more
+mkdir "$T/bin" "$T/d" || exit 1; bad=0
+
+# The pretend journalctl: each call takes the first line of $Q, "round age_ms exit_code sleep_s", and keeps the last line for good.
+# Around the newest proposed block it prints lines that must not count: another message that names proposed_block, one without a round, a finalized block.
 cat > "$T/bin/journalctl" <<'J'
 #!/bin/bash
-# Prints the last 30 seconds of a log in which rounds grow by 10 a second from 1000000 on, so that the tests are short.
-# With -n it behaves like systemd 249 of Ubuntu 22.04: the first lines of the range. MODE: silent, behind, frozen (after 2 s), jump (after 2 s)
-[ "${MODE:-}" = silent ] && exit 0
-lines=1000; while [ $# -gt 0 ]; do [ "$1" = -n ] && lines=$2; shift; done
-awk -v start="$START" -v now="$(date +%s%3N)" -v mode="${MODE:-}" 'BEGIN {
-  if (mode == "frozen" && now > start + 2000) now = start + 2000
-  add = (mode == "jump" && now > start + 2000) ? 1000 : 0; late = (mode == "behind") ? 60000 : 400
-  for (t = now - 29900; t <= now; t += 100) { r = 1000000 + int((t - start) / 100) + add
-    printf "{\"timestamp\":\"x\",\"level\":\"INFO\",\"fields\":{\"message\":\"proposed_block\",\"round\":\"%d\",\"parent_round\":\"%d\",\"epoch\":\"2629\",\"block_ts_ms\":\"%.0f\",\"now_ts_ms\":\"%.0f\"}}\n", r, r - 1, t - late, t
-    printf "{\"timestamp\":\"x\",\"level\":\"INFO\",\"fields\":{\"message\":\"finalized_block\",\"round\":\"%d\",\"parent_round\":\"%d\",\"epoch\":\"2629\",\"block_ts_ms\":\"%.0f\",\"now_ts_ms\":\"%.0f\"}}\n", r - 2, r - 3, t - late - 200, t } }' | head -n "$lines"
+read -r r age rc nap < "$Q"; [ "$(wc -l < "$Q")" -gt 1 ] && sed -i 1d "$Q"
+sleep "${nap:-0}"; now=$(command -p date +%s%3N); ts=$((now - ${age:-0}))
+line() { printf '{"timestamp":"x","level":"INFO","fields":{"message":"%s","round":"%s","parent_round":"%s","epoch":"2629","block_ts_ms":"%s"}}\n' "$1" "$2" "$(($2 - 1))" "$3"; }
+printf '{"fields":{"message":"other","note":"proposed_block","round":"%s","block_ts_ms":"%s"}}\n' "$((r + 500))" "$ts"
+printf '{"fields":{"message":"proposed_block"}}\n'
+line proposed_block $((r - 2)) $((ts - 600)); line finalized_block $((r - 3)) $((ts - 700)); line proposed_block $((r - 1)) $((ts - 300)); line proposed_block "$r" "$ts"
+exit "${rc:-0}"
 J
-chmod +x "$T/bin/journalctl"
-t() { # name, expected code, pattern in the output, list, MODE, script
-  local out code; out=$(PATH="$T/bin:$PATH" START=$(date +%s%3N) MODE=${5:-} TMUX='' STY='' timeout 60 bash "${6:-wait-for-pause.sh}" "$4" 2>&1); code=$?
-  if [ "$code" = "$2" ] && grep -qE "$3" <<<"$out"; then echo "ok   $1"; else echo "FAIL $1: code $code"; echo "$out" | sed 's/^/     /'; bad=$((bad + 1)); fi; }
-t waits-for-the-pause 0 '^Round 10000[34][0-9]\. The pause has started\.$' '1000030-1001000'
-t takes-the-second 0 '^Round 10000[34][0-9]\. The pause has started\.$' '999000-999900 1000030-1001000'
-t warns-without-tmux 0 'does not look like tmux' '1000030-1001000'
-t all-over 1 'all pauses of the list are over' '999000-999900'
-t no-round 1 'no fresh round in the log' '1000030-1001000' silent
-t node-is-behind 1 'no fresh round in the log' '1000030-1001000' behind
-t missed-the-start 1 'missed the start of the pause' '1000050-1001000' jump
-t empty-list 1 'give the list of pauses' ''
-t wrong-list 1 'give the list of pauses' '1000030-1001000; rm x'
-sed 's/+ 100 ))/+ 1 ))/' wait-for-pause.sh > "$T/short.sh"; t round-stands-still 1 'did not come in time' '1000100-1001000' frozen "$T/short.sh"
-sed 's/--since=-30s --no-pager/--since=-30s -n 30 --no-pager/' wait-for-pause.sh > "$T/n.sh"; t refuses-old-lines-of-ubuntu-22.04 1 'no fresh round in the log' '1000030-1001000' '' "$T/n.sh"
-PATH="$T/bin:$PATH" START=$(date +%s%3N) MODE='' bash -c 'bash wait-for-pause.sh "1005000-1006000" >/dev/null 2>&1 & p=$!; sleep 2; kill -TERM $p; wait $p && echo ran > '"$T"'/next'
-if [ -e "$T/next" ]; then echo "FAIL an interrupted wait runs the next command"; bad=$((bad + 1)); else echo "ok   an-interrupted-wait-does-not-run-the-next-command"; fi
-rm -f "$T"/bin/journalctl "$T"/*.sh "$T/next"; rmdir "$T/bin" "$T"; echo "failed: $bad"; [ "$bad" = 0 ]
+printf '#!/bin/bash\n[ "$1" = "+%%s%%3N" ] && exit 1\nexec /usr/bin/date "$@"\n' > "$T/d/date"      # a date that cannot give milliseconds
+chmod +x "$T/bin/journalctl" "$T/d/date"
+
+q() { tr '|' '\n' <<<"$1" > "$T/q"; }                               # the log the next run will see
+w() { env Q="$T/q" PATH="$T/bin:$PATH" TMUX=x "$@"; }                # run with the pretend journalctl
+check() {                                                           # name, expected exit code, patterns joined by " ;; ", then the command
+  local name=$1 want=$2 pats=$3 out code ok=1 pat; shift 3; local t0; t0=$(date +%s)
+  out=$("$@" 2>&1); code=$?; took=$(( $(date +%s) - t0 ))
+  [ "$code" = "$want" ] || ok=0
+  while IFS= read -r pat; do [ -z "$pat" ] || grep -qE -- "$pat" <<<"$out" || ok=0; done <<<"${pats// ;; /$'\n'}"
+  if [ $ok = 1 ]; then echo "ok   $name"; else echo "FAIL $name: exit $code"; sed 's/^/     /' <<<"$out"; bad=$((bad + 1)); fi
+}
+run() { w timeout 60 bash wait-for-pause.sh "$@"; }
+
+# the test itself stops when it has no folder of its own, before it writes anything (with root, an empty folder name meant /bin)
+check stops-without-a-temporary-folder 1 'cannot make a temporary folder' env TMPDIR=/nonexistent/monwin INNER=1 bash test/wait.test.sh
+
+# when it returns 0: four rounds after our last block, with NEED seconds of the pause still ahead (NEED=160 s: 640 rounds at 0.25 s)
+q "999 0|1000 0|1001 0|1002 0|1003 0|1004 0"; check starts-four-rounds-after-our-block 0 '^Round 1004\. The pause has started' run "1000-2000"
+q "999 0|1003 0"; check not-on-our-block-or-the-three-after 1 'round 1000 did not come in time' w SLACK=1 timeout 60 bash wait-for-pause.sh "1000-2000"
+q "999 0|1004 0"; check takes-the-first-pause-ahead 0 'after round 1000, ;; ^Round 1004\. The pause has started' run "500-1400 1000-2000"
+q "999 0|1604 0"; check skips-a-pause-shorter-than-NEED 0 '^Skipping 1000-1500 ;; ^Round 1604\. The pause has started' run "1000-1500 1600-2600"
+q "999 0"; check refuses-when-no-pause-is-long-enough 1 'no pause of the list is ahead and long enough' run "1000-1500"
+q "999 0|1004 0"; check a-smaller-NEED-fits-a-shorter-pause 0 '^Round 1004\. The pause has started' w NEED=100 timeout 60 bash wait-for-pause.sh "1000-1500"
+q "999 0|1800 0"; check refuses-after-the-end-of-the-pause 1 'missed the start of the pause: round 1800' run "1000-1700"
+q "999 0|1060 0"; check takes-it-sixty-rounds-late 0 '^Round 1060\. The pause has started' run "1000-2000"
+q "999 0|1061 0"; check refuses-it-sixty-one-rounds-late 1 'missed the start of the pause: round 1061' run "1000-2000"
+q "999 0|1060 2000"; check counts-the-lag-of-the-log 1 'only 63[0-2] rounds of the pause are left' run "1000-1700"   # 1700-1060 = 640 would pass without the lag of 2 s
+
+# what it refuses to read
+check refuses-a-pair-the-wrong-way-round 1 'first round is not before the second' run "1000-999"
+check refuses-a-pair-of-one-round 1 'first round is not before the second' run "1000-1000"
+check refuses-leading-zeros 1 'give the list of pauses' run "01000-2000"
+check refuses-other-text 1 'give the list of pauses' run "1000-2000; rm x"
+check refuses-an-empty-list 1 'give the list of pauses' run ""
+check an-empty-argument-is-not-the-old-list 1 'give the list of pauses' w PAUSES=1000-2000 timeout 60 bash wait-for-pause.sh ""
+q "999 0|1004 0"; check without-an-argument-takes-PAUSES 0 '^Round 1004\. The pause has started' w PAUSES=1000-2000 timeout 60 bash wait-for-pause.sh
+for n in 0 abc 10000 -5; do check "refuses-NEED=$n" 1 'NEED is the number of seconds' w NEED=$n timeout 60 bash wait-for-pause.sh "1000-2000"; done
+
+# when the log cannot be trusted
+q "999 -60000"; check a-block-from-the-future-is-not-fresh 1 'no fresh round in the log' run "1000-2000"
+q "999 -1000|1004 -1000"; check a-clock-a-second-behind-is-fine 0 '^Round 1004\. The pause has started' run "1000-2000"
+q "999 60000"; check an-old-block-is-not-fresh 1 'no fresh round in the log' run "1000-2000"
+q "999 0 1|1004 0 1"; check a-failed-read-is-no-reading 1 'no fresh round in the log' run "1000-2000"
+q "999 0|1004 0"; check a-date-without-milliseconds-is-no-reading 1 'no fresh round in the log' env Q="$T/q" PATH="$T/d:$T/bin:$PATH" TMUX=x timeout 60 bash wait-for-pause.sh "1000-2000"
+q "999 0|999 0 0 30"; check a-read-that-hangs-is-cut-off 1 'round 1000 did not come in time' w READ_S=2 SLACK=1 timeout 60 bash wait-for-pause.sh "1000-2000"
+[ "$took" -lt 20 ] || { echo "FAIL a-read-that-hangs-is-cut-off: took $took s"; bad=$((bad + 1)); }
+q "999 0|1004 0 0 4"; check no-start-after-the-time-is-up 1 'round 1000 did not come in time' w SLACK=1 timeout 60 bash wait-for-pause.sh "1000-2000"
+
+# Ctrl-C or a closed connection while it waits: the command after && does not run
+q "999 0"; rm -f "$T/next" "$T/out"
+( w timeout 60 bash wait-for-pause.sh "5000-6000" > "$T/out" 2>&1 && touch "$T/next" ) & p=$!
+for _ in $(seq 50); do grep -q 'min left' "$T/out" 2>/dev/null && break; sleep 0.2; done
+if grep -q 'min left' "$T/out"; then pkill -TERM -P $p -f wait-for-pause.sh; wait $p; sleep 0.5
+  if [ -e "$T/next" ]; then echo "FAIL an-interrupted-wait-runs-the-next-command"; bad=$((bad + 1)); else echo "ok   an-interrupted-wait-does-not-run-the-next-command"; fi
+else echo "FAIL an-interrupted-wait: it never started to wait"; sed 's/^/     /' "$T/out"; bad=$((bad + 1)); kill $p; fi
+
+echo "failed: $bad"; [ "$bad" = 0 ]

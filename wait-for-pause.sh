@@ -1,38 +1,80 @@
 #!/bin/bash
-# MONwin: waits for a pause between the blocks of your Monad validator, then returns. It changes nothing on the machine.
+# MONwin: waits on the node for a pause between the blocks of your Monad validator, then returns. It changes nothing on the machine.
 #
-#   bash wait-for-pause.sh "131601362-131602431 131604765-131605913" && systemctl restart monad-bft monad-execution monad-rpc
+#   NEED=160 bash wait-for-pause.sh "131601362-131602431 131604765-131605913" && systemctl restart monad-bft monad-execution monad-rpc
 #
-# Run it inside tmux. The wait can take an hour, and a lost connection would end it. What you put after && runs
-# on its own when the pause starts, so it has to bring the node back without you.
+# NEED: the seconds your node needs from the stop until it is in sync again, with room to spare. The script returns 0 only when your
+# last block before the pause is four rounds back and at least NEED seconds of the pause are still ahead. Measure your own restart.
+#
+# Run it inside tmux. The wait can take an hour, and a lost connection would end it. What you put after && runs on its own when the
+# pause starts, so it has to bring the node back without you.
 #
 # Each pair is your last round before a pause and your first round after it. The list comes from the page or from pauses.py.
-# The current round is read from the log of monad-ledger-tail, a service of the monad package. Run as root, or as a user who may read it.
-# Returns 0 when a pause has just started. Returns 1 if it cannot tell the round, if the list is over, or if it missed the start.
+# The current round is read from the log of monad-ledger-tail, a service of the monad package. Run as root, or as a user who may read
+# that log. Needs bash, journalctl, timeout and python3, which Ubuntu has.
+# Returns 1 if it cannot tell the round, if no pause of the list is long enough, if it missed the start, or if too little of the pause is left.
 set -uo pipefail
-PAUSES=${1:-${PAUSES:-}}; UNIT=${UNIT:-monad-ledger-tail}; STALE_MS=${STALE_MS:-5000}
 die() { echo "wait-for-pause: $*" >&2; exit 1; }
-# The newest round in the log, or nothing if its block is more than 5 seconds old: a node that is behind would stop too late.
+if [ $# -gt 0 ]; then PAUSES=$1; else PAUSES=${PAUSES:-}; fi           # an empty argument is an empty list, not the old one
+UNIT=${UNIT:-monad-ledger-tail}; NEED=${NEED:-160}; STALE_MS=${STALE_MS:-5000}; READ_S=${READ_S:-10}; SLACK=${SLACK:-100}
+CLEAR=4; LATE=60                    # rounds after the last own block: from here on our block is safely in the chain; from here on it is too late
+FAST_MS=250; AHEAD_MS=2000          # a round never takes less than this; a block may look this much ahead of our clock
+
+[[ $NEED =~ ^[1-9][0-9]{0,3}$ ]] || die "NEED is the number of seconds your restart needs, for example NEED=160"
+[[ $PAUSES =~ ^[1-9][0-9]{0,11}-[1-9][0-9]{0,11}(\ [1-9][0-9]{0,11}-[1-9][0-9]{0,11})*$ ]] || die "give the list of pauses, for example \"131601362-131602431 131604765-131605913\""
+for p in $PAUSES; do (( 10#${p%-*} < 10#${p#*-} )) || die "in $p the first round is not before the second one"; done
+command -v python3 >/dev/null || die "python3 is needed to read the log"
+need=$(( (NEED * 1000 + FAST_MS - 1) / FAST_MS ))                     # rounds that NEED seconds may take at the fastest
+
+# The newest proposed block in the log, as "round age_in_ms", or nothing. A failed read, a block older than STALE_MS, or one from the future do not count.
 # No "-n" for journalctl: with --since it gives the first lines of the range on Ubuntu 22.04, not the last ones.
-round() {
-  local line r t
-  line=$(journalctl -u "$UNIT" --since=-30s --no-pager -o cat 2>/dev/null | grep '"proposed_block"' | tail -n 1)
-  r=$(sed -n 's/.*"round":"\([0-9]*\)".*/\1/p' <<<"$line"); t=$(sed -n 's/.*"block_ts_ms":"\([0-9]*\)".*/\1/p' <<<"$line")
-  [ -n "$r" ] && [ -n "$t" ] && [ $(( $(date +%s%3N) - t )) -le "$STALE_MS" ] && echo "$r"
+read -r -d '' NEWEST <<'PY'
+import json, re, sys
+now, stale, ahead = (int(x) for x in sys.argv[1:4]); best = None
+for line in sys.stdin:
+    try: f = json.loads(line).get("fields")
+    except Exception: continue
+    if not isinstance(f, dict) or f.get("message") != "proposed_block": continue
+    r, t = f.get("round"), f.get("block_ts_ms")
+    if isinstance(r, str) and isinstance(t, str) and re.fullmatch(r"[0-9]{1,15}", r) and re.fullmatch(r"[0-9]{1,15}", t) and (best is None or int(r) > best[0]):
+        best = (int(r), int(t))
+if best and -ahead <= now - best[1] <= stale: print(best[0], max(0, now - best[1]))
+PY
+newest() {
+  local out now
+  out=$(timeout "$READ_S" journalctl -u "$UNIT" --since=-30s --no-pager -o cat 2>/dev/null) || return 1
+  now=$(date +%s%3N) && [[ $now =~ ^[0-9]{13}$ ]] || return 1
+  python3 -I -c "$NEWEST" "$now" "$STALE_MS" "$AHEAD_MS" <<<"$out"
 }
-[[ $PAUSES =~ ^[0-9]+-[0-9]+(\ [0-9]+-[0-9]+)*$ ]] || die "give the list of pauses, for example \"131601362-131602431 131604765-131605913\""
-for _ in 1 2 3 4 5; do now=$(round); [ -n "$now" ] && break; sleep 1; done
-[ -n "$now" ] || die "no fresh round in the log of $UNIT. Is the node in sync, and does the service run? To start it: systemctl start $UNIT"
-from=""; for p in $PAUSES; do if [ "$now" -lt "${p%-*}" ]; then from=${p%-*}; to=${p#*-}; break; fi; done
-[ -n "$from" ] || die "all pauses of the list are over, take a new list"
+uptime_s() { local u; read -r u _ < /proc/uptime && [[ $u =~ ^[0-9]+ ]] && echo "${BASH_REMATCH[0]}"; }   # seconds since boot: a clock that never jumps
+
+got=""; for _ in 1 2 3 4 5; do got=$(newest) && [ -n "$got" ] && break; got=""; sleep 1; done
+[ -n "$got" ] || die "no fresh round in the log of $UNIT. Is the node in sync, and does the service run? To start it: systemctl start $UNIT"
+now=${got% *}
+from=""; for p in $PAUSES; do
+  a=$((10#${p%-*})); b=$((10#${p#*-}))
+  (( now < a )) || continue
+  if (( b - a - CLEAR >= need )); then from=$a; to=$b; break; fi
+  echo "Skipping $p: it holds less than NEED=$NEED s after the start."
+done
+[ -n "$from" ] || die "no pause of the list is ahead and long enough for NEED=$NEED s. Take a new list, or a smaller NEED if your restart is faster"
 [ -n "${TMUX:-}${STY:-}" ] || echo "Note: this does not look like tmux. If the connection drops, the wait ends."
-left=$(( (from - now) * 3 / 10 )); end=$(( $(date +%s) + left * 4 / 3 + 100 ))
-echo "Round $now. The next pause starts after round $from, in about $((left / 60)) min $((left % 60)) s, and lasts about $(( (to - from) * 3 / 10 )) s. Ctrl-C to stop waiting."
+t0=$(uptime_s) || die "cannot read /proc/uptime"
+left=$(( (from - now) * 3 / 10 )); end=$(( t0 + left * 4 / 3 + SLACK ))
+echo "Round $now. The next pause starts after round $from, in about $((left / 60)) min $((left % 60)) s, and lasts about $(( (to - from) * 3 / 10 )) s. NEED=$NEED s. Ctrl-C to stop waiting."
 shown=""
-while now=$(round); [ "${now:-0}" -lt $((from + 4)) ]; do   # 4 rounds later our own block is safely in the chain
-  [ "$(date +%s)" -lt "$end" ] || die "round $from did not come in time"
-  if [ -n "$now" ]; then m=$(( (from - now) / 200 )); [ "$m" = "$shown" ] || { shown=$m; echo "  about $m min left"; }; fi
+while :; do
+  got=$(newest) || got=""
+  t=$(uptime_s) || die "cannot read /proc/uptime"
+  (( t < end )) || die "round $from did not come in time"           # also after a read that took long
+  if [ -n "$got" ]; then
+    now=${got% *}; age=${got#* }
+    (( now >= from + CLEAR )) && break                               # four rounds later our own block is safely in the chain
+    m=$(( (from - now) / 200 )); [ "$m" = "$shown" ] || { shown=$m; echo "  about $m min left"; }
+  fi
   sleep 1
 done
-[ "$now" -le $((from + 60)) ] || die "missed the start of the pause, run it again"
-echo "Round $now. The pause has started."
+(( now <= from + LATE )) || die "missed the start of the pause: round $now. Run it again"
+lag=$(( (age + FAST_MS - 1) / FAST_MS ))                           # rounds the network may be ahead of our log
+(( to - now - lag >= need )) || die "round $now: only $(( to - now - lag )) rounds of the pause are left, and NEED=$NEED s may take $need. Run it again"
+echo "Round $now. The pause has started, about $(( (to - now) * 3 / 10 )) s of it are left."
