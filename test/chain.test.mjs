@@ -186,3 +186,22 @@ test('И servers that send one byte a second do not hold the reading up', () =>
     const r = await python({ net: 'mainnet', id: 109, rpc: rpc.urls, by: rpc.by, timeout: 2 });     // JS: the signal of its fetch ends the whole answer
     assert.ok(!r.hang, 'the reading never ended'); assert.match(r.error ?? '', /does not answer/, JSON.stringify(r));
   }));
+
+test('№ 3 times of blocks that are no dates: both programs refuse, and the command line says why instead of stopping with a traceback', () =>
+  scene({ ...PLAIN, servers: [{ by: MF, time_shift: 0x100000000000 }, { by: GS, time_shift: 0x100000000000 }] }, async (rpc) => {
+    await refuse(rpc, 109, await run(rpc, 109), /time of block \d+ that cannot be right/);
+    const cli = await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by });
+    assert.equal(cli.code, 1, JSON.stringify(cli)); assert.equal(cli.out, '');
+  }).then(() => scene({ ...PLAIN, servers: [{ by: MF, time_shift: 1e13 }, { by: GS }, { by: MF }] }, async (rpc) => holds(rpc, 109, await run(rpc, 109)))));
+
+test('№ 3 a reading that is called off between two requests of one question sends the second one no more', async () => {
+  const rpc = await fakeRpc(PLAIN), real = globalThis.fetch, stop = new AbortController(); let sent = 0;
+  const { Chain, NETWORKS } = await import('../chain.js'); rpc.use(NETWORKS);
+  // the first request comes back whole, and the reading is called off right then: before the second request of the same question
+  globalThis.fetch = async (url, o) => { sent++; const res = await real(url, o), text = await res.text(); if (sent === 1) stop.abort(); return new Response(text, { status: res.status }); };
+  try {
+    const chain = new Chain('mainnet'); chain.limit = { signal: stop.signal };
+    await assert.rejects(chain.one(0, Array.from({ length: 20 }, () => ['eth_blockNumber', []])));     // 20 calls: two requests of 10
+    assert.equal(sent, 1, 'a second request went out after the reading was called off');
+  } finally { globalThis.fetch = real; rpc.stop(); }
+});

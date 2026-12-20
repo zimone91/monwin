@@ -23,6 +23,7 @@ LOOK = 10                                            # blocks whose authors are 
 BEHIND, LAG = 30, 60                                 # blocks between the newest one and the one that is read; a server further behind is not used
 BATCH, PAGES = 10, 10                                # calls in one request (two of the public servers take no more); pages of the list of validators
 BACK = (1000, 400, 150)                              # blocks back for the length of a round: most servers give rounds only for the newest ~1000 blocks
+TIMES = (1_500_000_000, 4_100_000_000)               # seconds: the time of a block is from 2017 to 2100, else it is no date
 M32, M64 = (1 << 32) - 1, (1 << 64) - 1
 TIMEOUT, MOST = 15, 4_000_000                        # seconds for a whole answer of a server, and its bytes at most
 WINDOW = 1.1                                         # seconds over which `rate` calls are counted: a second and 100 ms for the way to the server
@@ -226,7 +227,9 @@ class Chain:
                 h, w = out[i], words_of(out[len(bs) + i], "an author")
                 if not isinstance(h, dict) or num(h.get("number"), "a block number") != x: raise ValueError("gives another block for block %d" % x)
                 if len(w) != 1 or not 1 <= w[0] < 1 << 32: raise ValueError("gives an author of block %d that cannot be read" % x)
-                rows.append((x, num(h.get("timestamp"), "a time"), None if h.get("slotNumber") is None else num(h["slotNumber"], "a round"), w[0]))
+                t = num(h.get("timestamp"), "a time")
+                if not TIMES[0] <= t <= TIMES[1]: raise ValueError("gives a time of block %d that cannot be right" % x)
+                rows.append((x, t, None if h.get("slotNumber") is None else num(h["slotNumber"], "a round"), w[0]))
             return rows
         def join(p, q):
             if any(x[1] != y[1] or x[3] != y[3] or (x[2] is not None and y[2] is not None and x[2] != y[2]) for x, y in zip(p, q)): return None

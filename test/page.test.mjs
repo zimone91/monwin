@@ -293,3 +293,76 @@ test('№ 2 the command says its network and validator; "Copied" goes with a new
     assert.match(p.$('copy').textContent, /changed meanwhile/, p.$('copy').textContent);
   } finally { globalThis.AudioContext = before; delete navigator.clipboard; p.rpc.stop(); p.$('off').dispatch('click'); }
 });
+
+// ---- № 3: a new reading that fails in any way leaves nothing it did not confirm, and every reading has its limit
+test('№ 3 a new reading that never comes back counts as failed after three minutes: the pick, Copy and the command go at once', async () => {
+  const p = await page(PLAIN), sound = audio(true), before = globalThis.AudioContext, real = globalThis.fetch, errors = [], seen = (e) => errors.push(e);
+  globalThis.AudioContext = sound.Context; process.on('unhandledRejection', seen);
+  try {
+    await p.ask(109); pickRow(p, p.$('rows').querySelectorAll('tr').at(-1)); await settle(); assert.equal(picked(p), 1, 'the pick did not take');
+    globalThis.fetch = (url, o) => (String(url).startsWith('http://127.0.0.1') ? new Promise(() => {}) : real(url, o));   // the servers go silent
+    p.jump(400); p.tick(); await settle();                           // a new reading begins and never comes back
+    assert.match(p.$('code').textContent, /PAUSES=/, 'the command went before the reading was lost');
+    p.jump(181); p.tick(); await settle();
+    assert.doesNotMatch(p.$('code').textContent, /PAUSES=/, p.$('code').textContent); assert.equal(p.$('copy').hidden, true);
+    assert.equal(picked(p), 0); assert.ok(p.events.some((e) => e.what === 'dropped'), 'the pick stayed');
+    assert.match(p.$('state').textContent, /did not come back in 3 minutes/, p.$('state').textContent); assert.deepEqual(errors.map(String), []);
+  } finally { globalThis.fetch = real; globalThis.AudioContext = before; process.off('unhandledRejection', seen); p.rpc.stop(); p.$('off').dispatch('click'); }
+});
+
+test('№ 3 times of blocks that are no dates: a new reading is refused and takes the pick and the command with it, a first one shows nothing', async () => {
+  const p = await page(PLAIN), sound = audio(true), before = globalThis.AudioContext, errors = [], seen = (e) => errors.push(e);
+  const odd = await fakeRpc({ ...PLAIN, servers: [{ time_shift: 0x100000000000 }, { by: 'other', time_shift: 0x100000000000 }] });
+  globalThis.AudioContext = sound.Context; process.on('unhandledRejection', seen);
+  try {
+    await p.ask(109); pickRow(p, p.$('rows').querySelectorAll('tr').at(-1)); await settle(); assert.equal(picked(p), 1, 'the pick did not take');
+    odd.use(NETWORKS); p.jump(400); p.tick(); await settled(p, 'dropped');
+    assert.ok(p.events.some((e) => e.what === 'dropped'), 'the pick stayed');
+    assert.doesNotMatch(p.$('code').textContent, /PAUSES=/, p.$('code').textContent); assert.equal(p.$('copy').hidden, true);
+    assert.match(p.$('state').textContent, /cannot be right/, p.$('state').textContent);
+    p.tick(); p.$('min').dispatch('change');                         // the page goes on with the old answer, and nothing throws
+    await p.ask(109);                                                // a first reading of such a chain
+    assert.equal(p.$('out').hidden, true); assert.match(p.$('state').textContent, /cannot be right/, p.$('state').textContent);
+    assert.deepEqual(errors.map(String), []);
+  } finally { globalThis.AudioContext = before; process.off('unhandledRejection', seen); p.rpc.stop(); odd.stop(); p.$('off').dispatch('click'); }
+});
+
+test('№ 3 a failed reading while drawing breaks: the pick, Copy and the command go first, and nothing escapes', async () => {
+  const p = await page(PLAIN), sound = audio(true), before = globalThis.AudioContext, errors = [], seen = (e) => errors.push(e);
+  globalThis.AudioContext = sound.Context; process.on('unhandledRejection', seen);
+  try {
+    // the last row is far ahead, and the first one starts more than 400 s from now: no countdown runs out in this test, so only the
+    // failure draws the page
+    await p.ask(109); pickRow(p, p.$('rows').querySelectorAll('tr').at(-1)); await settle(); assert.equal(picked(p), 1, 'the pick did not take');
+    p.rpc.stop(); p.jump(400); p.tick();                            // the servers are gone, and a new reading begins
+    p.$('strip').replaceChildren = () => { throw new Error('the drawing broke'); };      // from now on draw() throws at its first step
+    for (let i = 0; i < 200 && !/failed/.test(p.$('state').textContent); i++) await settle();
+    assert.match(p.$('state').textContent, /failed/, p.$('state').textContent);
+    assert.doesNotMatch(p.$('code').textContent, /PAUSES=/, p.$('code').textContent); assert.equal(p.$('copy').hidden, true);
+    assert.ok(p.events.some((e) => e.what === 'dropped'), 'the pick stayed'); assert.deepEqual(errors.map(String), []);
+  } finally { globalThis.AudioContext = before; process.off('unhandledRejection', seen); p.rpc.stop(); delete p.$('strip').replaceChildren; p.$('off').dispatch('click'); }
+});
+
+test('№ 3 the first reading has its three minutes too: then it ends with a message, and the button works again', async () => {
+  const p = await page(PLAIN);
+  try {
+    p.$('id').value = '109'; p.$('net').value = 'mainnet'; p.$('form').requestSubmit(); p.jump(181);       // the clock runs past the limit at once
+    for (let i = 0; i < 200 && p.$('go').disabled; i++) await settle();
+    assert.equal(p.$('go').disabled, false); assert.equal(p.$('out').hidden, true);
+    assert.match(p.$('state').textContent, /took too long/, p.$('state').textContent);
+  } finally { p.rpc.stop(); }
+});
+
+test('№ 3 a reading that is called off asks the servers nothing more', async () => {
+  const p = await page(PLAIN), real = globalThis.fetch; let calls = 0;
+  // every request to the servers of this test takes 100 ms longer, so that the reading is still on its way when the field changes
+  // (readings of the pages of earlier tests may still try their stopped servers: those do not count)
+  globalThis.fetch = async (url, o) => { if (p.rpc.urls.includes(String(url))) { calls++; await new Promise((ok) => setTimeout(ok, 100)); } return real(url, o); };
+  try {
+    p.$('id').value = '109'; p.$('net').value = 'mainnet'; p.$('form').requestSubmit(); await settle();
+    assert.equal(p.$('go').disabled, true, 'the reading ended before the test could call it off'); assert.ok(calls > 0, 'no reading began');
+    p.$('id').value = '1090'; p.$('id').dispatch('input'); const at = calls;       // the field changes while the reading is on its way
+    for (let i = 0; i < 40; i++) await settle();
+    assert.equal(calls, at, 'the reading went on after it was called off');
+  } finally { globalThis.fetch = real; p.rpc.stop(); }
+});

@@ -13,7 +13,7 @@ tip), ignore_block (answers about its newest block whatever block is asked), tam
 stuck_cursor, stale_consensus (its list of the next epoch is the one from before the end of the epoch), batch_limit (larger batches get HTTP 413), redirect (to the server that has trap: true), reverse (answers in reverse
 order), dead (HTTP 500), drip (sends its answers one byte a second), bad_slots ({block: round} it gives instead of the true one), far (k: for the ten blocks around the last one of
 the epoch it gives rounds from k rounds after the true ones on, each led by the true author of its block), no_jsonrpc (answers without
-"jsonrpc": "2.0"). Default: two good servers. A trap server is not given to the programs.
+"jsonrpc": "2.0"), time_shift (seconds added to the time of every block). Default: two good servers. A trap server is not given to the programs.
 
 GET /truth?id=&a=&b= on any port gives the own rounds in [a, b) of the true chain, GET /round?b= the true round of block b, GET /time the
 time written in the newest block of the true chain, GET /hits how many requests a server got, how many batches it refused, the blocks its
@@ -81,7 +81,7 @@ class Server:
         if m == "eth_getBlockByNumber":
             b = self.block(p[0])
             if b is None: return None
-            out = {"number": hex(b), "timestamp": hex(time_of(b))}
+            out = {"number": hex(b), "timestamp": hex(time_of(b) + self.c.get("time_shift", 0))}
             reach = self.c.get("slots", 1500)
             if reach is None or b >= self.height() - reach: out["slotNumber"] = hex(round_of(b))
             wrong = {**(far_rounds(self.c["far"]) if "far" in self.c else {}), **{int(k): v for k, v in self.c.get("bad_slots", {}).items()}}

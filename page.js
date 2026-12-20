@@ -15,6 +15,10 @@ let asked = null, shown = null, at = 0, tried = 0, run = 0, timer = 0, longest =
 let picked = null, alarm = null, sound = null, tipped = null, beats = 0, picks = 0;           // run and picks count the loads and the picks: only the last one counts
 let book = null;                                                      // names and versions of all validators, written by validators.py
 let copied = 0;                                                       // the timer that puts "Copy" back on the button
+let asking = null;                                                    // the AbortController of the reading on its way, to call it off
+const FAILED = 'The last new reading of the chain failed, so there is no command until a reading succeeds.';
+// seconds: a time of the day is drawn only from 2017 to 2100, else the answer is no date (as in chain.js)
+const dated = (r) => [r.headTime, r.headTime + (r.knownUntil - r.round) * r.pace].every((t) => Number.isFinite(t) && t > 1.5e9 && t < 4.1e9);
 
 const now = () => Date.now() / 1000;
 const until = (round) => shown.seenAt + (round - shown.tip) * shown.pace - now();                        // countdown, on the clock of this computer
@@ -115,7 +119,7 @@ function draw() {
   const code = failed ? [] : picked ? [picked].filter(fits) : shown.pauses.filter((p) => until(p.to) > 0 && !isOn(p) && fits(p)).slice(0, ROWS);   // the script takes the first one that is still ahead
   // the first line says for which network and validator the list is: a list of another one has rounds of its own in these pauses
   const text = code.length ? `# ${asked.net}, validator ${asked.id}\nPAUSES="${code.map((p) => `${p.from}-${p.to}`).join(' ')}"\nNEED=${NEED} bash wait-for-pause.sh "$PAUSES" && systemctl restart monad-bft monad-execution monad-rpc`
-    : failed ? 'The last new reading of the chain failed, so there is no command until a reading succeeds.'
+    : failed ? FAILED
     : picked ? `The pause you picked is shorter than ${size}, so there is no command for it.` : `No pause of ${size} or longer to wait for.`;
   if ($('code').textContent !== text) { $('code').textContent = text; uncopied(); }
   $('copy').hidden = !code.length; card();
@@ -129,7 +133,8 @@ function tip() {                                                      // counted
 
 function tick() {
   if (!shown) return;
-  // one new reading at a time: another one only when it has come back, or is lost
+  // one new reading at a time: another one only when it has come back, or is lost. A lost one is a failed one: its command goes too.
+  if (busy && now() - tried > STUCK) { run++; asking?.abort(); asking = null; busy = false; fail(`it did not come back in ${STUCK / 60} minutes.`); }
   if (now() - at > FRESH && now() - tried > (busy ? STUCK : 60) && (picked || !document.hidden) && !(picked && Math.abs(until(picked.from)) < 45)) load(true);
   if (picked && until(picked.to) <= 0 && alarm.state === 'missed') return drop();
   if (picked && sound.ctx.state !== 'running') sound.ctx.resume().catch(() => {});
@@ -151,20 +156,29 @@ async function pick(from) {
   if (!ok) { drop(); return say('The browser does not allow the sound. Pick the pause once more, or rely on the script on the node.', true); }
   // the answer may have changed while the browser turned the sound on: another validator, or a new reading of the chain
   if (q !== asked || !shown?.pauses.some((x) => same(x, p)) || isOn(p) || failed) { drop(); return say('The answer changed while the sound was turned on. Pick the pause again.', true); }
-  const fail = () => { if (picked) { drop(); say('The browser stopped the sound, so the pause is no longer picked. Pick it again, or rely on the script on the node.', true); } };
+  const lost = () => { if (picked) { drop(); say('The browser stopped the sound, so the pause is no longer picked. Pick it again, or rely on the script on the node.', true); } };
   try {
     say(''); picked = { from: p.from, to: p.to }; sound.play('ready'); setWait((ms) => sound.after(ms / 1000));
     alarm = new Alarm(picked, { until, readAgain: () => readAgain(shown), roundNow: () => roundNow(shown), play: (n, s) => { const tone = sound.play(n, s); if (n === 'start') note(n); return tone; }, after: (s) => sound.after(s), time: () => sound.time, tell: (state) => { note(state); if (state === 'over') { drop(); say('The pause you picked is over.'); } else card(); } });
-    alarm.run().catch(fail); note('picked'); draw();
+    alarm.run().catch(lost); note('picked'); draw();
     for (const mine = ++beats; picked && mine === beats;) { await sound.after(1); if (mine === beats) tick(); }  // a hidden tab gets its seconds from the clock of the sound
-  } catch { fail(); }
+  } catch { lost(); }
 }
-function drop() { picks++; alarm?.stop(); sound?.off(); picked = alarm = null; beats++; setWait(null); document.title = TITLE; note('dropped'); if (shown) draw(); }   // picks: a pick still on its way does not come back
+function drop(quiet) { picks++; alarm?.stop(); sound?.off(); picked = alarm = null; beats++; setWait(null); document.title = TITLE; note('dropped'); if (shown && !quiet) draw(); }   // picks: a pick still on its way does not come back
 const note = (what) => document.dispatchEvent(new CustomEvent('monwin', { detail: { what, pause: picked, at: now() } }));                  // for tests, and for whoever wants to build on it
 
 // ---- asking the chain
 /** Nothing of an answer stays once it is not shown: not the countdown, not the pick and its sound, not the command. */
-function clear() { if (picked) drop(); clearInterval(timer); shown = null; $('out').hidden = $('copy').hidden = true; $('code').textContent = NOTHING; uncopied(); }
+function clear() { asking?.abort(); asking = null; if (picked) drop(); clearInterval(timer); shown = null; $('out').hidden = $('copy').hidden = true; $('code').textContent = NOTHING; uncopied(); }
+/**
+ * A new reading failed or was lost: whatever the last reading did not confirm goes, the pick, its sound and the command, first by plain
+ * steps that cannot fail, and only then is the page drawn again.
+ */
+function fail(why) {
+  failed = why; $('copy').hidden = true; $('code').textContent = FAILED; uncopied(); if (picked) drop(true);
+  try { draw(); } catch {}
+  say(`The last new reading of the chain failed: ${why} The command and the sound are off until a reading succeeds.`, true);
+}
 /** "Copied" speaks of the text that was copied: a new command puts "Copy" back. */
 function uncopied() { clearTimeout(copied); $('copy').textContent = 'Copy'; }
 /**
@@ -179,9 +193,12 @@ function forget() {
 async function load(again) {                                          // again: the same question, only to keep the times right
   const mine = ++run, q = asked, file = readList(q.net); tried = now(); busy = again;
   if (!again) { clear(); $('go').disabled = true; book = null; }
+  asking?.abort(); const ask = asking = new AbortController();      // one reading at a time: a newer one calls off the one before it
   try {
-    const r = await findPauses(q.net, q.id, (t) => { if (!again && mine === run) say(t + '…'); }), names = await file;
+    const limit = { signal: ask.signal, until: Date.now() + STUCK * 1000 };          // the first reading too has its three minutes
+    const r = await findPauses(q.net, q.id, (t) => { if (!again && mine === run) say(t + '…'); }, limit), names = await file;
     if (mine !== run || q !== asked) return;                         // a newer load has begun
+    if (r.inSet && !dated(r)) throw new Error('The times of the blocks from the RPC cannot be dates. MONwin gives no pauses from them.');
     book = names ?? book;
     if (!r.inSet) { clear(); return say(absent(q, r.epoch)); }
     // a new reading of the chain that no longer holds the picked pause, both ends as they were: the sound for it goes off
@@ -191,10 +208,8 @@ async function load(again) {                                          // again: 
   } catch (err) {
     if (mine !== run) return;
     if (!again) return say(err.message, true);
-    // whatever went wrong, nothing stays that the last reading did not confirm: the pick, its sound and the command go until one succeeds
-    if (picked) drop();
-    failed = err.message; draw(); say(`The last new reading of the chain failed: ${err.message} The command and the sound are off until a reading succeeds.`, true);
-  } finally { if (mine === run) { $('go').disabled = false; busy = false; } }
+    fail(err.message);                                               // whatever went wrong, nothing stays that it did not confirm
+  } finally { if (asking === ask) asking = null; if (mine === run) { $('go').disabled = false; busy = false; } }
 }
 
 // ---- hands

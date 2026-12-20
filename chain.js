@@ -23,6 +23,7 @@ const LOOK = 10;                                  // blocks whose authors are re
 const BEHIND = 30, LAG = 60;                      // blocks between the newest one and the one that is read; a server further behind is not used
 const BATCH = 10, PAGES = 10;                     // calls in one request (two of the public servers take no more); pages of the list of validators
 const BACK = [1000, 400, 150];                    // blocks back for the length of a round: most servers give rounds only for the newest ~1000 blocks
+const TIMES = [1.5e9, 4.1e9];                     // seconds: the time of a block is from 2017 to 2100, else it is no date
 
 const word = (n) => BigInt(n).toString(16).padStart(64, '0'), hexOf = (n) => '0x' + n.toString(16);
 const words = (hex) => { const out = []; for (let i = 2; i + 64 <= hex.length; i += 64) out.push(BigInt('0x' + hex.slice(i, i + 64))); return out; };
@@ -68,7 +69,7 @@ const sent = new Map(), WINDOW = 1100;
 /** One RPC server. It sends at most BATCH calls in a request and no more than its rate in any second, and it checks every answer. */
 class Server {
   constructor(url, by, rate) { this.url = url; this.by = by; this.host = new URL(url).host; this.rate = rate; this.misses = 0; if (!sent.has(url)) sent.set(url, []); }
-  async post(calls) {
+  async post(calls, signal) {
     for (const log = sent.get(this.url); ;) {      // counted when the calls are sent, over all readings at once
       const now = Date.now(); while (log.length && log[0] <= now - WINDOW) log.shift();
       if (log.length + calls.length <= this.rate) { for (let i = 0; i < calls.length; i++) log.push(now); break; }
@@ -76,10 +77,15 @@ class Server {
     }
     let res, out;
     const body = JSON.stringify(calls.map(([method, params], id) => ({ jsonrpc: '2.0', id, method, params })));
-    try { res = await fetch(this.url, { method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(15000) }); }
-    catch (e) { throw new Error(`cannot be reached (${e.message})`); }
-    if (!res.ok) throw new Error(`answers HTTP ${res.status}`);
-    try { out = await res.json(); } catch { throw new Error('gives an answer that is not JSON'); }
+    // 15 s for the whole answer, and a reading that is called off ends its request at once, or sends none: also between two requests
+    signal?.throwIfAborted();
+    const stop = new AbortController(), off = () => stop.abort(), limit = setTimeout(off, 15000); signal?.addEventListener('abort', off);
+    try {
+      try { res = await fetch(this.url, { method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' }, body, signal: stop.signal }); }
+      catch (e) { throw new Error(`cannot be reached (${e.message})`); }
+      if (!res.ok) throw new Error(`answers HTTP ${res.status}`);
+      try { out = await res.json(); } catch { throw new Error('gives an answer that is not JSON'); }
+    } finally { clearTimeout(limit); signal?.removeEventListener('abort', off); }
     if (!Array.isArray(out) || out.length !== calls.length) throw new Error(`gives ${Array.isArray(out) ? out.length : 'no list of'} answers to ${calls.length} questions`);
     const got = [];
     for (const x of out) {
@@ -89,7 +95,7 @@ class Server {
     return got.map((x) => { if (x.error != null || x.result == null) throw new Error(`gives an error: ${String(x.error?.message ?? 'no result').slice(0, 100)}`); return x.result; });
   }
   /** in requests of at most BATCH calls, and never more calls in one request than the rate allows in a second (a whole number from 1) */
-  async ask(calls) { const out = [], n = Math.min(BATCH, this.rate); for (let i = 0; i < calls.length; i += n) out.push(...(await this.post(calls.slice(i, i + n)))); return out; }
+  async ask(calls, signal) { const out = [], n = Math.min(BATCH, this.rate); for (let i = 0; i < calls.length; i += n) out.push(...(await this.post(calls.slice(i, i + n), signal))); return out; }
 }
 
 /** Two servers that answer the same questions about the same block. One that fails, lags or answers nonsense gives its place to another. */
@@ -100,6 +106,12 @@ export class Chain {
     this.pool = net.rpc.map((url, i) => new Server(url, net.by?.[i] ?? url, net.rate ?? 15));
     for (let i = this.pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [this.pool[i], this.pool[j]] = [this.pool[j], this.pool[i]]; }  // none gets all the requests
     this.pair = [this.pool[0], null]; this.pair[1] = this.pick(this.pair[0]);
+    this.limit = {};                                                   // { signal, until } of the reading that runs now, see findPauses
+  }
+  /** a reading that was called off, or that has taken too long (until: Date.now() at most), stops here, before its next request */
+  stopped() {
+    this.limit.signal?.throwIfAborted();
+    if (this.limit.until && Date.now() > this.limit.until) throw new Error('The public RPC took too long to answer. Try again in a few minutes.');
   }
   /** a server that is not in use and has not failed, of another provider than `other` if there is one */
   pick(other) { const free = this.pool.filter((s) => !s.out && !this.pair.includes(s)); return free.find((s) => s.by !== other?.by) ?? free[0] ?? null; }
@@ -107,9 +119,10 @@ export class Chain {
   /** the calls on the server in place i, its answer through read(); a server gets two tries */
   async one(i, calls, read = (x) => x) {
     for (;;) {
+      this.stopped();
       const s = this.pair[i]; if (!s) throw new Error(`The public RPC does not answer: ${this.why}. Try again in a few minutes.`);
-      try { const out = read(await s.ask(calls)); s.misses = 0; return out; }
-      catch (e) { if (++s.misses < 2) await wait(1000); else if (this.pair[i] === s) this.drop(i, e.message); }
+      try { const out = read(await s.ask(calls, this.limit.signal)); s.misses = 0; return out; }
+      catch (e) { this.stopped(); if (++s.misses < 2) await wait(1000); else if (this.pair[i] === s) this.drop(i, e.message); }
     }
   }
   /** the same calls on both servers; join() puts the two answers together or says that they differ */
@@ -181,7 +194,8 @@ export class Chain {
       const h = out[i], w = wordsOf(out[bs.length + i], 'an author');
       if (!h || typeof h !== 'object' || num(h.number, 'a block number') !== b) throw new Error(`gives another block for block ${b}`);
       if (w.length !== 1 || w[0] < 1n || w[0] >= 1n << 32n) throw new Error(`gives an author of block ${b} that cannot be read`);
-      return { b, t: num(h.timestamp, 'a time'), slot: h.slotNumber == null ? null : num(h.slotNumber, 'a round'), author: Number(w[0]) };
+      const t = num(h.timestamp, 'a time'); if (t < TIMES[0] || t > TIMES[1]) throw new Error(`gives a time of block ${b} that cannot be right`);
+      return { b, t, slot: h.slotNumber == null ? null : num(h.slotNumber, 'a round'), author: Number(w[0]) };
     });
     const join = (a, c) => (a.every((x, i) => x.t === c[i].t && x.author === c[i].author && (x.slot === null || c[i].slot === null || x.slot === c[i].slot))
       ? a.map((x, i) => ({ ...x, slot: c[i].slot === null ? null : x.slot })) : null);
@@ -207,8 +221,8 @@ function check(blocks, fits) {
  * Two clocks: seenAt is the moment, on the clock of this computer, when the chain was at block `latest`. headTime is the time written
  * in block `head`. Countdowns go by the first, so a wrong clock does not matter. Times of the day go by the second.
  */
-export async function findPauses(network, id, say = () => {}) {
-  const chain = new Chain(network);
+export async function findPauses(network, id, say = () => {}, limit = {}) {
+  const chain = new Chain(network); chain.limit = limit;           // signal: the page calls the reading off; until: the latest Date.now()
   say('Reading the validators');
   let latest, seenAt, H, epoch, nextKnown;
   for (let tries = 0; ; tries++) {
@@ -265,6 +279,7 @@ export async function findPauses(network, id, say = () => {}) {
   }
   const fits = (r, who) => (r < first || !next ? now.leader(r) === who : r >= lastStart ? next.leader(r) === who : now.leader(r) === who || next.leader(r) === who);
   const self = (now.has(id) ? now : next).list.find((v) => v.id === id);       // as it counts in this epoch
+  chain.limit = {};                                                  // the limits were for this reading; readAgain and roundNow ask later
   return {
     chain, fits, epoch, nextKnown, inSet: true, head: H, round, pace, headTime, tip: round + (latest - H), seenAt, starts, servers: chain.pair.map((s) => s.host),
     stake: Number(self.stake) / 1e18, commission: Number(self.commission) / 1e18,                // in MON, and as a part of 1
