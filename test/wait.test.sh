@@ -51,10 +51,10 @@ q "999 0|1004 0"; check a-smaller-NEED-fits-a-shorter-pause 0 '^Round 1004\. The
 q "999 0|1800 0"; check refuses-after-the-end-of-the-pause 1 'missed the start of the pause: round 1800' run "1000-1700"
 q "999 0|1060 0"; check takes-it-sixty-rounds-late 0 '^Round 1060\. The pause has started' run "1000-2000"
 q "999 0|1061 0"; check refuses-it-sixty-one-rounds-late 1 'missed the start of the pause: round 1061' run "1000-2000"
-q "999 0|1060 2000"; check counts-the-lag-of-the-log 1 'only 62[0-9] rounds of the pause are left' run "1000-1700"   # 1700-1060 = 640 would pass without the lag of 2 s and the 2 s for the clocks
+q "999 0|1060 2000"; check counts-the-lag-of-the-log 1 'only 61[0-9] rounds of the pause are left' run "1000-1700"   # 1700-1060 = 640 would pass without the lag of 2 s and the 2 s for the clocks
 
 # Г, П and И of the second review (Codex, 20 December): the age of the reading at the moment of the answer, a list that cannot be right, reads that do not stop
-q "999 0|1004 0"; check counts-two-seconds-for-the-clocks 1 'no pause of the list is ahead and long enough' run "1000-1650"   # 646 rounds after ours, 640 needed and 9 for the clocks
+q "999 0|1004 0"; check counts-two-seconds-for-the-clocks 1 'no pause of the list is ahead and long enough' run "1000-1650"   # 646 rounds after ours: 640 needed, 9 for the clocks, 4 for the step
 q "999 0|1004 0"; check a-reading-held-back-is-old 1 'round 1000 did not come in time' env Q="$T/q" PATH="$T/p:$T/bin:$PATH" TMUX=x PYNAP=2 STALE_MS=1000 SLACK=5 timeout 60 bash wait-for-pause.sh "1000-2000"
 q "999 0|1004 0"; check a-reading-held-back-counts-its-time 1 'rounds of the pause are left' env Q="$T/q" PATH="$T/p:$T/bin:$PATH" TMUX=x PYNAP=4 NEED=1 timeout 60 bash wait-for-pause.sh "1000-1022"
 q "999 0|1004 0"; check refuses-pauses-that-overlap 1 'do not follow each other' run "1000-2000 1050-2050"
@@ -62,7 +62,41 @@ q "999 0|1004 0"; check takes-pauses-that-share-an-end 0 '^Round 1004\. The paus
 q "999 0"; check refuses-a-list-of-another-network 1 'further than a schedule is ever known' w timeout 10 bash wait-for-pause.sh "131601362-131602431"
 q "999 0|999 0 0 8 1"; check a-read-deaf-to-TERM-is-killed 1 'round 1000 did not come in time' w READ_S=1 SLACK=1 timeout 60 bash wait-for-pause.sh "1000-2000"
 [ "$took" -lt 6 ] || { echo "FAIL a-read-deaf-to-TERM-is-killed: took $took s"; bad=$((bad + 1)); }
-for v in READ_S=0 STALE_MS=0 SLACK=x; do q "999 0|1004 0"; check "refuses-$v" 1 'small whole numbers' w env "$v" timeout 60 bash wait-for-pause.sh "1000-2000"; done
+for v in READ_S=0 STALE_MS=0 SLACK=x SLACK=08 SLACK=010; do q "999 0|1004 0"; check "refuses-$v" 1 'small whole numbers' w env "$v" timeout 60 bash wait-for-pause.sh "1000-2000"; done
+
+# № 1 and № 6 of the third review (Codex, 20 December): the last check after everything that can wait, one argument, both ends of the pair
+q "999 0|1004 0"; check a-parse-that-hangs-is-cut-off 1 'round 1000 did not come in time' env Q="$T/q" PATH="$T/p:$T/bin:$PATH" TMUX=x PYNAP=30 READ_S=2 SLACK=1 timeout 60 bash wait-for-pause.sh "1000-2000"
+[ "$took" -lt 20 ] || { echo "FAIL a-parse-that-hangs-is-cut-off: took $took s"; bad=$((bad + 1)); }
+q "999 3000|1004 0"; check takes-a-first-reading-three-seconds-old 0 'after round 1000, ;; ^Round 1004\. The pause has started' run "1000-2000"
+check refuses-two-arguments 1 'as one argument, in quotes' run "1000-2000" "1050-2050"
+q "999 0"; check refuses-a-pair-that-ends-too-far 1 'further than a schedule is ever known' run "1000-131601362"
+# the edge of the choice: 640 rounds for NEED, 4 after our block, 9 for the clocks and 4 for the step (Codex tried 652, 653 and 654 before the step)
+q "999 0|1704 0"; check skips-a-pause-one-round-too-short 0 '^Skipping 1000-1656 ;; ^Round 1704\. The pause has started' run "1000-1656 1700-2600"
+q "999 0|1004 0"; check takes-a-pause-just-long-enough 0 '^Round 1004\. The pause has started' run "1000-1657"
+q "999 0|1004 400"; check refuses-it-with-a-block-older-than-a-quarter-second 1 'only 63[0-9] rounds of the pause are left' run "1000-1657"
+q "999 0|1004 260"; check takes-one-round-more-with-that-block 0 '^Round 1004\. The pause has started' run "1000-1658"
+# Ctrl-S in a terminal holds the line that the script writes when the pause starts: the time it is held counts in the last check, and
+# the command after && runs only if the block is still fresh and NEED still fits
+cat > "$T/tty.py" <<'PY'
+import os, pty, sys, time
+stop, pair, mark = float(sys.argv[1]), sys.argv[2], sys.argv[3]
+pid, fd = pty.fork()
+if pid == 0: os.execvp("bash", ["bash", "-c", "stty ixon; bash wait-for-pause.sh '%s' && touch '%s'" % (pair, mark)])
+out = b""
+while b"Ctrl-C to stop waiting." not in out: out += os.read(fd, 4096)
+os.write(fd, b"\x13"); time.sleep(stop); os.write(fd, b"\x11")          # Ctrl-S, then Ctrl-Q `stop` seconds later
+while True:
+    try: c = os.read(fd, 4096)
+    except OSError: break
+    if not c: break
+    out += c
+_, st = os.waitpid(pid, 0)
+print(out.decode(errors="replace").replace("\r", "")); sys.exit(os.waitstatus_to_exitcode(st))
+PY
+q "999 0|1004 0 0 1"; rm -f "$T/mark"; check a-terminal-held-7-s-gives-no-start 1 'no longer fresh' w timeout 60 python3 -I "$T/tty.py" 7 1000-1700 "$T/mark"
+[ ! -e "$T/mark" ] || { echo "FAIL a-terminal-held-7-s: the command after && ran"; bad=$((bad + 1)); }
+q "999 0|1004 0 0 1"; rm -f "$T/mark"; check a-terminal-held-half-a-second-still-starts 0 'The pause has started' w timeout 60 python3 -I "$T/tty.py" 0.5 1000-1700 "$T/mark"
+[ -e "$T/mark" ] || { echo "FAIL a-terminal-held-half-a-second: the command after && did not run"; bad=$((bad + 1)); }
 
 # what it refuses to read
 check refuses-a-pair-the-wrong-way-round 1 'first round is not before the second' run "1000-999"
