@@ -76,3 +76,48 @@ test('when copying or the sound fails, the page says so (Codex 8.3)', async () =
     assert.deepEqual(rejected, []);
   } finally { process.off('unhandledRejection', seen); delete navigator.clipboard; p.rpc.stop(); }
 });
+
+/**
+ * Web Audio that turns on when wake() is called (at once with on: true). Its clock runs in real time, as a browser's does: while a pause
+ * is picked the page waits on it, also between requests to the RPC. Its timers do not hold the test up at the end.
+ */
+function audio(on) {
+  const t0 = performance.now(), clock = () => (performance.now() - t0) / 1000;
+  const node = () => ({ type: '', frequency: { value: 0 }, gain: { value: 0, setValueAtTime() {}, linearRampToValueAtTime() {} }, onended: null,
+    connect(x) { return x ?? this; }, disconnect() {}, start() {}, stop(at) { setTimeout(() => this.onended?.(), Math.max(0, (at - clock()) * 1000)).unref(); } });
+  const box = { wake: () => {} };
+  box.Context = class { state = on ? 'running' : 'suspended'; destination = {}; get currentTime() { return clock(); }
+    resume() { return new Promise((ok) => { box.wake = () => { this.state = 'running'; ok(); }; }); }
+    createOscillator() { return node(); } createGain() { return node(); } createConstantSource() { return node(); } };
+  return box;
+}
+const picked = (p) => p.$('rows').querySelectorAll('tr').filter((tr) => tr.className === 'rw-picked').length;
+const pickRow = (p, tr) => p.$('rows').dispatch('click', { target: tr });
+
+test('6.2 a pick that waits for the sound while another validator is asked: it does not stay', async () => {
+  const p = await page(PLAIN), sound = audio(false), before = globalThis.AudioContext, errors = [], seen = (e) => errors.push(e);
+  globalThis.AudioContext = sound.Context; process.on('unhandledRejection', seen);
+  try {
+    await p.ask(109);
+    pickRow(p, p.$('rows').querySelectorAll('tr')[0]);              // the browser asks for the sound to be turned on...
+    const second = p.ask(104);                                       // ...and meanwhile another validator is asked
+    sound.wake(); await second; await settle();
+    assert.ok(!p.events.some((e) => e.what === 'picked'), 'the pick for the old answer stayed');
+    assert.equal(picked(p), 0); assert.deepEqual(errors.map(String), []);
+  } finally { globalThis.AudioContext = before; process.off('unhandledRejection', seen); p.rpc.stop(); }
+});
+
+test('6.2 a new reading of the chain that moves the picked pause: its sound goes off, and the page says so', async () => {
+  const p = await page(PLAIN), sound = audio(true), before = globalThis.AudioContext, errors = [], seen = (e) => errors.push(e);
+  const moved = { 109: '-7000000000000000000000000', 104: '7000000000000000000000000' }, other = await fakeRpc({ ...PLAIN, servers: [{ tamper: moved }, { by: 'other', tamper: moved }] });
+  globalThis.AudioContext = sound.Context; process.on('unhandledRejection', seen);
+  try {
+    await p.ask(109);
+    pickRow(p, p.$('rows').querySelectorAll('tr').at(-1)); await settle();      // a pause far ahead, so that the reading is not held back for it
+    assert.ok(p.events.some((e) => e.what === 'picked') && picked(p) === 1, 'the pick did not take');
+    other.use(NETWORKS); p.jump(400); p.tick();                       // the stakes read differently now, and a new reading is due
+    for (let i = 0; i < 600 && !p.events.some((e) => e.what === 'dropped'); i++) await settle();
+    assert.ok(p.events.some((e) => e.what === 'dropped'), 'the sound stayed on for a pause that is no longer there');
+    assert.match(p.$('state').textContent, /moved the pause you picked/); assert.equal(picked(p), 0); assert.deepEqual(errors.map(String), []);
+  } finally { globalThis.AudioContext = before; process.off('unhandledRejection', seen); p.rpc.stop(); other.stop(); }
+});

@@ -10,13 +10,13 @@ const TITLE = document.title, NOTHING = $('code').textContent;
 
 // ---- what the page knows: asked is the question, shown the answer, picked the pause with the sound, by its rounds
 let asked = null, shown = null, at = 0, tried = 0, run = 0, timer = 0, longest = false, failed = false;
-let picked = null, alarm = null, sound = null, tipped = null, beats = 0;
+let picked = null, alarm = null, sound = null, tipped = null, beats = 0, picks = 0;           // run and picks count the loads and the picks: only the last one counts
 let book = null;                                                      // names and versions of all validators, written by validators.py
 
 const now = () => Date.now() / 1000;
 const until = (round) => shown.seenAt + (round - shown.tip) * shown.pace - now();                        // countdown, on the clock of this computer
 const day = (round) => shown.headTime + (round - shown.round) * shown.pace;                              // time of the day, by the blocks
-const lasts = (p) => (p.to - p.from) * shown.pace, same = (p, q) => !!p && !!q && p.from === q.from;
+const lasts = (p) => (p.to - p.from) * shown.pace, same = (p, q) => !!p && !!q && p.from === q.from && p.to === q.to;
 const span = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? `${h} h ${two(m)} min` : m ? `${m} min ${two(s % 60)} s` : `${s} s`; };
 const digits = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? `${h}:${two(m)}` : m) + ':' + two(s % 60); };
 const utc = (t) => new Date(t * 1000).toISOString().slice(11, 16), local = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -114,7 +114,7 @@ function draw() {
 }
 
 function tip() {                                                      // counted at the moment it is shown, and while it stays
-  const bar = tipped && $('strip').querySelector(`[data-rw="bar-${tipped}"]`), p = tipped && (same({ from: tipped }, picked) ? picked : shown.pauses.find((x) => x.from === tipped)), t = $('tip');
+  const bar = tipped && $('strip').querySelector(`[data-rw="bar-${tipped}"]`), p = tipped && (picked?.from === tipped ? picked : shown.pauses.find((x) => x.from === tipped)), t = $('tip');
   t.hidden = !bar || !p; if (t.hidden) return;
   t.textContent = describe(p); bar.setAttribute('aria-label', 'Pause of ' + t.textContent); const room = $('strip').offsetWidth - t.offsetWidth; t.style.left = Math.max(0, Math.min(room, bar.offsetLeft + (bar.offsetWidth - t.offsetWidth) / 2)) + 'px';
 }
@@ -133,9 +133,13 @@ function tick() {
 async function pick(from) {
   if (picked?.from === from) return drop();
   const p = shown.pauses.find((x) => x.from === from); if (!p || isOn(p)) return;
+  const mine = ++picks, q = asked;
   alarm?.stop(); let ok = false;
   try { sound ??= new Sound(); ok = await sound.on(); } catch { ok = false; }                              // first of all, while this is still the click
+  if (mine !== picks) return;                                                                            // another pick came meanwhile
   if (!ok) { drop(); return say('The browser does not allow the sound. Pick the pause once more, or rely on the script on the node.', true); }
+  // the answer may have changed while the browser turned the sound on: another validator, or a new reading of the chain
+  if (q !== asked || !shown?.pauses.some((x) => same(x, p)) || isOn(p)) { drop(); return say('The answer changed while the sound was turned on. Pick the pause again.', true); }
   say(''); picked = { from: p.from, to: p.to }; sound.play('ready'); setWait((ms) => sound.after(ms / 1000));
   alarm = new Alarm(picked, { until, readAgain: () => readAgain(shown), roundAtLeast: () => roundAtLeast(shown), play: (n, s) => { const tone = sound.play(n, s); if (n === 'start') note(n); return tone; }, after: (s) => sound.after(s), time: () => sound.time, tell: (state) => { note(state); if (state === 'over') { drop(); say('The pause you picked is over.'); } else card(); } });
   alarm.run(); note('picked'); draw();
@@ -146,13 +150,15 @@ const note = (what) => document.dispatchEvent(new CustomEvent('monwin', { detail
 
 // ---- asking the chain
 async function load(again) {                                          // again: the same question, only to keep the times right
-  const mine = again ? run : ++run, q = asked, file = readList(q.net); tried = now();
+  const mine = ++run, q = asked, file = readList(q.net); tried = now();
   if (!again) { if (picked) drop(); clearInterval(timer); shown = null; $('out').hidden = $('copy').hidden = $('go').disabled = true; $('code').textContent = NOTHING; book = null; }
   try {
     const r = await findPauses(q.net, q.id, (t) => { if (!again && mine === run) say(t + '…'); }), names = await file;
-    if (mine !== run) return;
+    if (mine !== run || q !== asked) return;                         // a newer load has begun
     book = names ?? book;
     if (!r.inSet) { if (picked) drop(); clearInterval(timer); shown = null; $('out').hidden = true; return say(absent(q, r.epoch)); }
+    // a new reading of the chain that no longer holds the picked pause, both ends as they were: the sound for it goes off
+    if (again && picked && r.round < picked.to && !r.pauses.some((x) => same(x, picked))) { drop(); say('A new reading of the chain moved the pause you picked, so its sound is off. Pick it again.', true); }
     shown = r; at = now(); failed = false; if (!again) say(''); $('out').hidden = false; draw(); tip();
     if (!again) { timer = setInterval(tick, 1000); history.replaceState(null, '', `#net=${q.net}&id=${q.id}&min=${$('min').value}`); }   // after the #, so the web server does not see it
   } catch (err) {

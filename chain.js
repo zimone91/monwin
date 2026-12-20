@@ -156,6 +156,11 @@ export class Chain {
     if (new Set(rows.map((v) => v.key)).size !== rows.length) throw new Error('Two validators from the RPC have the same key. MONwin gives no pauses from it.');
     return new Schedule(rows.map((v) => ({ ...v, stake: BigInt(v.stake), commission: BigInt(v.commission) })));
   }
+  /** the newest block of each of the two servers: [{ b, slot }], slot null when the server gives no round */
+  async newest() {
+    const read = ([h]) => { if (!h || typeof h !== 'object') throw new Error('gives no newest block'); return { b: num(h.number, 'a block number'), slot: h.slotNumber == null ? null : num(h.slotNumber, 'a round') }; };
+    return Promise.all([0, 1].map((i) => this.one(i, [['eth_getBlockByNumber', ['latest', false]]], read)));
+  }
   /** blocks from..to: { b, t, slot, author }; slot is the round, when the server gives it (slotNumber) */
   async blocks(from, to, one = false) {
     const bs = []; for (let b = from; b <= to; b++) bs.push(b);
@@ -268,11 +273,24 @@ export async function findPauses(network, id, say = () => {}) {
   };
 }
 
-/** Reads the round again for an answer of findPauses and puts the new times into it. One server, two requests; the pauses stay as they are. */
+/**
+ * Reads the round again for an answer of findPauses and puts the new times into it. One server, two requests; the pauses stay as they
+ * are. Only the latest of these readings is written, and never one older than what the answer holds: false when it was not written.
+ */
 export async function readAgain(r) {
+  const mine = r.reads = (r.reads ?? 0) + 1;
   const { latest, seenAt } = await r.chain.height(true), head = latest - BEHIND, win = await r.chain.blocks(head - LOOK + 1, head, true);
   check(win, r.fits);
+  if (mine !== r.reads || head < r.head) return false;
   Object.assign(r, { head, round: win.at(-1).slot, headTime: win.at(-1).t, tip: win.at(-1).slot + (latest - head), seenAt });
+  return true;
 }
-/** The round that the network has reached at least: skipped rounds since the last reading can only add to it. One request. */
-export async function roundAtLeast(r) { return r.round + (await r.chain.height(true)).latest - r.head; }
+/**
+ * The round that the network has reached at least: the round of the newest block, the smaller one of two servers, so that one server
+ * that runs ahead cannot bring a signal early. A server that gives no round counts with the offset of the last reading, taken before
+ * the wait, so that a reading in between cannot mix two of them.
+ */
+export async function roundAtLeast(r) {
+  const offset = r.round - r.head, tops = await r.chain.newest();
+  return Math.min(...tops.map((x) => x.slot ?? x.b + offset));
+}

@@ -44,7 +44,8 @@ export class Sound {
  * io: until(round) seconds from now by the last reading, readAgain(), roundAtLeast(), play(name, inSeconds), after(seconds), time(), tell(state)
  * states: waiting, unsure (the chain does not answer, so no start signal), on, missed, over
  */
-export const CLEAR = 4, LATE = 60;                                    // rounds after the last own block: from here on it is safe; from here on it is too late
+export const CLEAR = 4, LATE = 60, LEFT = 20;                         // rounds after the last own block: from here on it is safe; from here on it is too late;
+                                                                      // rounds of the pause that have to be left for the start signal
 export class Alarm {
   constructor(pause, io) { this.pause = pause; this.io = io; this.alive = true; this.plans = {}; this.state = 'waiting'; }
   stop() { this.alive = false; for (const p of Object.values(this.plans)) p?.cancel(); this.plans = {}; }
@@ -59,24 +60,31 @@ export class Alarm {
   }
   async run() {
     const { io, pause: { from, to } } = this;
-    for (let left; this.alive && (left = io.until(from + CLEAR)) > 30;) { this.plan('ready', left - 60); await io.after(Math.min(left - 30, 5)); }
+    for (let left; this.alive && (left = io.until(from + CLEAR)) > 30;) { this.plan('ready', left - 60); if (await this.nap(Math.min(left - 30, 5))) await this.read(); }
     this.plan('ready', -1);                                           // still waiting? then the computer has slept, and it is too late for the beeps
     let sure = await this.read();
     for (let left; this.alive && io.until(to) > 0;) {
-      if ((left = io.until(from + CLEAR)) > 1.5) { await io.after(Math.min(left - 1, 4)); if (!sure) sure = await this.read(); continue; }
+      if ((left = io.until(from + CLEAR)) > 1.5) { const slept = await this.nap(Math.min(left - 1, 4)); if (!sure || slept) sure = await this.read(); continue; }
       let round; try { round = await this.within(4, io.roundAtLeast()); } catch { round = null; }
       if (!this.alive) return;
+      // everything is judged again after the wait: the answer may have come late, and the pause may be over meanwhile
       if (round === null) this.tell('unsure');
-      else if (round > from + LATE) return this.tell('missed');
+      else if (round > from + LATE || round >= to - LEFT || io.until(to) <= 0) return this.tell('missed');
       else if (round >= from + CLEAR) { this.plans.start = io.play('start', 0); this.tell('on'); break; }
       else this.tell('waiting');
-      await io.after(1);
+      if (await this.nap(1)) sure = await this.read();
     }
     for (let left; this.alive && (left = io.until(to)) > 0;) { this.plan('end', left); await io.after(Math.min(left, 5)); }
     await io.after(1.5);                                              // the last notes are still playing
     this.tell('over');
   }
   async read() { try { await this.within(10, this.io.readAgain()); if (this.state === 'unsure') this.tell('waiting'); return true; } catch { this.tell('unsure'); return false; } }
+  /** waits on the clock of the sound; true when the computer has slept meanwhile: the forecast ran on, and the sound did not */
+  async nap(seconds) {
+    const { io, pause: { to } } = this, u = io.until(to), t = io.time();
+    await io.after(seconds);
+    return u - io.until(to) - (io.time() - t) > 5;
+  }
   /** a server that keeps silent must not hold up the watch */
   within(seconds, answer) { return Promise.race([answer, this.io.after(seconds).then(() => { throw new Error('no answer in time'); })]); }
 }
