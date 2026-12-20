@@ -8,10 +8,10 @@ version: true, false, or nothing if the Foundation does not see it. All the rest
 On a site, run it every five minutes. The page stops showing the version when the list is older than half an hour. If the Foundation's
 server does not answer in time, the answer looks different from what we know, or it is older than the file, the old file stays. A run
 that finds another one writing stops at once and writes nothing. Needs Python 3 on Linux or macOS and nothing else."""
-import fcntl, json, os, re, sys, tempfile, time, unicodedata, urllib.request
+import fcntl, json, os, re, sys, tempfile, threading, time, unicodedata, urllib.request
 
 SOURCE = "https://bucket.monadinfra.com/validator-data/%s.json"
-LONGEST = 40                                                                        # characters in a name
+LONGEST, LONG = 40, 200                                                             # characters in a name; a text longer than LONG is no name
 BLANK = "ᅟᅠ⠀ㅤﾠ"                                            # letters that look like nothing
 ELSE = {"no_info", "out_of_sync", "proposing_timeout", "decommissioned"}            # reasons that say nothing about the version
 SINCE = 1735689600                                                                  # 1 January 2025: a list cannot be older
@@ -24,8 +24,9 @@ ADDRESS = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)|(?<![\w:])(?
 
 def clean(text):
     """A name is text from a stranger: one line, no control or direction characters, not too long, and a key is no name."""
+    if not isinstance(text, str) or len(text) > LONG: return ""                     # before any search: a long text would hold the run, and the lock
     out, marks = [], 0
-    for c in unicodedata.normalize("NFC", text if isinstance(text, str) else ""):
+    for c in unicodedata.normalize("NFC", text):
         kind = unicodedata.category(c)
         marks = marks + 1 if kind in ("Mn", "Me") else 0                            # accents piled up would reach into other lines
         if c.isspace() or c in BLANK: out.append(" ")
@@ -37,15 +38,17 @@ def clean(text):
 
 def current(row):
     """Does the node run the expected version? None if the Foundation has no metrics of it, gives a reason we do not know, or the
-    answer has a shape we do not know."""
-    state, metrics = row.get("compliance") or {}, row.get("metrics") or {}
-    reasons = state.get("reasons") or [] if isinstance(state, dict) else None
-    if not isinstance(metrics, dict) or not isinstance(reasons, list) or not all(isinstance(x, dict) and isinstance(x.get("code"), str) for x in reasons): return None
+    answer has a shape we do not know: a field of another kind than we know is no missing field."""
+    state, metrics = row.get("compliance"), row.get("metrics")
+    if not isinstance(state, dict) or not isinstance(metrics, dict) or metrics.get("has_metrics") is not True: return None
+    reasons, status = state.get("reasons"), state.get("status")
+    if reasons is None: reasons = []                                                # no reasons; false, 0, "" or {} are no list
+    if not isinstance(reasons, list) or not all(isinstance(x, dict) and isinstance(x.get("code"), str) for x in reasons): return None
+    if status is not None and not isinstance(status, str): return None
     codes = {x["code"] for x in reasons}
-    if metrics.get("has_metrics") is not True: return None
     if "wrong_version" in codes: return False
     if codes - ELSE: return None                                                    # a reason we do not know, even next to green
-    return True if state.get("status") == "green" or codes else None
+    return True if status == "green" or codes else None
 
 
 def cut(data, network):
@@ -81,15 +84,24 @@ def write(path, data):
 
 
 def fetch(url, seconds, most=8_000_000):
-    """The whole answer within `seconds`, or an error: a server that sends its bytes one by one does not hold the run, and the lock, for long."""
-    end, parts, size = time.monotonic() + seconds, [], 0
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "monwin"}), timeout=10) as answer:
-        while True:
-            if time.monotonic() > end: raise TimeoutError("no whole answer in %d s" % seconds)
-            part = answer.read1(65536)
-            if not part: return b"".join(parts)
-            size += len(part); parts.append(part)
-            if size > most: raise ValueError("an answer of more than %d bytes" % most)
+    """The whole answer within `seconds`, from the connection to the last byte, the headers too, or an error: a server that sends its
+    headers or its bytes one by one does not hold the run, and the lock, for long. The request runs in a thread of its own; when the time
+    is up nobody waits for it, and it stops at its next read, or ends with the run."""
+    box = {}
+    def get():
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "monwin"}), timeout=10) as answer:
+                parts, size = [], 0
+                while not box.get("late"):
+                    part = answer.read1(65536)
+                    if not part: box["raw"] = b"".join(parts); return
+                    size += len(part); parts.append(part)
+                    if size > most: raise ValueError("an answer of more than %d bytes" % most)
+        except BaseException as e: box["error"] = e
+    t = threading.Thread(target=get, daemon=True, name=threading.current_thread().name + "/fetch"); t.start(); t.join(seconds)
+    if t.is_alive(): box["late"] = True; raise TimeoutError("no whole answer in %d s" % seconds)
+    if "error" in box: raise box["error"]
+    return box["raw"]
 
 
 def main(folder):

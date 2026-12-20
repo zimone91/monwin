@@ -125,7 +125,7 @@ class List(unittest.TestCase):
     def test_a_second_run_stops_while_the_first_one_writes(self):
         inside, go = threading.Event(), threading.Event()
         def opened(request, timeout):
-            if threading.current_thread().name == "first": inside.set(); go.wait(10)
+            if threading.current_thread().name.startswith("first"): inside.set(); go.wait(10)      # the request runs in a thread of its own: first/fetch
             return contextlib.nullcontext(io.BytesIO(json.dumps(source("testnet" if "testnet" in request.full_url else "mainnet")).encode()))
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(v.urllib.request, "urlopen", opened), contextlib.redirect_stderr(io.StringIO()) as said:
             codes = []; first = threading.Thread(target=lambda: codes.append(("first", v.main(folder))), name="first", daemon=True); first.start(); inside.wait(5)
@@ -153,6 +153,33 @@ class List(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(v.urllib.request, "urlopen", opened), mock.patch.object(v, "WAIT", 1, create=True), contextlib.redirect_stderr(io.StringIO()):
             codes = []; run = threading.Thread(target=lambda: codes.append(v.main(folder)), daemon=True); run.start(); run.join(6)
             self.assertFalse(run.is_alive(), "a server that sends one byte at a time held the run"); self.assertEqual(codes, [1])
+
+
+    # ---- the third review (Codex, 20 December): № 8 and the two cheap points of № 11
+    def test_slow_headers_end_in_time(self):
+        from slowserver import SlowHeaders
+        srv = SlowHeaders()
+        try:
+            t0 = time.monotonic()
+            with self.assertRaisesRegex(TimeoutError, "no whole answer in 1 s"): v.fetch(srv.url, 1)
+            self.assertLess(time.monotonic() - t0, 2, "the headers held the run, and the lock")
+        finally: srv.stop()
+
+    def test_a_long_name_is_none_before_any_search(self):
+        t0 = time.monotonic(); self.assertEqual(v.clean("N" * 8000), ""); self.assertLess(time.monotonic() - t0, 0.05)
+        self.assertEqual(v.clean("N" * 200), "N" * 39 + "…")
+
+    def test_fields_of_another_kind_give_no_version(self):
+        ok = {"id": 1, "metrics": {"has_metrics": True}, "compliance": {"status": "green", "reasons": []}}
+        self.assertIs(v.current(ok), True); self.assertIs(v.current({**ok, "compliance": {"status": "green"}}), True)       # no reasons at all
+        self.assertIs(v.current({**ok, "compliance": {"status": "green", "reasons": None}}), True)
+        for reasons in ({}, False, 0, "", "wrong_version"):
+            self.assertIsNone(v.current({**ok, "compliance": {"status": "green", "reasons": reasons}}), reasons)
+        for status in (["green"], 1, True):
+            self.assertIsNone(v.current({**ok, "compliance": {"status": status, "reasons": []}}), status)
+        for has in ("true", 1, {}):
+            self.assertIsNone(v.current({**ok, "metrics": {"has_metrics": has}}), has)
+        self.assertIsNone(v.current({**ok, "metrics": []})); self.assertIsNone(v.current({**ok, "compliance": []}))
 
 
 if __name__ == "__main__":

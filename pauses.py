@@ -26,7 +26,7 @@ BACK = (1000, 400, 150)                              # blocks back for the lengt
 TIMES = (1_500_000_000, 4_100_000_000)               # seconds: the time of a block is from 2017 to 2100, else it is no date
 M32, M64 = (1 << 32) - 1, (1 << 64) - 1
 TIMEOUT, MOST = 15, 4_000_000                        # seconds for a whole answer of a server, and its bytes at most
-WINDOW = 1.1                                         # seconds over which `rate` calls are counted: a second and 100 ms for the way to the server
+WINDOW, POSTS = 1.1, 4                               # seconds over which `rate` calls and POSTS requests are counted: a second and 100 ms for the way
 CLEAR, ROWS = 4, 12                                  # rounds after our last block when a pause has begun, as in wait-for-pause.sh; pauses in the list
 
 class Refused(Exception):
@@ -52,18 +52,23 @@ def pack_calls(datas):
     return GET["aggregate3"] + word(32) + word(len(items)) + heads + "".join(items)
 
 def unpack_results(h):
+    """the results of aggregate3, as the layout of the answer fixes them: the first one right after the table of their places, each next one
+    right after the one before it, and the answer ends where the last one does; a place, a length or a flag that does not fit is no answer"""
     def num_at(byte):
         w = h[2 + 2 * byte:66 + 2 * byte]
         if len(w) != 64: raise ValueError("gives a Multicall answer that cannot be read")
         return int(w, 16)
     out = []
     if num_at(0) != 32: raise ValueError("gives a Multicall answer that cannot be read")
-    for i in range(num_at(32)):
-        t = 64 + num_at(64 + 32 * i); ok = num_at(t); n = num_at(t + 64); data = h[2 + 2 * (t + 96):2 + 2 * (t + 96 + n)]
-        if ok > 1 or num_at(t + 32) != 64: raise ValueError("gives a Multicall answer that cannot be read")   # the layout fixes these places, and a flag is 0 or 1
+    count = num_at(32); nxt = 32 * count                         # places count from byte 64, right after the number of results
+    for i in range(count):
+        if num_at(64 + 32 * i) != nxt: raise ValueError("gives a Multicall answer that cannot be read")
+        t = 64 + nxt; ok = num_at(t); n = num_at(t + 64); data = h[2 + 2 * (t + 96):2 + 2 * (t + 96 + n)]
+        if ok > 1 or num_at(t + 32) != 64: raise ValueError("gives a Multicall answer that cannot be read")   # a flag is 0 or 1, and the data follows its two words
         if not ok: raise ValueError("a read from the staking contract failed")
         if len(data) != 2 * n: raise ValueError("gives a Multicall answer that cannot be read")
-        out.append("0x" + data)
+        out.append("0x" + data); nxt += 96 + -(-n // 32) * 32
+    if 64 + nxt != (len(h) - 2) // 2 or len(h) % 2: raise ValueError("gives a Multicall answer that cannot be read")
     return out
 
 def draw(rnd):
@@ -97,25 +102,40 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args): return None   # a redirect is an error, not a new address
 OPENER = urllib.request.build_opener(NoRedirect)
 
+def whole(request, seconds):
+    """The whole answer to a request within `seconds`, from the connection to the last byte, the headers too, or an error. It runs in a
+    thread of its own: a server that sends its headers or its bytes one at a time does not hold the reading. When the time is up nobody
+    waits for that thread; it stops at its next read, or ends with the program."""
+    box = {}
+    def get():
+        try:
+            with OPENER.open(request, timeout=seconds) as r:
+                raw = b""
+                while not box.get("late"):
+                    part = r.read1(65536)
+                    if not part: box["raw"] = raw; return
+                    raw += part
+                    if len(raw) > MOST: raise ValueError("an answer of more than %d bytes" % MOST)
+        except BaseException as e: box["error"] = e
+    t = threading.Thread(target=get, daemon=True); t.start(); t.join(seconds)
+    if t.is_alive(): box["late"] = True; raise TimeoutError("no whole answer in %d s" % seconds)
+    if "error" in box: raise box["error"]
+    return box["raw"]
+
 class Server:
     """One RPC server. It sends at most BATCH calls in a request and no more than its rate a second, and it checks every answer."""
     def __init__(self, url, by, rate):
-        self.url, self.by, self.host, self.rate, self.sent, self.misses, self.out = url, by, urllib.parse.urlsplit(url).netloc, rate, [], 0, False
+        if type(rate) is not int or rate < 1: raise Refused("The rate of %s has to be a whole number of calls a second, from 1." % url)
+        self.url, self.by, self.host, self.rate, self.sent, self.posts, self.misses, self.out = url, by, urllib.parse.urlsplit(url).netloc, rate, [], [], 0, False
     def post(self, calls):
-        while True:                                  # no more than `rate` calls in any WINDOW seconds, counted when they are sent (see chain.js)
-            now = time.monotonic(); self.sent = [x for x in self.sent if x > now - WINDOW]
-            if len(self.sent) + len(calls) <= self.rate: self.sent += [now] * len(calls); break
-            time.sleep(self.sent[len(self.sent) + len(calls) - self.rate - 1] + WINDOW - now + 0.001)
+        while True:                                  # no more than `rate` calls and POSTS requests in any WINDOW seconds, counted when sent (see chain.js)
+            now = time.monotonic(); self.sent = [x for x in self.sent if x > now - WINDOW]; self.posts = [x for x in self.posts if x > now - WINDOW]
+            if len(self.sent) + len(calls) <= self.rate and len(self.posts) < POSTS: self.sent += [now] * len(calls); self.posts.append(now); break
+            free = max(self.sent[len(self.sent) + len(calls) - self.rate - 1] if len(self.sent) + len(calls) > self.rate else -1e9,
+                       self.posts[len(self.posts) - POSTS] if len(self.posts) >= POSTS else -1e9)
+            time.sleep(free + WINDOW - now + 0.001)
         body = json.dumps([{"jsonrpc": "2.0", "id": i, "method": m, "params": p} for i, (m, p) in enumerate(calls)]).encode()
-        try:
-            end, raw = time.monotonic() + TIMEOUT, b""     # the whole answer in time: a server that sends one byte at a time does not hold it up
-            with OPENER.open(urllib.request.Request(self.url, data=body, headers={"Content-Type": "application/json", "User-Agent": "monwin"}), timeout=TIMEOUT) as r:
-                while True:
-                    if time.monotonic() > end: raise TimeoutError("no whole answer in %d s" % TIMEOUT)
-                    part = r.read1(65536)
-                    if not part: break
-                    raw += part
-                    if len(raw) > MOST: raise ValueError("an answer of more than %d bytes" % MOST)
+        try: raw = whole(urllib.request.Request(self.url, data=body, headers={"Content-Type": "application/json", "User-Agent": "monwin"}), TIMEOUT)
         except urllib.error.HTTPError as e: raise ValueError("answers HTTP %d" % e.code)
         except Exception as e: raise ValueError("cannot be reached (%s)" % e)
         try: out = json.loads(raw)

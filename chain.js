@@ -53,30 +53,44 @@ export function packCalls(datas) {
   const heads = items.map((x) => { const h = word(at); at += x.length / 2; return h; });
   return GET.aggregate3 + word(32) + word(items.length) + heads.join('') + items.join('');
 }
+/**
+ * the results of aggregate3, as the layout of the answer fixes them: the first one right after the table of their places, each next one
+ * right after the one before it, and the answer ends where the last one does; a place, a length or a flag that does not fit is no answer
+ */
 export function unpackResults(hex) {
-  const num = (byte) => { const w = hex.slice(2 + 2 * byte, 66 + 2 * byte); if (w.length !== 64) throw new Error('gives a Multicall answer that cannot be read'); return Number(BigInt('0x' + w)); }, out = [];
-  if (num(0) !== 32) throw new Error('gives a Multicall answer that cannot be read');
-  for (let i = 0, n = num(32); i < n; i++) {
-    const t = 64 + num(64 + 32 * i), ok = num(t), len = num(t + 64), data = hex.slice(2 + 2 * (t + 96), 2 + 2 * (t + 96 + len));
-    if (ok > 1 || num(t + 32) !== 64) throw new Error('gives a Multicall answer that cannot be read');   // the layout fixes these places, and a flag is 0 or 1
+  const bad = () => new Error('gives a Multicall answer that cannot be read'), size = (hex.length - 2) / 2, out = [];
+  const num = (byte) => { const w = hex.slice(2 + 2 * byte, 66 + 2 * byte); if (w.length !== 64) throw bad(); return Number(BigInt('0x' + w)); };
+  if (num(0) !== 32) throw bad();
+  const n = num(32); let next = 32 * n;                              // places count from byte 64, right after the number of results
+  for (let i = 0; i < n; i++) {
+    if (num(64 + 32 * i) !== next) throw bad();
+    const t = 64 + next, ok = num(t), len = num(t + 64), data = hex.slice(2 + 2 * (t + 96), 2 + 2 * (t + 96 + len));
+    if (ok > 1 || num(t + 32) !== 64) throw bad();                  // a flag is 0 or 1, and the data of a result follows its two words
     if (!ok) throw new Error('A read from the staking contract failed');
-    if (data.length !== 2 * len) throw new Error('gives a Multicall answer that cannot be read');
-    out.push('0x' + data);
+    if (data.length !== 2 * len) throw bad();
+    out.push('0x' + data); next += 96 + Math.ceil(len / 32) * 32;
   }
+  if (64 + next !== size) throw bad();
   return out;
 }
 
-// the times of the calls to each server in the last WINDOW ms, for every reading of this page: a request that takes longer on its way than
-// the next one does not bring the two closer together at the server than a second, as long as the difference stays under 100 ms
-const sent = new Map(), WINDOW = 1100;
+// the times of the calls and of the requests to each server in the last WINDOW ms, for every reading of this page, on a clock that does not
+// jump with the clock of the computer: a request that takes longer on its way than the next one does not bring the two closer together at
+// the server than a second, as long as the difference stays under 100 ms. POSTS: requests in a window, under the 5 batches a second that
+// the Foundation lists for its servers. MOST: bytes of an answer at most, as in pauses.py, so that no answer holds the page up.
+const sent = new Map(), WINDOW = 1100, POSTS = 4, MOST = 4_000_000;
 /** One RPC server. It sends at most BATCH calls in a request and no more than its rate in any second, and it checks every answer. */
 class Server {
-  constructor(url, by, rate) { this.url = url; this.by = by; this.host = new URL(url).host; this.rate = rate; this.misses = 0; if (!sent.has(url)) sent.set(url, []); }
+  constructor(url, by, rate) {
+    if (!Number.isInteger(rate) || rate < 1) throw new Error(`The rate of ${url} has to be a whole number of calls a second, from 1.`);
+    this.url = url; this.by = by; this.host = new URL(url).host; this.rate = rate; this.misses = 0; if (!sent.has(url)) sent.set(url, { calls: [], posts: [] });
+  }
   async post(calls, signal) {
-    for (const log = sent.get(this.url); ;) {      // counted when the calls are sent, over all readings at once
-      const now = Date.now(); while (log.length && log[0] <= now - WINDOW) log.shift();
-      if (log.length + calls.length <= this.rate) { for (let i = 0; i < calls.length; i++) log.push(now); break; }
-      await wait(log[log.length + calls.length - this.rate - 1] + WINDOW + 1 - now);
+    for (const { calls: log, posts } = sent.get(this.url); ;) {      // counted when they are sent, over all readings at once
+      const now = performance.now(); for (const l of [log, posts]) while (l.length && l[0] <= now - WINDOW) l.shift();
+      if (log.length + calls.length <= this.rate && posts.length < POSTS) { for (let i = 0; i < calls.length; i++) log.push(now); posts.push(now); break; }
+      const free = Math.max(log.length + calls.length > this.rate ? log[log.length + calls.length - this.rate - 1] : -Infinity, posts.length >= POSTS ? posts[posts.length - POSTS] : -Infinity);
+      await wait(free + WINDOW + 1 - now);
     }
     let res, out;
     const body = JSON.stringify(calls.map(([method, params], id) => ({ jsonrpc: '2.0', id, method, params })));
@@ -87,7 +101,9 @@ class Server {
       try { res = await fetch(this.url, { method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' }, body, signal: stop.signal }); }
       catch (e) { throw new Error(`cannot be reached (${e.message})`); }
       if (!res.ok) throw new Error(`answers HTTP ${res.status}`);
-      try { out = await res.json(); } catch { throw new Error('gives an answer that is not JSON'); }
+      if (Number(res.headers.get('content-length')) > MOST) throw new Error(`gives an answer of more than ${MOST} bytes`);
+      const text = await res.text(); if (text.length > MOST) throw new Error(`gives an answer of more than ${MOST} bytes`);
+      try { out = JSON.parse(text); } catch { throw new Error('gives an answer that is not JSON'); }
     } finally { clearTimeout(limit); signal?.removeEventListener('abort', off); }
     if (!Array.isArray(out) || out.length !== calls.length) throw new Error(`gives ${Array.isArray(out) ? out.length : 'no list of'} answers to ${calls.length} questions`);
     const got = [];

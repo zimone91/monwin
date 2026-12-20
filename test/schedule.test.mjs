@@ -28,6 +28,8 @@ test('many calls in one', () => {
   assert.throws(() => unpackResults('0x' + [32, 1, 32, 0, 64, 0].map(w).join('')), /failed/);
   // С: the places and the flag that the layout fixes (Codex, second review): a wrong offset of the list or of the data, a flag that is not 0 or 1
   for (const bad of [[0, 1, 32, 1, 0, 32, 7], [32, 1, 32, 2, 64, 32, 7], [32, 1, 32, 1, 96, 32, 7, 7]]) assert.throws(() => unpackResults('0x' + bad.map(w).join('')), /cannot be read/, String(bad));
+  // № 12 (third review): one result read twice through two places, a gap before a result, a tail after the last one
+  for (const bad of [[0, 1, 32, 1, 64, 32, 7], [32, 2, 64, 64, 1, 64, 32, 7], [32, 1, 64, 99, 1, 64, 32, 7], [32, 1, 32, 1, 64, 32, 7, 9]]) assert.throws(() => unpackResults('0x' + bad.map(w).join('')), /cannot be read/, String(bad));
 });
 test('the README names exactly the servers that the page calls', () => {
   const text = readFileSync(new URL('../README.md', import.meta.url), 'utf8').match(/connect-src`:\n\n```text\n([^`]+)```/)[1].trim().split('\n');

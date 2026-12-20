@@ -198,7 +198,9 @@ test('И one reading of the chain at a time: a slow one is not begun again every
   try {
     await p.ask(109);
     globalThis.fetch = (url, o) => (String(url).startsWith('http://127.0.0.1') ? (calls++, new Promise(() => {})) : real(url, o));   // the servers go silent
-    p.jump(400); p.tick(); await settle(); const first = calls; assert.ok(first > 0, 'no new reading began');
+    // the requests of the first reading fill the window of the rate for a second of real time, whatever the clock of the page says
+    p.jump(400); p.tick(); for (let i = 0; i < 60 && !calls; i++) await settle(); await new Promise((ok) => setTimeout(ok, 300));   // both servers
+    const first = calls; assert.ok(first > 0, 'no new reading began');
     p.jump(61); p.tick(); await settle(); assert.equal(calls, first, 'a second reading began while the first one still ran');
     p.jump(130); p.tick(); await settle(); assert.ok(calls > first, 'a stuck reading held the page up for good');
   } finally { globalThis.fetch = real; p.rpc.stop(); }

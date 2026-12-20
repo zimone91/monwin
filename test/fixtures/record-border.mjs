@@ -4,15 +4,21 @@
 // the program reads at that block. It only reads: about a hundred calls, a few a second.     node test/fixtures/record-border.mjs
 import { writeFileSync } from 'node:fs';
 import * as chain from '../../chain.js';
-const H = 132300099, SOURCE = 'https://rpc2.monad.xyz', calls = new Map(), real = globalThis.fetch;
+const H = 132300099, SOURCE = 'https://rpc2.monad.xyz', calls = new Map(), asked = new Map(), real = globalThis.fetch;
 Object.assign(chain.NETWORKS.mainnet, { rpc: ['http://one.test', 'http://two.test'], by: ['one', 'two'], rate: 3 });
-async function source(qs) {
-  for (let k = 0; ; k++) {
-    const res = await real(SOURCE, { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': 'monwin' }, body: JSON.stringify(qs) });
-    if (res.ok) return res.json();
-    if (k === 5) throw new Error(`${SOURCE}: HTTP ${res.status}`);
-    await new Promise((r) => setTimeout(r, 15000));                    // a limit of the server: wait and try again
-  }
+// The two pretend servers ask the same questions in the same requests: each request goes to the source once, so the source gets no more
+// than the rate of one of them, 3 calls a second. 15 s for an answer.
+function source(qs) {
+  const key = JSON.stringify(qs.map((q) => [q.id, q.method, q.params]));
+  if (!asked.has(key)) asked.set(key, (async () => {
+    for (let k = 0; ; k++) {
+      const res = await real(SOURCE, { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': 'monwin' }, body: JSON.stringify(qs), signal: AbortSignal.timeout(15000) });
+      if (res.ok) return res.json();
+      if (k === 5) throw new Error(`${SOURCE}: HTTP ${res.status}`);
+      await new Promise((r) => setTimeout(r, 15000));                  // a limit of the server: wait and try again
+    }
+  })());
+  return asked.get(key);
 }
 globalThis.fetch = async (url, { body }) => {
   const qs = JSON.parse(body), ask = qs.filter((q) => q.method !== 'eth_blockNumber'), got = ask.length ? await source(ask) : [];

@@ -168,11 +168,18 @@ const most = async (rpc, i, who) => {
   const t = (await rpc.times(i)).filter((x) => (x[2] === 'monwin') === (who === 'Python'));
   return Math.max(0, ...t.map(([s]) => t.filter(([u]) => u >= s && u < s + 1).reduce((n, x) => n + x[1], 0)));
 };
+/** the most requests, not calls, that one program sent to server i in any second, by their arrival */
+const posts = async (rpc, i, who) => {
+  const t = (await rpc.times(i)).filter((x) => (x[2] === 'monwin') === (who === 'Python'));
+  return Math.max(0, ...t.map(([s]) => t.filter(([u]) => u >= s && u < s + 1).length));
+};
 test('К no more than 15 calls to one server in any second, also from two readings at once', () =>
   scene(PLAIN, async (rpc) => {
     const [a, b] = await Promise.all([js(rpc, 109, { rate: 15, twice: true }), python({ net: 'mainnet', id: 109, rpc: rpc.urls, by: rpc.by, rate: 15 })]);
     assert.ok(a.inSet && b.inSet, JSON.stringify([a.error, b.error]));
     for (const i of [0, 1]) for (const who of ['JS', 'Python']) { const n = await most(rpc, i, who); assert.ok(n <= 15, `server ${i + 1}, ${who}: ${n} calls in one second`); }
+    // № 10: and no more than 4 requests, under the 5 batches a second of the Foundation's servers, also when most of them hold one call
+    for (const i of [0, 1]) for (const who of ['JS', 'Python']) { const n = await posts(rpc, i, who); assert.ok(n <= 4, `server ${i + 1}, ${who}: ${n} requests in one second`); }
   }));
 
 test('К a rate below the size of a request, 3 a second: both programs end with the true answer and keep to it', () =>
@@ -247,3 +254,28 @@ test('№ 4, № 7 the real Chain.newest(): one request to each of the two serve
     assert.ok((await rpc.hits(2)) > 0, 'the reserve was not asked'); for (const x of tops) assert.equal(x.slot, round);
   } finally { Math.random = random; rpc.stop(); }
 });
+
+// ---- № 8, № 10 and № 12 of the third review (Codex, 20 December)
+test('№ 10 the clock of the computer jumps: the calls still keep to their rate, and no wait is an hour long', { timeout: 30000 }, async () => {
+  const { Chain, NETWORKS } = await import('../chain.js'), rpc = await fakeRpc(PLAIN), real = Date.now;
+  rpc.use(NETWORKS); NETWORKS.mainnet.rate = 15;
+  try {
+    const chain = new Chain('mainnet'), calls = Array.from({ length: 15 }, () => ['eth_blockNumber', []]);
+    await chain.one(0, calls); const t0 = performance.now();
+    Date.now = () => real() + 2000; await chain.one(0, calls);        // two seconds on: the next 15 still wait for their second
+    const waited = performance.now() - t0, t1 = performance.now();
+    Date.now = () => real() - 3600_000; await chain.one(0, calls);    // an hour back: no wait of an hour
+    assert.ok(waited > 900, `the second 15 calls went after ${Math.round(waited)} ms`); assert.ok(performance.now() - t1 < 3000, 'an hour back held the calls');
+  } finally { Date.now = real; rpc.stop(); }
+});
+
+test('№ 10 a rate below one call a second is refused in both programs, before any request', async () => {
+  const { Chain, NETWORKS } = await import('../chain.js'), before = NETWORKS.mainnet.rate;
+  try { for (const rate of [0, -1, 1.5]) { NETWORKS.mainnet.rate = rate; assert.throws(() => new Chain('mainnet'), /whole number of calls a second/, String(rate)); } }
+  finally { NETWORKS.mainnet.rate = before; }
+  const py = await python({ net: 'mainnet', id: 109, rpc: ['http://127.0.0.1:9/', 'http://127.0.0.1:9/'], by: [MF, GS], rate: 0 });
+  assert.match(py.error ?? '', /whole number of calls a second/, JSON.stringify(py));
+});
+
+test('№ 8 answers larger than 4 MB are not read: both programs refuse', () =>
+  scene({ ...PLAIN, servers: [{ by: MF, pad: 4_000_001 }, { by: GS, pad: 4_000_001 }] }, async (rpc) => refuse(rpc, 109, await run(rpc, 109), /more than 4000000 bytes/)));
