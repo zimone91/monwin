@@ -24,6 +24,9 @@ const BEHIND = 30, LAG = 60;                      // blocks between the newest o
 const BATCH = 10, PAGES = 10;                     // calls in one request (two of the public servers take no more); pages of the list of validators
 const BACK = [1000, 400, 150];                    // blocks back for the length of a round: most servers give rounds only for the newest ~1000 blocks
 const TIMES = [1.5e9, 4.1e9];                     // seconds: the time of a block is from 2017 to 2100, else it is no date
+// seconds: the newest block of a server may be this old, or this far ahead, by the clock of this computer. On 20 December the five public
+// servers of mainnet gave it at most 1.8 s old, and a clock that is set from the network is within a second; FAST: a round never takes less
+export const SKEW = 5, FAST = 0.25;
 
 const word = (n) => BigInt(n).toString(16).padStart(64, '0'), hexOf = (n) => '0x' + n.toString(16);
 const words = (hex) => { const out = []; for (let i = 2; i + 64 <= hex.length; i += 64) out.push(BigInt('0x' + hex.slice(i, i + 64))); return out; };
@@ -181,10 +184,19 @@ export class Chain {
     if (new Set(rows.map((v) => v.key)).size !== rows.length) throw new Error('Two validators from the RPC have the same key. MONwin gives no pauses from it.');
     return new Schedule(rows.map((v) => ({ ...v, stake: BigInt(v.stake), commission: BigInt(v.commission) })));
   }
-  /** the newest block of each of the two servers: [{ b, slot }], slot null when the server gives no round */
+  /**
+   * the newest block of each of the two servers: [{ b, slot, t, took }], its round, the time written in it, and the ms its answer took
+   * (performance.now()). A server that gives no round for it is not used for the rest of this reading, as in blocks() with full.
+   */
   async newest() {
-    const read = ([h]) => { if (!h || typeof h !== 'object') throw new Error('gives no newest block'); return { b: num(h.number, 'a block number'), slot: h.slotNumber == null ? null : num(h.slotNumber, 'a round') }; };
-    return Promise.all([0, 1].map((i) => this.one(i, [['eth_getBlockByNumber', ['latest', false]]], read)));
+    const read = ([h]) => {
+      if (!h || typeof h !== 'object') throw new Error('gives no newest block');
+      const b = num(h.number, 'a block number'), t = num(h.timestamp, 'a time');
+      if (t < TIMES[0] || t > TIMES[1]) throw new Error(`gives a time of block ${b} that cannot be right`);
+      if (h.slotNumber == null) throw new Error(`gives no round (slotNumber) for block ${b}`);
+      return { b, slot: num(h.slotNumber, 'a round'), t };
+    };
+    return Promise.all([0, 1].map(async (i) => { const sent = performance.now(), x = await this.one(i, [['eth_getBlockByNumber', ['latest', false]]], read); return { ...x, took: performance.now() - sent }; }));
   }
   /**
    * blocks from..to: { b, t, slot, author }; slot is the round (slotNumber) when both servers give it, else null: one server alone is not
@@ -294,25 +306,34 @@ export async function findPauses(network, id, say = () => {}, limit = {}) {
 }
 
 /**
- * Reads the round again for an answer of findPauses and puts the new times into it. One server, two requests; the pauses stay as they
- * are. Only the latest of these readings is written, never one older than what the answer holds, and none that comes back after
- * `seconds`: false when it was not written.
+ * Reads the round again for an answer of findPauses, from both servers as findPauses does, and gives the new times: { head, round,
+ * headTime, tip, seenAt }. It writes nothing; the page puts them into its answer only while the pick that asked is still on. The pauses
+ * stay as they are. null for a reading that is not the latest of these, one older than what the answer holds, and one that took longer
+ * than `seconds`. A block that was read before keeps its round: an answer that moves it, or that gives a later block fewer rounds than
+ * blocks, throws.
  */
 export async function readAgain(r, seconds = 10) {
-  const mine = r.reads = (r.reads ?? 0) + 1, until = Date.now() + seconds * 1000;
-  const { latest, seenAt } = await r.chain.height(true), head = latest - BEHIND, win = await r.chain.blocks(head - LOOK + 1, head, { one: true });
+  const mine = r.reads = (r.reads ?? 0) + 1, t0 = performance.now();
+  const { latest, seenAt } = await r.chain.height(), head = latest - BEHIND, win = await r.chain.blocks(head - LOOK + 1, head, { full: true });
   check(win, r.fits);
-  if (mine !== r.reads || head < r.head || Date.now() > until) return false;
-  Object.assign(r, { head, round: win.at(-1).slot, headTime: win.at(-1).t, tip: win.at(-1).slot + (latest - head), seenAt });
-  return true;
+  if (mine !== r.reads || head < r.head || performance.now() - t0 > seconds * 1000) return null;
+  const was = win.find((x) => x.b === r.head), round = win.at(-1).slot;
+  if (was ? was.slot !== r.round : round - r.round < head - r.head) throw new Error('The public RPC moves the round of a block that was read before. There is no start signal from it.');
+  return { head, round, headTime: win.at(-1).t, tip: round + (latest - head), seenAt };
 }
 /**
- * The round that the network has reached, from the newest block of each of the two servers: { low, high }. The lower one says whether
- * our block is out, the higher one whether it is too late, so one server alone decides neither. null when a server gives no round for
- * its newest block or the two are more than LAG blocks apart: then nothing can be told.
+ * The round that the network has reached, from the newest block of each of the two servers: { low, high }. The round is at least the
+ * lower of the two rounds, whatever the age of the blocks: that one says whether our block is out. It is at most the higher one plus
+ * the rounds that may have passed since its block was made, counted from its time by the clock of this computer, with SKEW for that
+ * clock and a second for the whole seconds of the block: that one says whether it is too late. One server alone decides neither.
+ * null, and so no start signal, when the two do not fit each other (more than LAG blocks apart, a higher block without a higher round or
+ * a higher round without a higher block, a round below the number of its block, or no round), when an answer took longer than 4 s, or
+ * when a block is more than SKEW seconds old or ahead by this clock: a stale pair, or a computer that slept while it asked. The same
+ * two answers give the same result in either order.
  */
 export async function roundNow(r) {
-  const tops = await r.chain.newest();
-  if (tops.some((x) => x.slot === null) || Math.abs(tops[0].b - tops[1].b) > LAG) return null;
-  return { low: Math.min(tops[0].slot, tops[1].slot), high: Math.max(tops[0].slot, tops[1].slot) };
+  const tops = await r.chain.newest(), now = Date.now() / 1000, [x, y] = tops;
+  if (tops.some((z) => z.slot == null || z.slot < z.b) || Math.abs(x.b - y.b) > LAG || Math.sign(x.b - y.b) !== Math.sign(x.slot - y.slot)) return null;
+  if (tops.some((z) => !(z.took <= 4000) || !(Math.abs(now - z.t) <= SKEW))) return null;
+  return { low: Math.min(x.slot, y.slot), high: Math.max(...tops.map((z) => z.slot + Math.ceil((now - z.t + SKEW + 1) / FAST))) };
 }

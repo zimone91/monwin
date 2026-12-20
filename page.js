@@ -1,5 +1,5 @@
 // The page itself. The calculation is in schedule.js, the reading of the chain in chain.js, the sound in sound.js.
-import { findPauses, readAgain, roundNow, setWait } from './chain.js';
+import { findPauses, readAgain, roundNow, setWait, SKEW } from './chain.js';
 import { Alarm, Sound, CLEAR } from './sound.js';
 const CODE_URL = 'https://github.com/zimone91/monwin';                // the repository on GitHub
 const FRESH = 300, AHEAD = 3 * 3600, ROWS = 12, OLD = 1800;           // seconds until the round is read again, seconds on the strip, rows in the table, seconds that a version is worth showing
@@ -80,7 +80,7 @@ function card() {
     else set(`The pause you picked, ${length} long, starts in about`, before ? span(before) : 'any moment now', times);
     $('sound').textContent = late ? 'The page learned too late that it had started.' : on ? 'You will hear two falling notes at the end.'
       : sound.ctx.state !== 'running' ? 'The browser has stopped the sound. Pick the pause again.'
-      : alarm.state === 'unsure' ? 'The public RPC does not tell the round now, or its two servers are too far apart. Until it does there will be no start signal. The script on the node does not need the RPC.'
+      : alarm.state === 'unsure' ? `The public RPC does not tell the round now for sure: its two servers do not fit each other, or their newest blocks are more than ${SKEW} s old or ahead by the clock of this device. Until it does there will be no start signal. The script on the node does not need the RPC.`
       : `The sound is on: ${SIGNALS}. Keep this tab open and the computer awake. On a phone, keep the page on the screen and the ringer on. The exact round is known only to the script on the node, see below.`;
     document.title = late ? TITLE : `${digits(on ? until(p.to) : before)} ${on ? 'left' : 'to go'} | ${TITLE}`;
   } else if (on) {
@@ -159,7 +159,8 @@ async function pick(from) {
   const lost = () => { if (picked) { drop(); say('The browser stopped the sound, so the pause is no longer picked. Pick it again, or rely on the script on the node.', true); } };
   try {
     say(''); picked = { from: p.from, to: p.to }; sound.play('ready'); setWait((ms) => sound.after(ms / 1000));
-    alarm = new Alarm(picked, { until, readAgain: () => readAgain(shown), roundNow: () => roundNow(shown), play: (n, s) => { const tone = sound.play(n, s); if (n === 'start') note(n); return tone; }, after: (s) => sound.after(s), time: () => sound.time, tell: (state) => { note(state); if (state === 'over') { drop(); say('The pause you picked is over.'); } else card(); } });
+    // a new reading goes into the answer only while this watch is still on and the answer is the one it was read for
+    const me = alarm = new Alarm(picked, { until, readAgain: async () => { const r = shown, s = await readAgain(r); if (!s || alarm !== me || !me.alive || r !== shown) return false; Object.assign(r, s); return true; }, roundNow: () => roundNow(shown), play: (n, s) => { const tone = sound.play(n, s); if (n === 'start') note(n); return tone; }, after: (s) => sound.after(s), time: () => sound.time, tell: (state) => { note(state); if (state === 'over') { drop(); say('The pause you picked is over.'); } else card(); } });
     alarm.run().catch(lost); note('picked'); draw();
     for (const mine = ++beats; picked && mine === beats;) { await sound.after(1); if (mine === beats) tick(); }  // a hidden tab gets its seconds from the clock of the sound
   } catch { lost(); }

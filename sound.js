@@ -41,8 +41,10 @@ export class Sound {
  * on the chain is asked again, and the notes come only when it is four rounds past the last own block, as in wait-for-pause.sh.
  * A forecast can be too early, for example when other validators miss their rounds, and a stop on such a signal would lose a block.
  *
- * io: until(round) seconds from now by the last reading, readAgain(), roundNow(), play(name, inSeconds), after(seconds), time(), tell(state)
+ * io: until(round) seconds from now by the last reading, readAgain() (true when it put a new reading into the answer), roundNow() (see
+ * chain.js: null when the chain does not tell the round now for sure), play(name, inSeconds), after(seconds), time(), tell(state)
  * states: waiting, unsure (the chain does not tell the round now, so no start signal), on, missed, over
+ * Once stopped, a watch asks nothing more: it looks again after every wait.
  */
 export const CLEAR = 4, LATE = 60, LEFT = 20;                         // rounds after the last own block: from here on it is safe; from here on it is too late;
                                                                       // rounds of the pause that have to be left for the start signal
@@ -60,7 +62,7 @@ export class Alarm {
   }
   async run() {
     const { io, pause: { from, to } } = this;
-    for (let left; this.alive && (left = io.until(from + CLEAR)) > 30;) { this.plan('ready', left - 60); if (await this.nap(Math.min(left - 30, 5))) await this.read(); }
+    for (let left; this.alive && (left = io.until(from + CLEAR)) > 30;) { this.plan('ready', left - 60); if (await this.nap(Math.min(left - 30, 5)) && this.alive) await this.read(); }
     this.plan('ready', -1);                                           // still waiting? then the computer has slept, and it is too late for the beeps
     let sure = await this.read();
     for (let left; this.alive && io.until(to) > 0;) {
@@ -81,7 +83,9 @@ export class Alarm {
   }
   /** true when a new reading was written; one that came back without writing changes nothing, not even a doubt */
   async read() {
+    if (!this.alive) return false;
     let ok; try { ok = await this.within(10, this.io.readAgain()); } catch { this.tell('unsure'); return false; }
+    if (!this.alive) return false;
     if (ok && this.state === 'unsure') this.tell('waiting');
     return ok;
   }

@@ -231,3 +231,19 @@ test('№ 13 the reserve is of another provider than the server that stays, wher
     await holds(rpc, 109, await run(rpc, 109, true));
     assert.ok((await rpc.hits(3)) > 0, 'other 2 was not asked'); assert.equal(await rpc.hits(2), 0, 'a second server of the Foundation was asked');
   }));
+
+test('№ 4, № 7 the real Chain.newest(): one request to each of the two servers; a server without the round of its newest block gives its place', async () => {
+  const { Chain, NETWORKS } = await import('../chain.js'), random = Math.random;
+  let rpc = await fakeRpc(PLAIN); rpc.use(NETWORKS);
+  try {
+    const tops = await new Chain('mainnet').newest(), round = await rpc.round(PLAIN.tip);
+    assert.deepEqual([await rpc.hits(0), await rpc.hits(1)], [1, 1]);
+    for (const x of tops) { assert.equal(x.b, PLAIN.tip); assert.equal(x.slot, round); assert.ok(Number.isInteger(x.t) && x.took >= 0, JSON.stringify(x)); }
+  } finally { rpc.stop(); }
+  rpc = await fakeRpc({ ...PLAIN, servers: [{ by: MF, bad_slots: { [PLAIN.tip]: null } }, { by: GS }, { by: MF }] }); rpc.use(NETWORKS);
+  try {
+    Math.random = () => 0.999999; const chain = new Chain('mainnet'); Math.random = random;          // the servers in the order given
+    const tops = await chain.newest(), round = await rpc.round(PLAIN.tip);
+    assert.ok((await rpc.hits(2)) > 0, 'the reserve was not asked'); for (const x of tops) assert.equal(x.slot, round);
+  } finally { Math.random = random; rpc.stop(); }
+});
