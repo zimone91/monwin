@@ -14,6 +14,7 @@ const TITLE = document.title, NOTHING = $('code').textContent;
 let asked = null, shown = null, at = 0, tried = 0, run = 0, timer = 0, longest = false, failed = false, busy = false;
 let picked = null, alarm = null, sound = null, tipped = null, beats = 0, picks = 0;           // run and picks count the loads and the picks: only the last one counts
 let book = null;                                                      // names and versions of all validators, written by validators.py
+let copied = 0;                                                       // the timer that puts "Copy" back on the button
 
 const now = () => Date.now() / 1000;
 const until = (round) => shown.seenAt + (round - shown.tip) * shown.pace - now();                        // countdown, on the clock of this computer
@@ -112,9 +113,11 @@ function draw() {
   // that the last reading did not confirm.
   const fits = (p) => lasts(p) >= Number($('min').value), size = `${$('min').value / 60} minutes`;
   const code = failed ? [] : picked ? [picked].filter(fits) : shown.pauses.filter((p) => until(p.to) > 0 && !isOn(p) && fits(p)).slice(0, ROWS);   // the script takes the first one that is still ahead
-  $('code').textContent = code.length ? `PAUSES="${code.map((p) => `${p.from}-${p.to}`).join(' ')}"\nNEED=${NEED} bash wait-for-pause.sh "$PAUSES" && systemctl restart monad-bft monad-execution monad-rpc`
+  // the first line says for which network and validator the list is: a list of another one has rounds of its own in these pauses
+  const text = code.length ? `# ${asked.net}, validator ${asked.id}\nPAUSES="${code.map((p) => `${p.from}-${p.to}`).join(' ')}"\nNEED=${NEED} bash wait-for-pause.sh "$PAUSES" && systemctl restart monad-bft monad-execution monad-rpc`
     : failed ? 'The last new reading of the chain failed, so there is no command until a reading succeeds.'
     : picked ? `The pause you picked is shorter than ${size}, so there is no command for it.` : `No pause of ${size} or longer to wait for.`;
+  if ($('code').textContent !== text) { $('code').textContent = text; uncopied(); }
   $('copy').hidden = !code.length; card();
 }
 
@@ -161,7 +164,17 @@ const note = (what) => document.dispatchEvent(new CustomEvent('monwin', { detail
 
 // ---- asking the chain
 /** Nothing of an answer stays once it is not shown: not the countdown, not the pick and its sound, not the command. */
-function clear() { if (picked) drop(); clearInterval(timer); shown = null; $('out').hidden = $('copy').hidden = true; $('code').textContent = NOTHING; }
+function clear() { if (picked) drop(); clearInterval(timer); shown = null; $('out').hidden = $('copy').hidden = true; $('code').textContent = NOTHING; uncopied(); }
+/** "Copied" speaks of the text that was copied: a new command puts "Copy" back. */
+function uncopied() { clearTimeout(copied); $('copy').textContent = 'Copy'; }
+/**
+ * The form no longer asks what the page shows or reads: another ID or network typed or chosen, not asked yet. Nothing of that answer stays,
+ * and a reading on its way is not written.
+ */
+function forget() {
+  if (!asked || (String($('id').value).trim() === String(asked.id) && $('net').value === asked.net)) return;
+  run++; clear(); asked = null; busy = false; $('go').disabled = false; say('');
+}
 
 async function load(again) {                                          // again: the same question, only to keep the times right
   const mine = ++run, q = asked, file = readList(q.net); tried = now(); busy = again;
@@ -192,6 +205,7 @@ $('form').addEventListener('submit', (e) => {
   if (!ID.test(id)) { clear(); asked = null; return say('A validator ID is a whole number, for example 109.', true); }
   asked = { net: $('net').value, id: Number(id) }; load(false);
 });
+for (const [what, type] of [['id', 'input'], ['id', 'invalid'], ['net', 'change']]) $(what).addEventListener(type, forget);
 $('min').addEventListener('change', () => { longest = false; history.replaceState(null, '', location.hash.replace(/min=\d+/, 'min=' + $('min').value)); draw(); });
 $('longest').addEventListener('click', () => { longest = !longest; draw(); });
 $('strip').addEventListener('click', (e) => { const from = idOf(e); if (from) pick(from); });
@@ -200,9 +214,10 @@ for (const [type, show] of [['pointerover', true], ['focusin', true], ['pointero
 $('off').addEventListener('click', () => drop());
 document.addEventListener('visibilitychange', tick);
 $('copy').addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText($('code').textContent); $('copy').textContent = 'Copied'; }
+  const text = $('code').textContent;
+  try { await navigator.clipboard.writeText(text); $('copy').textContent = $('code').textContent === text ? 'Copied' : 'The command changed meanwhile. Copy it again'; }
   catch { $('copy').textContent = 'The browser does not let the page copy: select the text and copy it by hand'; }
-  setTimeout(() => ($('copy').textContent = 'Copy'), 4000);
+  clearTimeout(copied); copied = setTimeout(() => ($('copy').textContent = 'Copy'), 4000);
 });
 if (CODE_URL) { const a = $('source').querySelector('a'); a.href = CODE_URL; a.textContent = CODE_URL.replace('https://', ''); $('source').hidden = false; }
 const q = new URLSearchParams(location.hash.slice(1));

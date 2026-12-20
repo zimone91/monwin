@@ -248,3 +248,48 @@ test('Н the list of names proves nothing by what it lacks, and a version from t
     at = p.start + 600; await p.ask(109); assert.doesNotMatch(p.$('facts').textContent, /Runs 0\.17\.1/, 'a list from ten minutes ahead speaks for the node');
   } finally { globalThis.fetch = real; p.rpc.stop(); }
 });
+
+// ---- the third review of the fixes (Codex, 20 December): № 2
+test('№ 2 another ID or network in the form, not asked yet: the answer, its pick and its command go at once', async () => {
+  const p = await page(PLAIN), sound = audio(true), before = globalThis.AudioContext;
+  globalThis.AudioContext = sound.Context;
+  const type = (v) => { p.$('id').value = v; p.$('id').dispatch('input'); };
+  const changes = [['12abc', () => type('12abc')], ['an empty field', () => type('')], ['104', () => type('104')],
+    ['a value the browser does not send', () => { p.$('id').value = '12abc'; p.$('id').dispatch('invalid'); }],          // the browser stops the form and says "invalid"
+    ['testnet', () => { p.$('net').value = 'testnet'; p.$('net').dispatch('change'); }]];
+  try {
+    for (const [what, change] of changes) {
+      p.events.length = 0; await p.ask(109); pickRow(p, p.$('rows').querySelectorAll('tr').at(-1)); await settle();
+      assert.equal(picked(p), 1, `${what}: the pick did not take`); assert.match(p.$('code').textContent, /PAUSES=/);
+      change();
+      assert.equal(p.$('out').hidden, true, what); assert.equal(p.$('copy').hidden, true, what);
+      assert.doesNotMatch(p.$('code').textContent, /PAUSES=/, `${what}: ${p.$('code').textContent}`); assert.ok(p.events.some((e) => e.what === 'dropped'), `${what}: the pick stayed`);
+    }
+    // a reading on its way when the field changes: it is not shown, and the button works again
+    p.$('net').value = 'mainnet'; p.$('id').value = '109'; p.$('form').requestSubmit(); type('1090');
+    for (let i = 0; i < 60; i++) await settle();
+    assert.equal(p.$('out').hidden, true, 'the answer for 109 came after the field said 1090'); assert.equal(p.$('go').disabled, false);
+  } finally { globalThis.AudioContext = before; p.rpc.stop(); p.$('off').dispatch('click'); }
+});
+
+test('№ 2 the command says its network and validator; "Copied" goes with a new command, and the clipboard holds the text on the page', async () => {
+  const p = await page(PLAIN), sound = audio(true), before = globalThis.AudioContext; let clip = null;
+  globalThis.AudioContext = sound.Context;
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { clip = t; } }, configurable: true });
+  try {
+    await p.ask(109); assert.match(p.$('code').textContent, /^# mainnet, validator 109\nPAUSES="/, p.$('code').textContent);
+    const rows = p.$('rows').querySelectorAll('tr');
+    pickRow(p, rows.at(-1)); await settle(); assert.equal(picked(p), 1, 'the pick did not take');
+    p.$('copy').dispatch('click'); await settle();
+    assert.equal(p.$('copy').textContent, 'Copied'); assert.equal(clip, p.$('code').textContent);
+    pickRow(p, rows.at(-2)); await settle();                         // another pause, within the 4 s of "Copied"
+    assert.notEqual(clip, p.$('code').textContent, 'the pick did not change the command');
+    assert.equal(p.$('copy').textContent, 'Copy', '"Copied" next to a command that is not in the clipboard');
+    // the command changes while the browser is still copying: the page does not say "Copied" for a text that is no longer there
+    const slow = []; navigator.clipboard.writeText = (t) => new Promise((ok) => slow.push(() => { clip = t; ok(); }));
+    p.$('copy').dispatch('click'); pickRow(p, rows.at(-1)); await settle();
+    assert.equal(slow.length, 1, 'the copy did not begin'); slow.shift()(); await settle();
+    assert.notEqual(clip, p.$('code').textContent, 'the pick did not change the command');
+    assert.match(p.$('copy').textContent, /changed meanwhile/, p.$('copy').textContent);
+  } finally { globalThis.AudioContext = before; delete navigator.clipboard; p.rpc.stop(); p.$('off').dispatch('click'); }
+});
