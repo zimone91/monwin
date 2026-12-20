@@ -173,8 +173,14 @@ function drop(quiet) { picks++; alarm?.stop(); sound?.off(); picked = alarm = nu
 const note = (what) => document.dispatchEvent(new CustomEvent('monwin', { detail: { what, pause: picked, at: now() } }));                  // for tests, and for whoever wants to build on it
 
 // ---- asking the chain
-/** Nothing of an answer stays once it is not shown: not the countdown, not the pick and its sound, not the command. */
-function clear() { asking?.abort(); asking = null; if (picked) drop(); clearInterval(timer); shown = null; $('out').hidden = $('copy').hidden = true; $('code').textContent = NOTHING; uncopied(); }
+/**
+ * Nothing of an answer stays once it is not shown: not the command, not the countdown, not the pick and its sound. As in fail(), the
+ * plain steps that cannot fail come first, and the pick goes without drawing the page: a drawing that breaks leaves nothing behind.
+ */
+function clear() {
+  $('out').hidden = $('copy').hidden = true; $('code').textContent = NOTHING; uncopied(); clearInterval(timer); shown = null;
+  asking?.abort(); asking = null; if (picked) drop(true);
+}
 /**
  * A new reading failed or was lost: whatever the last reading did not confirm goes, the pick, its sound and the command, first by plain
  * steps that cannot fail, and only then is the page drawn again.
@@ -187,11 +193,12 @@ function fail(why) {
 /** "Copied" speaks of the text that was copied: a new command puts "Copy" back. */
 function uncopied() { clearTimeout(copied); $('copy').textContent = 'Copy'; }
 /**
- * The form no longer asks what the page shows or reads: another ID or network typed or chosen, not asked yet. Nothing of that answer stays,
- * and a reading on its way is not written.
+ * The form no longer asks what the page shows or reads: another ID or network typed or chosen, not asked yet, or a field that the browser
+ * does not accept (always: true). Nothing of that answer stays, and a reading on its way is not written. The field counts as it is typed:
+ * "109 " is not 109, and the browser would not send it.
  */
-function forget() {
-  if (!asked || (String($('id').value).trim() === String(asked.id) && $('net').value === asked.net)) return;
+function forget(always) {
+  if (!asked || (always !== true && $('id').value === String(asked.id) && $('net').value === asked.net)) return;
   run++; clear(); asked = null; busy = false; $('go').disabled = false; say('');
 }
 
@@ -225,7 +232,8 @@ $('form').addEventListener('submit', (e) => {
   if (!ID.test(id)) { clear(); asked = null; return say('A validator ID is a whole number, for example 109.', true); }
   asked = { net: $('net').value, id: Number(id) }; load(false);
 });
-for (const [what, type] of [['id', 'input'], ['id', 'invalid'], ['net', 'change']]) $(what).addEventListener(type, forget);
+for (const [what, type] of [['id', 'input'], ['net', 'change']]) $(what).addEventListener(type, forget);
+$('id').addEventListener('invalid', () => forget(true));
 $('min').addEventListener('change', () => { longest = false; history.replaceState(null, '', location.hash.replace(/min=\d+/, 'min=' + $('min').value)); draw(); });
 $('longest').addEventListener('click', () => { longest = !longest; draw(); });
 $('strip').addEventListener('click', (e) => { const from = idOf(e); if (from) pick(from); });

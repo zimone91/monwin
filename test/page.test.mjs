@@ -377,3 +377,36 @@ test('the share under the table says its epoch: of the running one, or of the ne
     try { await p.ask(109); assert.match(p.$('known').textContent, said, p.$('known').textContent); } finally { p.rpc.stop(); }
   }
 });
+
+// ---- the fourth review (Codex, 20 December): 2.1
+test('r4 2.1 the drawing breaks while the form changes to another validator: its command and Copy go anyway, and nothing escapes', async () => {
+  const p = await page(PLAIN), sound = audio(true), before = globalThis.AudioContext;
+  globalThis.AudioContext = sound.Context;
+  try {
+    await p.ask(109); pickRow(p, p.$('rows').querySelectorAll('tr').at(-1)); await settle();
+    assert.equal(picked(p), 1, 'the pick did not take'); assert.match(p.$('code').textContent, /validator 109\nPAUSES=/);
+    p.$('strip').replaceChildren = () => { throw new Error('the drawing broke'); };      // from now on draw() throws at its first step
+    let escaped = null; p.events.length = 0;
+    try { p.$('id').value = '104'; p.$('id').dispatch('input'); } catch (e) { escaped = e; }
+    for (let i = 0; i < 5; i++) await settle();
+    assert.equal(p.$('out').hidden, true); assert.equal(p.$('copy').hidden, true);
+    assert.doesNotMatch(p.$('code').textContent, /PAUSES=|validator 109/, p.$('code').textContent);
+    assert.ok(p.events.some((e) => e.what === 'dropped'), 'the pick stayed'); assert.equal(escaped, null, String(escaped));
+  } finally { globalThis.AudioContext = before; p.rpc.stop(); delete p.$('strip').replaceChildren; p.$('off').dispatch('click'); }
+});
+
+test('r4 2.1 the asked ID with a space, or any field the browser does not accept: the answer, its pick and its command go', async () => {
+  const p = await page(PLAIN), sound = audio(true), before = globalThis.AudioContext;
+  globalThis.AudioContext = sound.Context;
+  const changes = [['"109 " typed', () => { p.$('id').value = '109 '; p.$('id').dispatch('input'); }],
+    ['"109" that the browser still calls invalid', () => { p.$('id').value = '109'; p.$('id').dispatch('invalid'); }]];
+  try {
+    for (const [what, change] of changes) {
+      p.$('id').value = '109'; p.events.length = 0; await p.ask(109); pickRow(p, p.$('rows').querySelectorAll('tr').at(-1)); await settle();
+      assert.equal(picked(p), 1, `${what}: the pick did not take`);
+      change();
+      assert.equal(p.$('out').hidden, true, what); assert.equal(p.$('copy').hidden, true, what);
+      assert.doesNotMatch(p.$('code').textContent, /PAUSES=/, `${what}: ${p.$('code').textContent}`); assert.ok(p.events.some((e) => e.what === 'dropped'), `${what}: the pick stayed`);
+    }
+  } finally { globalThis.AudioContext = before; p.rpc.stop(); p.$('off').dispatch('click'); }
+});
