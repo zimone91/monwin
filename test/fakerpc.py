@@ -11,11 +11,13 @@ servers: a list, one per port, each a dict: by (the provider), slots (the newest
 1500 by default as on most public servers, null for all of them as on one of them), and what is wrong with it: lag (blocks behind the
 tip), ignore_block (answers about its newest block whatever block is asked), tamper ({id: wei}), empty, short_multicall, duplicate_ids,
 stuck_cursor, stale_consensus (its list of the next epoch is the one from before the end of the epoch), batch_limit (larger batches get HTTP 413), redirect (to the server that has trap: true), reverse (answers in reverse
-order), dead (HTTP 500). Default: two good servers. A trap server is not given to the programs.
+order), dead (HTTP 500), bad_slots ({block: round} it gives instead of the true one), far (k: for the ten blocks around the last one of
+the epoch it gives rounds from k rounds after the true ones on, each led by the true author of its block), no_jsonrpc (answers without
+"jsonrpc": "2.0"). Default: two good servers. A trap server is not given to the programs.
 
 GET /truth?id=&a=&b= on any port gives the own rounds in [a, b) of the true chain, GET /round?b= the true round of block b,
-GET /hits how many requests a server got and how many batches it refused."""
-import bisect, http.server, json, os, re, sys, threading, urllib.parse
+GET /hits how many requests a server got, how many batches it refused, and the blocks its reads of the epoch, the lists and the stakes asked for."""
+import bisect, functools, http.server, json, os, re, sys, threading, urllib.parse
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(HERE))
 import pauses                                                 # draw() of this repository, checked against the network by the tests
 SC = json.loads(sys.argv[1]); F = json.load(open(os.path.join(HERE, "fixtures.json")))["epochs"][0]
@@ -41,7 +43,7 @@ STRANGER = {int(k): v for k, v in SC.get("stranger_authors", {}).items()}
 SERVERS = SC.get("servers") or [{"by": "Foundation"}, {"by": "other"}]
 
 class Server:
-    def __init__(self, i, conf): self.i, self.c, self.hits, self.rejected = i, conf, 0, 0
+    def __init__(self, i, conf): self.i, self.c, self.hits, self.rejected, self.tags = i, conf, 0, 0, set()
     def height(self): return TIP - self.c.get("lag", 0)
     def block(self, tag):                                     # the block a call speaks of, or None if this server does not have it
         b = self.height() if tag == "latest" or self.c.get("ignore_block") else int(tag, 16)
@@ -54,6 +56,7 @@ class Server:
     def call(self, p):
         to, data = p[0]["to"].lower(), p[0]["data"].lower(); sel = data[2:10]; b = self.block(p[1] if len(p) > 1 else "latest")
         if b is None: raise ValueError("block not found")
+        if sel in ("757991a8", "fb29b729", "de66a368", "82ad56cb"): self.tags.add(p[1] if len(p) > 1 else "latest")
         if to.endswith("1000"):
             if sel == "757991a8": return "0x" + word(EPOCH) + word(1 if known(b) else 0)
             if sel in ("fb29b729", "de66a368"):
@@ -79,9 +82,20 @@ class Server:
             out = {"number": hex(b), "timestamp": hex(1797600000 + int(round_of(b) * PACE) - 39000000)}
             reach = self.c.get("slots", 1500)
             if reach is None or b >= self.height() - reach: out["slotNumber"] = hex(round_of(b))
+            wrong = {**(far_rounds(self.c["far"]) if "far" in self.c else {}), **{int(k): v for k, v in self.c.get("bad_slots", {}).items()}}
+            if b in wrong: out["slotNumber"] = hex(wrong[b])
             return out
         if m == "eth_call": return self.call(p)
         raise ValueError(m)
+
+@functools.lru_cache(None)
+def far_rounds(k):                                            # rounds that the authors of the ten blocks around the border lead, far ahead
+    out, r = {}, round_of(BORDER - 4) + k
+    for b in range(BORDER - 4, BORDER + 6):
+        who = STRANGER.get(b, true_leader(round_of(b)))
+        while NOW.leader(r) != who: r += 1
+        out[b] = r; r += 1
+    return out
 
 def validator(i, cons, snap):
     key = (cons.get(i) or snap.get(i) or ("02" + "00" * 32,))[0]
@@ -105,11 +119,13 @@ def handler(srv):
                 try: out.append({"jsonrpc": "2.0", "id": q["id"], "result": srv.answer(q)})
                 except Exception as e: out.append({"jsonrpc": "2.0", "id": q["id"], "error": {"code": -32000, "message": str(e)}})
             if srv.c.get("duplicate_ids") and len(out) > 1: out[1]["id"] = out[0]["id"]
+            if srv.c.get("no_jsonrpc"):
+                for x in out: del x["jsonrpc"]
             if srv.c.get("reverse"): out.reverse()
             self.reply(out[0] if one else out)
         def do_GET(self):
             u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
-            if u.path == "/hits": return self.reply({"hits": srv.hits, "rejected": srv.rejected})
+            if u.path == "/hits": return self.reply({"hits": srv.hits, "rejected": srv.rejected, "tags": sorted(srv.tags)})
             if u.path == "/round": return self.reply({"round": round_of(int(q["b"][0]))})
             i, a, b = int(q["id"][0]), int(q["a"][0]), int(q["b"][0])
             self.reply({"own": [r for r in range(a, b) if true_leader(r) == i], "start": START, "border_round": round_of(BORDER)})

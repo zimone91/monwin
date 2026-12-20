@@ -18,7 +18,7 @@ NETWORKS = {
 STAKING, MULTICALL = "0x0000000000000000000000000000000000001000", "0xcA11bde05977b3631167028862bE2a173976CA11"
 GET = {"epoch": "0x757991a8", "consensus": "0xfb29b729", "snapshot": "0xde66a368", "validator": "0x2b6d639a", "proposer": "0xfbacb0be", "aggregate3": "0x82ad56cb"}
 EPOCH_BLOCKS, START_DELAY = 50000, 5000              # blocks in an epoch; rounds from its last block to the start of the next one
-LOOK, SKIPS = 10, 4                                  # blocks whose authors are read together; rounds without a block among them, at most
+LOOK = 10                                            # blocks whose authors are read together
 BEHIND, LAG = 30, 60                                 # blocks between the newest one and the one that is read; a server further behind is not used
 BATCH, PAGES = 10, 10                                # calls in one request (two of the public servers take no more); pages of the list of validators
 BACK = (1000, 400, 150)                              # blocks back for the length of a round: most servers give rounds only for the newest ~1000 blocks
@@ -52,9 +52,11 @@ def unpack_results(h):
         if len(w) != 64: raise ValueError("gives a Multicall answer that cannot be read")
         return int(w, 16)
     out = []
+    if num_at(0) != 32: raise ValueError("gives a Multicall answer that cannot be read")
     for i in range(num_at(32)):
-        t = 64 + num_at(64 + 32 * i); n = num_at(t + 64); data = h[2 + 2 * (t + 96):2 + 2 * (t + 96 + n)]
-        if not num_at(t): raise ValueError("a read from the staking contract failed")
+        t = 64 + num_at(64 + 32 * i); ok = num_at(t); n = num_at(t + 64); data = h[2 + 2 * (t + 96):2 + 2 * (t + 96 + n)]
+        if ok > 1 or num_at(t + 32) != 64: raise ValueError("gives a Multicall answer that cannot be read")   # the layout fixes these places, and a flag is 0 or 1
+        if not ok: raise ValueError("a read from the staking contract failed")
         if len(data) != 2 * n: raise ValueError("gives a Multicall answer that cannot be read")
         out.append("0x" + data)
     return out
@@ -108,7 +110,8 @@ class Server:
         if not isinstance(out, list) or len(out) != len(calls): raise ValueError("gives %s answers to %d questions" % (len(out) if isinstance(out, list) else "no list of", len(calls)))
         got = {}
         for x in out:
-            i = x.get("id") if isinstance(x, dict) else None
+            if not isinstance(x, dict) or x.get("jsonrpc") != "2.0": raise ValueError("gives an answer that is not JSON-RPC 2.0")
+            i = x.get("id")
             if type(i) is not int or not 0 <= i < len(calls) or i in got: raise ValueError("gives an answer with a wrong or repeated id")
             got[i] = x
         res = []
@@ -200,7 +203,7 @@ class Chain:
         if len(set(r[0] for r in rows)) != len(rows): raise Refused("Two validators from the RPC have the same key. MONwin gives no pauses from it.")
         return Schedule(rows)
     def blocks(self, a, b, one=False):
-        """blocks a..b: [(block, time, slot, author)]; slot is the round, when the server gives it (slotNumber), else None"""
+        """blocks a..b: [(block, time, slot, author)]; slot is the round (slotNumber) when both servers give it, else None: one server alone is not believed"""
         bs = list(range(a, b + 1))
         calls = [("eth_getBlockByNumber", [hex(x), False]) for x in bs] + [self.read(GET["proposer"], x) for x in bs]
         def read(out):
@@ -213,7 +216,7 @@ class Chain:
             return rows
         def join(p, q):
             if any(x[1] != y[1] or x[3] != y[3] or (x[2] is not None and y[2] is not None and x[2] != y[2]) for x, y in zip(p, q)): return None
-            return [(x[0], x[1], x[2] if x[2] is not None else y[2], x[3]) for x, y in zip(p, q)]
+            return [(x[0], x[1], None if y[2] is None else x[2], x[3]) for x, y in zip(p, q)]
         out = self.one(0, calls, read) if one else self.both(calls, read, "blocks %d-%d" % (a, b), join)
         if any(out[i][1] < out[i - 1][1] for i in range(1, len(out))): raise Refused("The times of blocks %d-%d from the RPC go back. MONwin gives no pauses from it." % (a, b))
         return out
@@ -225,23 +228,6 @@ def check(blocks, fits):
         if slot is None: raise Refused("The public RPC gives no round (slotNumber) for block %d. Try again in a minute." % b)
         if slot < b or (i and slot <= blocks[i - 1][2]): raise Refused("The rounds of %s from the RPC cannot be right. MONwin gives no pauses from them." % where)
         if not fits(slot, author): raise Refused("The authors of %s do not fit the schedule from the validators that the RPC gives. MONwin gives no pauses from it. Try again in a few minutes." % where)
-
-def rounds_from_authors(authors, sch, lo, hi, anchor):
-    """The rounds that the block at `anchor` among these LOOK blocks can have had, from their authors alone: every way to give the blocks
-    rounds that their authors lead, one after another, with at most SKIPS rounds without a block between the first and the last, and
-    the last block in a round from lo to hi. All of them are tried, so more than one answer means that the authors cannot tell."""
-    lead, found, at, n = {}, set(), [0] * len(authors), len(authors)
-    def leader(r):
-        if r not in lead: lead[r] = sch.leader(r)
-        return lead[r]
-    def place(i, r, left):                           # block i is in round r, and `left` more rounds may go without a block
-        at[i] = r
-        if i == 0: found.add(at[anchor]); return
-        for q in range(r - 1, r - 2 - left, -1):
-            if leader(q) == authors[i - 1]: place(i - 1, q, left - (r - 1 - q))
-    for r in range(hi, lo - 1, -1):
-        if leader(r) == authors[n - 1]: place(n - 1, r, SKIPS)
-    return sorted(found)
 
 def find_pauses(network, vid, say=lambda text: None):
     """Everything the page shows, as a dict; pauses: every gap (from, to) between two rounds of the validator that ends after the
@@ -270,18 +256,25 @@ def find_pauses(network, vid, say=lambda text: None):
         x = chain.blocks(H - d, H - d)[0]
         if x[2] is not None: back = x; break
     if back is None: raise Refused("The public RPC gives no rounds (slotNumber) for recent blocks. Try again in a minute.")
-    pace = (head_time - back[1]) / (rnd - back[2])                                # seconds a round, counted in rounds, not in blocks
-    if not 0.01 < pace < 10: raise Refused("The times of the blocks from the RPC make no sense. MONwin gives no pauses from them.")
+    # seconds a round, counted in rounds, not in blocks; every block takes a round of its own, and time goes on: anything else is wrong data
+    if rnd - back[2] < H - back[0] or head_time <= back[1] or not 0.01 < (head_time - back[1]) / (rnd - back[2]) < 10:
+        raise Refused("The rounds and times of blocks %d and %d from the RPC make no sense. MONwin gives no pauses from them." % (back[0], H))
+    pace = (head_time - back[1]) / (rnd - back[2])
 
-    if next_known:                                                                # the next epoch begins 5000 rounds after the round of the last block
+    # The first round of the next epoch: 5000 rounds after the round of the last block of this one. It has not begun at H, and every
+    # block after the border took a round of its own, so it is one from `early` to `late`. Only both servers together give it exactly.
+    misfit = Refused("The end of epoch %d that the RPC gives does not fit the current round. MONwin gives no pauses from it." % epoch)
+    if next_known:
         say("Reading the end of the epoch")
-        w = min(border - 4, H - LOOK + 1); last = w + LOOK - 1; win = chain.blocks(w, last)
-        if all(x[2] is not None for x in win): check(win, lambda r, who: now.leader(r) == who); starts = [win[border - w][2] + START_DELAY]
-        else:                                    # the next epoch has not begun at H, so the round of the last block is at most 4999 rounds back
-            starts = [r + START_DELAY for r in rounds_from_authors([x[3] for x in win], now, rnd - (START_DELAY - 1) + (last - border), rnd - (H - last), border - w)]
-            if not starts: raise Refused("The authors of blocks %d-%d do not fit the schedule from the validators that the RPC gives. MONwin gives no pauses from it. Try again in a few minutes." % (w, last))
+        early, late, w = rnd + 1, rnd - (H - border) + START_DELAY, min(border - 4, H - LOOK + 1); win = chain.blocks(w, w + LOOK - 1)
+        if late < early: raise misfit
+        if all(x[2] is not None for x in win):
+            check(win, lambda r, who: now.leader(r) == who); s = win[border - w][2] + START_DELAY
+            if not early <= s <= late: raise misfit
+            starts = [s]
+        else: starts = [early, late]             # not known exactly: every start in between is possible, and a round in doubt counts as own
     else: starts = [rnd + (border - H) + START_DELAY]                             # the earliest it can begin; until then this schedule holds
-    if starts[0] <= rnd: raise Refused("The end of epoch %d that the RPC gives does not fit the current round. MONwin gives no pauses from it." % epoch)
+    if starts[0] <= rnd: raise misfit
     first, last_start = starts[0], starts[-1]; end = first + EPOCH_BLOCKS if nxt else first
 
     say("Counting the pauses")

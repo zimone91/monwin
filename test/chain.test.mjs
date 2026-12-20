@@ -1,15 +1,12 @@
 // node --test        The reading of the chain against the pretend RPC of fakerpc.py, in both programs: findPauses of chain.js and
 // find_pauses of pauses.py. Every answer is checked against the true chain, and the two programs have to give the same one.
-// Each case is a finding of the review of c98b498. Needs python3.
+// Each case is a finding of the review of c98b498 (numbers) or of its second review (letters). Needs python3.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
 import { execFile } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { fakeRpc, PLAIN } from './dom.mjs';
-import { Schedule } from '../schedule.js';
-import * as chain from '../chain.js';
 
 const MF = 'Foundation', GS = 'other', SECONDS = 90, FIND_PY = fileURLToPath(new URL('./find.py', import.meta.url));
 const python = (q) => new Promise((ok) => execFile('python3', ['-I', FIND_PY, JSON.stringify(q)], { timeout: SECONDS * 1000, maxBuffer: 1 << 26 }, (err, out, errText) => {
@@ -61,15 +58,32 @@ test('1.1 the end of the epoch while the servers still give the round of its las
     for (const id of [106, 109]) { const out = await run(rpc, id); await holds(rpc, id, out); assert.deepEqual(out.js.starts, [TRUE_START]); }
   }));
 
-test('1.1 the end of the epoch from the authors alone: when they cannot tell the round, a round in doubt counts as own', () =>
+/** every first round of the next epoch that the chain allows at block `head`: it has not begun there, and each block after the border took a round */
+const allowed = (r) => [r.round + 1, r.round - (r.head - 131449999) + 5000];
+
+test('1.1, А when the servers no longer give the round of the last block of the epoch: every start the chain allows, a round in doubt counts as own', () =>
   scene({ ...BORDER, tip: 131452999 }, async (rpc) => {                     // 2970 blocks after the border: the servers no longer give its round
-    for (const id of [106, 109]) { const out = await run(rpc, id); await holds(rpc, id, out); assert.deepEqual(out.js.starts, [TRUE_START - 1, TRUE_START]); }
+    for (const id of [106, 109]) { const out = await run(rpc, id); await holds(rpc, id, out); assert.deepEqual(out.js.starts, allowed(out.js)); assert.equal(out.js.starts[1], TRUE_START); }
   }));
 
-test('1.1 a server that gives the rounds of old blocks too, as one of the public servers does: the exact round, also long after the border', () =>
+test('Б a round from one server alone counts as no round: one of the public servers gives the rounds of old blocks, the others do not', () =>
   scene({ ...BORDER, tip: 131452999, servers: [{ by: MF }, { by: GS, slots: null }] }, async (rpc) => {
-    const out = await run(rpc, 106); await holds(rpc, 106, out); assert.deepEqual(out.js.starts, [TRUE_START]);
+    const out = await run(rpc, 106); await holds(rpc, 106, out); assert.deepEqual(out.js.starts, allowed(out.js));
   }));
+
+test('Б one server without the round of the last block of the epoch, the other wrong by one in it: no pause holds an own round', () =>
+  scene({ ...BORDER, tip: 131452999, servers: [{ by: MF }, { by: GS, slots: null, bad_slots: { 131449999: 131612126 } }] }, async (rpc) => holds(rpc, 106, await run(rpc, 106))));
+
+// А: rounds without a block around the last block of the epoch, more than the old search allowed (Codex, second review: 5 and 25 of them)
+for (const [id, offsets] of [[53, [[0, 811785], [131449999, 811789], [131450000, 811790]]],
+  [195, [[0, 199113], [131449996, 199120], [131449997, 199126], [131449998, 199127], [131449999, 199129], [131450000, 199138]]]]) {
+  test(`А ${offsets.at(-1)[1] - offsets[0][1]} rounds without a block around the end of the epoch: no pause holds an own round of validator ${id}`, () =>
+    scene({ epoch: 2629, tip: 131452999, offsets, next: { 160: '20000000000000000000' } }, async (rpc) => holds(rpc, id, await run(rpc, id))));
+}
+
+test('Ж rounds far ahead for the blocks around the end of the epoch: refused when both servers give them, not used when one does', () =>
+  scene({ ...BORDER, tip: 131450069, servers: [{ by: MF, far: 3000 }, { by: GS, far: 3000 }] }, async (rpc) => refuse(rpc, 106, await run(rpc, 106), /does not fit/))
+    .then(() => scene({ ...BORDER, tip: 131452999, servers: [{ by: MF }, { by: GS, slots: null, far: 3000 }] }, async (rpc) => holds(rpc, 106, await run(rpc, 106)))));
 
 test('1.2 a server that answers about another block than the one asked: never its stakes', () =>
   scene({ ...BORDER, tip: 131450069, offsets: [[0, 160990]], servers: [{ by: MF, lag: 100, ignore_block: true }, { by: GS }] },
@@ -98,10 +112,10 @@ test('1.4 a server that gives an empty set while the validator is active: not "n
 test('a set that is suspiciously small is refused as such', () =>
   scene({ ...PLAIN, servers: [{ by: MF, empty: true }, { by: GS, empty: true }] }, async (rpc) => refuse(rpc, 109, await run(rpc, 109), /only 0 validators .* fewer than the 100 .* suspiciously small/)));
 
-test('7.2 authors that are not in the set: the search ends with an error, in either way of finding the round', () =>
+test('7.2 authors that are not in the set: refused where their rounds are known, not read where they are not, and no search anywhere', () =>
   scene({ ...BORDER, tip: 131450069, offsets: [[0, 160990]], stranger_authors: { 131449998: 999999, 131449999: 999999 } }, async (rpc) => {
     await refuse(rpc, 109, await run(rpc, 109), /do not fit the schedule/);
-  }).then(() => scene({ ...BORDER, tip: 131452999, stranger_authors: { 131449998: 999999, 131449999: 999999 } }, async (rpc) => refuse(rpc, 109, await run(rpc, 109), /do not fit the schedule/))));
+  }).then(() => scene({ ...BORDER, tip: 131452999, stranger_authors: { 131449998: 999999, 131449999: 999999 } }, async (rpc) => holds(rpc, 109, await run(rpc, 109)))));
 
 test('7.3 a validator list that never moves on: an error, no endless reading', () =>
   scene({ ...PLAIN, servers: [{ by: MF, stuck_cursor: true }, { by: GS, stuck_cursor: true }] }, async (rpc) => refuse(rpc, 109, await run(rpc, 109), /does not move on/)));
@@ -133,17 +147,17 @@ test('7.4 the length of a round comes from rounds, not from blocks: rounds witho
     const out = await run(rpc, 109); for (const [who, r] of Object.entries(out)) assert.ok(Math.abs(r.pace - 0.3) < 0.003, `${who}: pace ${r.pace}`); await holds(rpc, 109, out);
   }));
 
-test('7.1 the same authors give the same rounds in JS and in Python, every way that fits', async () => {
-  const f = JSON.parse(readFileSync(new URL('./fixtures.json', import.meta.url))).epochs[0], s = new Schedule(f.validators.map(([id, key, stake]) => ({ id, key, stake: BigInt(stake) })));
-  const cases = [], truth = []; let x = 12345;
-  for (let R = f.rounds[0]; cases.length < 300; R += 7) {
-    const rounds = [R]; let skipped = 0;                                    // ten blocks, a few rounds without a block among them
-    for (let i = 1; i < 10; i++) { x = (x * 1103515245 + 12345) % 2147483648; const gap = x % 5 === 0 ? Math.min(1 + (x >> 8) % 2, 4 - skipped) : 0; skipped += gap; rounds.push(rounds[i - 1] + 1 + gap); }
-    const anchor = (x >> 16) % 10, last = rounds.at(-1);
-    cases.push([rounds.map((r) => s.leader(r)), last - 40, last + 40, anchor]); truth.push(rounds[anchor]);
-  }
-  const fromJs = cases.map(([a, lo, hi, anchor]) => chain.roundsFromAuthors(a, s, lo, hi, anchor)), fromPy = await python({ authors: cases });
-  assert.deepEqual(fromPy, fromJs);
-  assert.ok(fromJs.every((c, i) => c.includes(truth[i])), 'the true round is among the answers in every case');
-  assert.ok(fromJs.some((c) => c.length > 1), 'some cases cannot be told apart, and both programs say so');
-});
+test('З a wrong round for the block 1000 back: from one server it is not used, from both it is refused', () =>
+  scene({ ...PLAIN, servers: [{ by: MF, slots: 1000 }, { by: GS, slots: null, bad_slots: { 131404010: 131565969 } }] }, async (rpc) => {
+    const out = await run(rpc, 109); for (const [who, r] of Object.entries(out)) assert.ok(Math.abs(r.pace - 0.3) < 0.003, `${who}: pace ${r.pace}`); await holds(rpc, 109, out);
+  }).then(() => scene({ ...PLAIN, servers: [{ by: MF, bad_slots: { 131404010: 131565969 } }, { by: GS, bad_slots: { 131404010: 131565969 } }] },
+    async (rpc) => refuse(rpc, 109, await run(rpc, 109), /make no sense/))));
+
+test('С answers without "jsonrpc": "2.0" are not taken', () =>
+  scene({ ...PLAIN, servers: [{ by: MF, no_jsonrpc: true }, { by: GS, no_jsonrpc: true }] }, async (rpc) => refuse(rpc, 109, await run(rpc, 109), /does not answer/)));
+
+test('1.2 the epoch, the lists and the stakes are read at block H of the answer, never at the newest block', () =>
+  scene(PLAIN, async (rpc) => {
+    const out = await run(rpc, 109); await holds(rpc, 109, out);
+    for (const i of [0, 1]) assert.deepEqual(await rpc.tags(i), ['0x' + out.js.head.toString(16)], `server ${i + 1}`);
+  }));

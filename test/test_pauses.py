@@ -11,16 +11,10 @@ class Pauses(unittest.TestCase):
         for r, h in F["draws"]: self.assertEqual(format(pauses.draw(r), "064x"), h)
     def test_rounds_as_the_network_had_them(self):
         for f in F["epochs"]: self.assertEqual(schedule(f).rounds_of(f["id"], f["rounds"][0], f["rounds"][-1] + 1), f["rounds"])
-    def test_round_from_authors(self):
-        s = schedule(F["epochs"][0]); a = F["epochs"][0]["rounds"][0]; tricky = doubt = 0
-        for R in range(a, a + 300):
-            row = [s.leader(R + i) for i in range(10)]
-            if row[0] in (s.leader(R - 1), s.leader(R - 2)): tricky += 1
-            elif R % 20: continue
-            plain = pauses.rounds_from_authors(row, s, R + 9 - 30, R + 9 + 30, 0)                                          # no round skipped
-            skipped = pauses.rounds_from_authors(row[:4] + [s.leader(R + 6 + i) for i in range(6)], s, R + 11 - 30, R + 11 + 30, 0)   # two rounds skipped
-            for c in (plain, skipped):
-                self.assertIn(R, c); self.assertTrue(all(abs(r - R) <= 4 for r in c)); doubt += len(c) > 1
-        self.assertGreater(tricky, 5); self.assertGreater(doubt, 0)
+    def test_many_calls_in_one(self):
+        w = lambda n: format(n, "064x")
+        self.assertEqual(pauses.unpack_results("0x" + "".join(map(w, [32, 2, 64, 192, 1, 64, 32, 7, 1, 64, 64, 8, 9]))), ["0x" + w(7), "0x" + w(8) + w(9)])
+        for bad in ([0, 1, 32, 1, 0, 32, 7], [32, 1, 32, 2, 64, 32, 7], [32, 1, 32, 1, 96, 32, 7, 7]):          # С: offsets and the flag that the layout fixes
+            with self.assertRaisesRegex(ValueError, "cannot be read"): pauses.unpack_results("0x" + "".join(map(w, bad)))
 
 if __name__ == "__main__": unittest.main()

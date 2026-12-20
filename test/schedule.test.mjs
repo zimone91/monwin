@@ -20,24 +20,14 @@ test('pauses', () => {
   assert.deepEqual(pauses([10, 20, 500, 505, 1200], 400), [{ from: 20, to: 500 }, { from: 505, to: 1200 }]);
   assert.deepEqual(pauses([10], 1), []); assert.deepEqual(pauses([], 1), []);
 });
-test('the round of a block from its authors: the true one is always among the answers, and only near ones besides', () => {
-  const f = F.epochs[0], s = new Schedule(f.validators.map(([id, key, stake]) => ({ id, key, stake: BigInt(stake) }))), from = f.rounds[0];
-  let twice = 0, doubt = 0;
-  for (let R = from; R < from + 400; R++) {
-    const row = Array.from({ length: 10 }, (_, i) => s.leader(R + i));
-    if (row[0] === s.leader(R - 1) || row[0] === s.leader(R - 2)) twice++; else if (R % 20) continue;      // all the tricky ones, some of the others
-    const plain = chain.roundsFromAuthors(row, s, R + 9 - 30, R + 9 + 30, 0);                                    // no round skipped
-    const skipped = chain.roundsFromAuthors([...row.slice(0, 4), ...Array.from({ length: 6 }, (_, i) => s.leader(R + 6 + i))], s, R + 11 - 30, R + 11 + 30, 0);   // two rounds skipped
-    for (const c of [plain, skipped]) { assert.ok(c.includes(R)); assert.ok(c.every((r) => Math.abs(r - R) <= 4)); if (c.length > 1) doubt++; }
-  }
-  assert.ok(twice > 5, 'the tricky case is in the data'); assert.ok(doubt > 0, 'and the answers show the doubt');
-});
 test('many calls in one', () => {
   const data = packCalls(['0x2b6d639a' + '0'.repeat(62) + '6d', '0x757991a8']);
   assert.equal((data.length - 10) % 64, 0); assert.equal(data.slice(0, 10), '0x82ad56cb');
   const w = (n) => n.toString(16).padStart(64, '0'), answer = '0x' + [32, 2, 64, 192, 1, 64, 32, 7, 1, 64, 64, 8, 9].map(w).join('');
   assert.deepEqual(unpackResults(answer), ['0x' + w(7), '0x' + w(8) + w(9)]);
   assert.throws(() => unpackResults('0x' + [32, 1, 32, 0, 64, 0].map(w).join('')), /failed/);
+  // С: the places and the flag that the layout fixes (Codex, second review): a wrong offset of the list or of the data, a flag that is not 0 or 1
+  for (const bad of [[0, 1, 32, 1, 0, 32, 7], [32, 1, 32, 2, 64, 32, 7], [32, 1, 32, 1, 96, 32, 7, 7]]) assert.throws(() => unpackResults('0x' + bad.map(w).join('')), /cannot be read/, String(bad));
 });
 test('the README names exactly the servers that the page calls', () => {
   const text = readFileSync(new URL('../README.md', import.meta.url), 'utf8').match(/connect-src`:\n\n```text\n([^`]+)```/)[1].trim().split('\n');
