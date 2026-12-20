@@ -44,3 +44,15 @@ test('the README and the page promise nothing that the code does not keep (revie
   const need = [read('wait-for-pause.sh').match(/NEED=\$\{NEED:-(\d+)\}/)?.[1], read('page.js').match(/const NEED = (\d+);/)?.[1], readme.match(/\nNEED=(\d+) bash wait-for-pause\.sh/)?.[1]];
   assert.deepEqual(need, ['160', '160', '160']);
 });
+
+test('the texts after the second review (Codex, 20 December): what the code does not keep is gone, what it needs is said', () => {
+  const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8'), texts = { 'README.md': read('README.md'), 'index.html': read('index.html') };
+  const gone = ['any change in the total stake', 'never longer', 'exact round', 'a second or two late', 'off by half a minute', 'sends no request with',
+    'until the end of the epoch', 'known to the end of the epoch', 'would end it', 'Everything is read at one block', 'the true chain', 'no address gets into', 'the same list'];
+  for (const [name, text] of Object.entries(texts)) for (const g of gone) assert.ok(!text.includes(g), `${name} still says "${g}"`);
+  const kept = { 'README.md': ['No rule of the protocol says so', 'less than two seconds', 'does not wait for them to be final', 'checks neither the network nor the validator',
+    'When a new reading fails, the page drops the picked pause', 'which is a model', 'Node 22 or later', 'from the moment the script returns', 'does not check that the node is in sync',
+    'more than 20 rounds before the end', 'the only warning', 'either set of stakes', 'the earliest round in which the next epoch can start', 'end earlier'],
+  'index.html': ['from the moment the script returns', 'does not check that', '0.25 seconds', 'the earliest round in which the next epoch can start', 'end earlier'] };
+  for (const [name, list] of Object.entries(kept)) for (const k of list) assert.ok(texts[name].includes(k), `${name} lacks "${k}"`);
+});
