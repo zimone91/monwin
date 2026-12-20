@@ -43,3 +43,14 @@ test('the README names exactly the servers that the page calls', () => {
   const text = readFileSync(new URL('../README.md', import.meta.url), 'utf8').match(/connect-src`:\n\n```text\n([^`]+)```/)[1].trim().split('\n');
   assert.deepEqual(text, ["'self'", ...Object.values(NETWORKS).flatMap((n) => n.rpc)]);            // 'self' is for the list of names
 });
+test('the README and the page promise nothing that the code does not keep (review of c98b498)', () => {
+  const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8'), readme = read('README.md'), page = read('index.html');
+  for (const [name, text] of [['README.md', readme], ['index.html', page]]) {
+    for (const gone of ['even by one wei', 'does not tell the round', 'does not leave the page']) assert.ok(!text.includes(gone), `${name} still says "${gone}"`);
+    for (const kept of ['as long as the data from the public RPC is right', 'python3 -m http.server --bind 127.0.0.1']) assert.ok(text.includes(kept), `${name} lacks "${kept}"`);
+  }
+  for (const kept of ['slotNumber', 'suspiciously small', 'only by comparing the two endpoints', 'puts the sound to sleep']) assert.ok(readme.includes(kept), `README.md lacks "${kept}"`);
+  // one NEED everywhere: the script, the page and the command in the README
+  const need = [read('wait-for-pause.sh').match(/NEED=\$\{NEED:-(\d+)\}/)?.[1], read('page.js').match(/const NEED = (\d+);/)?.[1], readme.match(/\nNEED=(\d+) bash wait-for-pause\.sh/)?.[1]];
+  assert.deepEqual(need, ['160', '160', '160']);
+});

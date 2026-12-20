@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MONwin: when to restart a Monad validator</title>
-<meta name="description" content="When to restart a Monad validator: type its ID and see the pauses between its blocks. A restart that fits into a pause costs no block.">
+<meta name="description" content="When to restart a Monad validator: type its ID and see the pauses between its blocks. A restart that fits into a pause costs no block, as long as the data from the public RPC is right.">
 <link rel="stylesheet" href="page.css">
 </head>
 <body class="rw-page">
@@ -13,7 +13,7 @@
     <h1>MONwin</h1>
     <p>When to restart a Monad validator</p>
   </hgroup>
-  <p class="rw-lead">Type the ID of a validator and see the pauses between its blocks. A restart that fits into a pause costs no block.</p>
+  <p class="rw-lead">Type the ID of a validator and see the pauses between its blocks. A restart that fits into a pause costs no block, as long as the data from the public RPC is right.</p>
 
   <form id="rw-form" class="rw-form">
     <label>Validator ID <input id="rw-id" inputmode="numeric" pattern="[0-9]+" required autocomplete="off" placeholder="109"></label>
@@ -44,7 +44,7 @@
 
   <details>
     <summary>Let your node wait for the pause</summary>
-    <p>The times above are a forecast, and the sound is for you. A small script on the node reads the exact round and returns when the pause starts.</p>
+    <p>The times above are a forecast, and the sound is a hint for you. A small script on the node is what decides: it reads the exact round and returns when the pause starts.</p>
     <ol>
       <li>Copy <a href="wait-for-pause.sh" download>wait-for-pause.sh</a> to the node. Read it first: it is short, and you will run it as root.</li>
       <li>Open tmux on the node. The wait can take an hour, and a lost connection would end it.</li>
@@ -53,8 +53,8 @@
     <pre id="rw-code">Type your validator ID above, then the pauses stand here.</pre>
     <button id="rw-copy" class="rw-plain" type="button" hidden>Copy</button>
     <p>Leave out <code>monad-rpc</code> if your node does not run it.</p>
-    <p><code>NEED</code> is how many seconds your node needs from the stop until it is in sync again. A plain restart of ours took 77 seconds, so 160 leaves room. Measure your own node, and give more for an upgrade, a reboot or a long sync. The script skips a pause that leaves less than <code>NEED</code> after its start.</p>
-    <p><strong>What stands after <code>&amp;&amp;</code> runs by itself when the pause starts,</strong> maybe when you are away. So it has to bring the node back without you.</p>
+    <p><code>NEED</code> is how many seconds your node needs from the stop until it is in sync again. A plain restart of ours took 77 seconds, so 160 leaves room. An upgrade, a reboot or a long sync takes longer: measure it on your own node and set <code>NEED</code> to that. The script skips a pause that leaves less than <code>NEED</code> after its start.</p>
+    <p><strong>What stands after <code>&amp;&amp;</code> runs by itself when the pause starts,</strong> maybe when you are away. So it has to bring the node back and check that it is in sync, without you. A failed upgrade can leave the node stopped: try the way back on testnet first.</p>
     <p>For an upgrade, write a script that stops the node, installs the new version and starts it again. Try it on testnet and put it in place of the restart:</p>
     <pre>NEED=300 bash wait-for-pause.sh "$PAUSES" &amp;&amp; bash my-upgrade.sh</pre>
     <p>The script reads the round from the log of <code>monad-ledger-tail</code>, so that service has to run.</p>
@@ -63,7 +63,7 @@
   <details>
     <summary>Run this page on your own computer</summary>
     <p id="rw-source" hidden>The code is open, under the MIT license: <a></a>.</p>
-    <p>Download the files, run <code>python3 -m http.server</code> in their folder and open <code>http://localhost:8000</code>. In the terminal, <code>python3 pauses.py 109</code> prints the same list, and <code>python3 validators.py</code> fetches the names for the page.</p>
+    <p>Download the files, run <code>python3 -m http.server --bind 127.0.0.1</code> in their folder and open <code>http://localhost:8000</code>. In the terminal, <code>python3 pauses.py 109</code> prints the same list, and <code>python3 validators.py</code> fetches the names for the page.</p>
   </details>
 
   <details>
@@ -72,7 +72,7 @@
     <p>The schedule is known to the end of the epoch. The next one appears about 25 minutes before it starts. Pauses get rarer with more stake: at 0.3 % a pause of four minutes comes about 80 times a day, at 1 % about once a day, at 2 % hardly ever.</p>
   </details>
 
-  <footer>Made by <a href="https://zim.one">zim.one</a>, validator 109. Not an official tool of the Monad Foundation. The pauses are computed in your browser from the public RPC. Names and versions come from the <a href="https://docs.monad.xyz/node-ops/announcements#validator-monitoring-by-mf">public list of the Foundation</a>. Your validator ID does not leave the page.</footer>
+  <footer>Made by <a href="https://zim.one">zim.one</a>, validator 109. Not an official tool of the Monad Foundation. The pauses are computed in your browser from the public RPC. Names and versions come from the <a href="https://docs.monad.xyz/node-ops/announcements#validator-monitoring-by-mf">public list of the Foundation</a>. The page sends no request with your validator ID in it; the ID stays in the address of this page, after #, and in the history of your browser.</footer>
 </main>
 <script type="module" src="page.js"></script>
 </body>

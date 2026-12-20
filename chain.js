@@ -173,15 +173,15 @@ export class Chain {
     });
     const join = (a, c) => (a.every((x, i) => x.t === c[i].t && x.author === c[i].author && (x.slot === null || c[i].slot === null || x.slot === c[i].slot))
       ? a.map((x, i) => ({ ...x, slot: x.slot ?? c[i].slot })) : null);
-    const out = one ? await this.one(0, calls, read) : await this.both(calls, read, `blocks ${from}–${to}`, join);
-    for (let i = 1; i < out.length; i++) if (out[i].t < out[i - 1].t) throw new Error(`The times of blocks ${from}–${to} from the RPC go back. MONwin gives no pauses from it.`);
+    const out = one ? await this.one(0, calls, read) : await this.both(calls, read, `blocks ${from}-${to}`, join);
+    for (let i = 1; i < out.length; i++) if (out[i].t < out[i - 1].t) throw new Error(`The times of blocks ${from}-${to} from the RPC go back. MONwin gives no pauses from it.`);
     return out;
   }
 }
 
 /** Throws unless every block has its round, the rounds grow, and the author of each block leads its round by fits(round, author). */
 function check(blocks, fits) {
-  const where = `blocks ${blocks[0].b}–${blocks.at(-1).b}`;
+  const where = `blocks ${blocks[0].b}-${blocks.at(-1).b}`;
   for (const [i, x] of blocks.entries()) {
     if (x.slot === null) throw new Error(`The public RPC gives no round (slotNumber) for block ${x.b}. Try again in a minute.`);
     if (x.slot < x.b || (i && x.slot <= blocks[i - 1].slot)) throw new Error(`The rounds of ${where} from the RPC cannot be right. MONwin gives no pauses from them.`);
@@ -249,7 +249,7 @@ export async function findPauses(network, id, say = () => {}) {
     if (win.every((x) => x.slot !== null)) { check(win, (r, who) => now.leader(r) === who); starts = [win[border - w].slot + START_DELAY]; }
     else {                                       // the next epoch has not begun at H, so the round of the last block is at most 4999 rounds back
       starts = roundsFromAuthors(win.map((x) => x.author), now, round - (START_DELAY - 1) + (last - border), round - (H - last), border - w).map((r) => r + START_DELAY);
-      if (!starts.length) throw new Error(`The authors of blocks ${w}–${last} do not fit the schedule from the validators that the RPC gives. MONwin gives no pauses from it. Try again in a few minutes.`);
+      if (!starts.length) throw new Error(`The authors of blocks ${w}-${last} do not fit the schedule from the validators that the RPC gives. MONwin gives no pauses from it. Try again in a few minutes.`);
     }
   } else starts = [round + (border - H) + START_DELAY];                    // the earliest it can begin; until then this schedule holds
   if (starts[0] <= round) throw new Error(`The end of epoch ${epoch} that the RPC gives does not fit the current round. MONwin gives no pauses from it.`);
