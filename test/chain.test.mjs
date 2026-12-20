@@ -162,18 +162,23 @@ test('1.2 the epoch, the lists and the stakes are read at block H of the answer,
     for (const i of [0, 1]) assert.deepEqual(await rpc.tags(i), ['0x' + out.js.head.toString(16)], `server ${i + 1}`);
   }));
 
+/** the most calls that server i got in any one second from one of the programs (Python says "monwin", the fetch of Node something else) */
+const most = async (rpc, i, who) => {
+  const t = (await rpc.times(i)).filter((x) => (x[2] === 'monwin') === (who === 'Python'));
+  return Math.max(0, ...t.map(([s]) => t.filter(([u]) => u >= s && u < s + 1).reduce((n, x) => n + x[1], 0)));
+};
 test('К no more than 15 calls to one server in any second, also from two readings at once', () =>
   scene(PLAIN, async (rpc) => {
     const [a, b] = await Promise.all([js(rpc, 109, { rate: 15, twice: true }), python({ net: 'mainnet', id: 109, rpc: rpc.urls, by: rpc.by, rate: 15 })]);
     assert.ok(a.inSet && b.inSet, JSON.stringify([a.error, b.error]));
-    for (const i of [0, 1]) {
-      const all = await rpc.times(i);
-      for (const who of ['JS', 'Python']) {                          // Python says "monwin", the fetch of Node something else
-        const t = all.filter((x) => (x[2] === 'monwin') === (who === 'Python'));
-        const worst = Math.max(0, ...t.map(([s]) => t.filter(([u]) => u >= s && u < s + 1).reduce((n, x) => n + x[1], 0)));
-        assert.ok(worst <= 15, `server ${i + 1}, ${who}: ${worst} calls in one second`);
-      }
-    }
+    for (const i of [0, 1]) for (const who of ['JS', 'Python']) { const n = await most(rpc, i, who); assert.ok(n <= 15, `server ${i + 1}, ${who}: ${n} calls in one second`); }
+  }));
+
+test('К a rate below the size of a request, 3 a second: both programs end with the true answer and keep to it', () =>
+  scene(PLAIN, async (rpc) => {
+    const [a, b] = await Promise.all([js(rpc, 109, { rate: 3 }), python({ net: 'mainnet', id: 109, rpc: rpc.urls, by: rpc.by, rate: 3 })]);
+    await holds(rpc, 109, { js: a, py: b });
+    for (const i of [0, 1]) for (const who of ['JS', 'Python']) { const n = await most(rpc, i, who); assert.ok(n <= 3, `server ${i + 1}, ${who}: ${n} calls in one second`); }
   }));
 
 test('И servers that send one byte a second do not hold the reading up', () =>

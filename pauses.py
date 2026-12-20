@@ -25,6 +25,7 @@ BATCH, PAGES = 10, 10                                # calls in one request (two
 BACK = (1000, 400, 150)                              # blocks back for the length of a round: most servers give rounds only for the newest ~1000 blocks
 M32, M64 = (1 << 32) - 1, (1 << 64) - 1
 TIMEOUT, MOST = 15, 4_000_000                        # seconds for a whole answer of a server, and its bytes at most
+WINDOW = 1.1                                         # seconds over which `rate` calls are counted: a second and 100 ms for the way to the server
 CLEAR, ROWS = 4, 12                                  # rounds after our last block when a pause has begun, as in wait-for-pause.sh; pauses in the list
 
 class Refused(Exception):
@@ -100,10 +101,10 @@ class Server:
     def __init__(self, url, by, rate):
         self.url, self.by, self.host, self.rate, self.sent, self.misses, self.out = url, by, urllib.parse.urlsplit(url).netloc, rate, [], 0, False
     def post(self, calls):
-        while True:                                  # no more than `rate` calls in any second, counted when they are sent
-            now = time.monotonic(); self.sent = [x for x in self.sent if x > now - 1]
+        while True:                                  # no more than `rate` calls in any WINDOW seconds, counted when they are sent (see chain.js)
+            now = time.monotonic(); self.sent = [x for x in self.sent if x > now - WINDOW]
             if len(self.sent) + len(calls) <= self.rate: self.sent += [now] * len(calls); break
-            time.sleep(self.sent[len(self.sent) + len(calls) - self.rate - 1] + 1 - now + 0.001)
+            time.sleep(self.sent[len(self.sent) + len(calls) - self.rate - 1] + WINDOW - now + 0.001)
         body = json.dumps([{"jsonrpc": "2.0", "id": i, "method": m, "params": p} for i, (m, p) in enumerate(calls)]).encode()
         try:
             end, raw = time.monotonic() + TIMEOUT, b""     # the whole answer in time: a server that sends one byte at a time does not hold it up
@@ -131,7 +132,9 @@ class Server:
             if e is not None or got[i].get("result") is None: raise ValueError("gives an error: %s" % str(e.get("message", "no result") if isinstance(e, dict) else "no result")[:100])
             res.append(got[i]["result"])
         return res
-    def ask(self, calls): return [x for i in range(0, len(calls), BATCH) for x in self.post(calls[i:i + BATCH])]
+    def ask(self, calls):
+        n = min(BATCH, self.rate)                    # never more calls in one request than the rate allows in a second (a whole number from 1)
+        return [x for i in range(0, len(calls), n) for x in self.post(calls[i:i + n])]
 
 class Chain:
     """Two servers that answer the same questions about the same block. One that fails, lags or answers nonsense gives its place to another."""
