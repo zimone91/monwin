@@ -121,3 +121,13 @@ test('6.2 a new reading of the chain that moves the picked pause: its sound goes
     assert.match(p.$('state').textContent, /moved the pause you picked/); assert.equal(picked(p), 0); assert.deepEqual(errors.map(String), []);
   } finally { globalThis.AudioContext = before; process.off('unhandledRejection', seen); p.rpc.stop(); other.stop(); }
 });
+
+test('8.2 the version from the list of the Foundation is shown only while the list is fresh, also on a page that stays open', async () => {
+  const p = await page(PLAIN), real = globalThis.fetch, at = 1798069800 - 1790;     // 1790 s before the time of the block that the page reads: just fresh
+  globalThis.fetch = (url, o) => (String(url).endsWith('validators-mainnet.json') ? Promise.resolve(new Response(JSON.stringify({ at, expected: '0.17.1', validators: { 109: ['Example node', true] } }))) : real(url, o));
+  try {
+    await p.ask(109); assert.match(p.$('facts').textContent, /Runs 0\.17\.1/);
+    document.hidden = true; p.jump(20); p.tick();                      // a tab in the background: no new reading, no pause begins, but the list grows old
+    assert.doesNotMatch(p.$('facts').textContent, /Runs 0\.17\.1/, 'a list of half an hour ago still speaks for the node');
+  } finally { globalThis.fetch = real; p.rpc.stop(); }
+});

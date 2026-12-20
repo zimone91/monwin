@@ -1,5 +1,5 @@
 """python3 -m unittest discover test      The list of names: what gets into it, what does not, and that a bad answer changes nothing."""
-import contextlib, io, json, os, sys, tempfile, unittest
+import contextlib, io, json, os, sys, tempfile, threading, unittest
 from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import validators as v
@@ -35,6 +35,8 @@ class List(unittest.TestCase):
         for want, r in [(True, row(1)), (False, row(1, status="amber", codes=["wrong_version"])), (False, row(1, status="red", codes=["no_info", "wrong_version"])),
                         (True, row(1, status="red", codes=["no_info"])), (None, row(1, status="red", codes=["no_metrics"], metrics=False)),
                         (None, row(1, metrics=False)), (None, row(1, status="amber", codes=["something_new"])), (None, row(1, status="amber")),
+                        (None, row(1, status="green", codes=["something_new"])), (None, row(1, status="green", codes=["no_info", "something_new"])),
+                        (True, row(1, status="green", codes=["no_info"])),
                         (None, {"id": 1, "name": "x"}), (None, {"id": 1, "name": "x", "metrics": None, "compliance": None})]:
             self.assertIs(v.current(r), want, r)
 
@@ -42,13 +44,48 @@ class List(unittest.TestCase):
         for text, want in [("zim.one", "zim.one"), ("  two \n\t lines  ", "two lines"), (KEY, ""), ("0x" + "AB" * 20, ""), ("", ""), (None, ""), (7, ""),
                            ("a‮b⁦c​\u0000d﻿", "abcd"), ("<img src=x onerror=alert(1)>", "<img src=x onerror=alert(1)>"), ("ㅤ⠀", ""),
                            ("Example 🦏", "Example 🦏"), ("Node ❤️ by X", "Node ❤️ by X"), ("Z" + "̵" * 30 + "o", "Z̵̵o"), ("Café", "Café"),
-                           ("x" * 40, "x" * 40), ("x" * 41, "x" * 39 + "…"), ("deadbeef", "deadbeef")]:
+                           ("x" * 40, "x" * 40), ("x" * 41, "x" * 39 + "…"), ("deadbeef", "deadbeef"),
+                           ("192.0.2.11:9000 (Host City)", ""), ("node at 192.0.2.11", ""), ("node.example.com:8000", ""), ("2001:db8::1", ""),
+                           ("[2001:db8::7]:30303", ""), ("::1", ""), ("Node 2.0", "Node 2.0"), ("v0.17.1", "v0.17.1"), ("12:30 club", "12:30 club")]:
             self.assertEqual(v.clean(text), want, ascii(text))
 
     def test_strange_answers(self):
-        bad = [source("testnet"), source(expected_version="<b>1</b>"), source(generated_at_ts="1797480306"), source(rows=[row(1)]), {"network": "mainnet"}, [], {}]
+        bad = [source("testnet"), source(expected_version="<b>1</b>"), source(expected_version="192.0.2.7"), source(expected_version="0.17"), source(expected_version=17),
+               source(generated_at_ts="1797480306"), source(generated_at_ts=0), source(generated_at_ts=4102444800), source(generated_at_ts=True),
+               source(rows=[row(1)]), source(rows=[row(i) for i in range(1, 151)] + ["x"]), {"network": "mainnet"}, {"network": "mainnet", "validators": {}}, [], {}, None]
         for data in bad:
-            with self.assertRaises(Exception, msg=str(data)[:80]): v.cut(data, "mainnet")
+            with self.assertRaises(ValueError, msg=str(data)[:80]): v.cut(data, "mainnet")
+        for version in ("0.17.1", "0.17.1-rc.2", "1.0.0+build.7"): self.assertEqual(v.cut(source(expected_version=version), "mainnet")["expected"], version)
+
+    def test_two_writers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path, errors = os.path.join(folder, "validators-mainnet.json"), []
+            datas = [{"at": 1797480306, "expected": "0.17.1", "validators": {i: ["Node %d %s" % (i, "x" * k), True] for i in range(1, 300)}} for k in range(8)]
+            def go(data):
+                try:
+                    for _ in range(30): v.write(path, data)
+                except Exception as e: errors.append(e)
+            runs = [threading.Thread(target=go, args=(d,)) for d in datas]
+            for x in runs: x.start()
+            for x in runs: x.join()
+            self.assertEqual(errors, []); self.assertIn(json.loads(read(path)), [json.loads(json.dumps(d)) for d in datas])
+            self.assertEqual(os.listdir(folder), ["validators-mainnet.json"])
+
+    def test_two_runs_at_once(self):
+        def opened(request, timeout): return contextlib.nullcontext(io.BytesIO(json.dumps(source("testnet" if "testnet" in request.full_url else "mainnet")).encode()))
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(v.urllib.request, "urlopen", opened), contextlib.redirect_stderr(io.StringIO()):
+            codes = []; runs = [threading.Thread(target=lambda: codes.append(v.main(folder))) for _ in range(4)]
+            for x in runs: x.start()
+            for x in runs: x.join()
+            self.assertEqual(codes, [0, 0, 0, 0]); self.assertEqual(sorted(os.listdir(folder)), ["validators-mainnet.json", "validators-testnet.json"])
+            for n in ("mainnet", "testnet"): self.assertEqual(json.loads(read(os.path.join(folder, "validators-%s.json" % n)))["at"], 1797480306)
+
+    def test_older_list_stays(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "validators-mainnet.json"); v.write(path, v.cut(source(), "mainnet")); before = read(path)
+            with self.assertRaises(ValueError): v.write(path, v.cut(source(generated_at_ts=1797480306 - 600), "mainnet"))
+            self.assertEqual(read(path), before)
+            v.write(path, v.cut(source(generated_at_ts=1797480306 + 300), "mainnet")); self.assertEqual(json.loads(read(path))["at"], 1797480306 + 300)
 
     def test_old_file_stays(self):
         def run(answers):

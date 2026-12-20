@@ -126,7 +126,7 @@ function tick() {
   if (picked && sound.ctx.state !== 'running') sound.ctx.resume();
   for (const tr of $('rows').children) { const left = until(Number(tr.dataset.from) + CLEAR); if (left <= 0) return draw(); tr.children[2].textContent = span(left); }
   for (const b of $('strip').querySelectorAll('button')) place(b);
-  card(); tip();
+  card(); tip(); who();                                              // the version is shown only while the list is fresh
 }
 
 // ---- the sound for one pause
