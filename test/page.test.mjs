@@ -650,3 +650,20 @@ test('r4 2.10в a stake of 1 wei in the running set: its share is of this epoch,
     assert.match(known, /^Epoch 2629: one round in /, known); assert.doesNotMatch(known + p.$('facts').textContent, /Infinity|NaN/, known);
   } finally { p.rpc.stop(); }
 });
+
+// ---- 2.10 (b) of the fourth review: the age of the list of versions
+const versions = (at) => { const real = globalThis.fetch; globalThis.fetch = (url, o) => (String(url).endsWith('validators-mainnet.json') ? Promise.resolve(new Response(JSON.stringify({ at: at(), expected: '0.17.1', validators: { 109: ['Example node', true] } }))) : real(url, o)); return () => { globalThis.fetch = real; }; };
+test('r4 2.10б a clock of this computer 456 s behind the blocks: no version is shown, whatever age the list seems to have', async () => {
+  const p = await page(PLAIN), back = versions(() => p.start - 10 - 1790);  // 1790 s old by the blocks, 1334 s by this clock
+  try {
+    p.jump(-456); await p.ask(109); assert.doesNotMatch(p.$('facts').textContent, /Runs 0\.17\.1/, p.$('facts').textContent);
+  } finally { back(); p.rpc.stop(); }
+});
+test('r4 2.10б a new reading of the same block does not make the list of versions younger than it was', async () => {
+  const p = await page(PLAIN), back = versions(() => p.start - 10 - 1750);  // the clock 200 s behind: the blocks say how old the list is
+  try {
+    p.jump(-200); await p.ask(109); assert.match(p.$('facts').textContent, /Runs 0\.17\.1/, 'a list 1750 s old');
+    p.jump(100); p.tick(); assert.doesNotMatch(p.$('facts').textContent, /Runs 0\.17\.1/, 'a list 1850 s old');
+    await p.ask(109); assert.doesNotMatch(p.$('facts').textContent, /Runs 0\.17\.1/, 'the same block, read again 100 s later, made the list 1750 s old again');
+  } finally { back(); p.rpc.stop(); }
+});

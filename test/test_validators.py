@@ -47,12 +47,14 @@ class List(unittest.TestCase):
                            ("x" * 40, "x" * 40), ("x" * 41, "x" * 39 + "…"), ("deadbeef", "deadbeef"),
                            ("192.0.2.11:9000 (Host City)", ""), ("node at 192.0.2.11", ""), ("node.example.com:8000", ""), ("2001:db8::1", ""),
                            ("[2001:db8::7]:30303", ""), ("::1", ""), ("Node 2.0", "Node 2.0"), ("v0.17.1", "v0.17.1"), ("12:30 club", "12:30 club"),
-                           ("Node 192.0.2.11.", ""), ("host:8000", ""), ("node.example.com.:8000", ""), ("Node:1", "Node:1"), ("192.0.2.4.5", "192.0.2.4.5")]:   # Н
+                           ("Node 192.0.2.11.", ""), ("host:8000", ""), ("node.example.com.:8000", ""),
+                           ("Node:1", ""), ("192.0.2.4.5", ""), ("Node.192.0.2.11", ""), ("foo.example.org:9", ""), ("v1.192.0.2.11-x", "")]:   # Н, and 2.10 (a) of the fourth review
             self.assertEqual(v.clean(text), want, ascii(text))
 
     def test_strange_answers(self):
         bad = [source("testnet"), source(expected_version="<b>1</b>"), source(expected_version="192.0.2.7"), source(expected_version="0.17"), source(expected_version=17),
                source(expected_version="0.17.1-192.0.2.7"),                                                          # Н: an address after the version
+               source(expected_version="0.17.1-rc.192.0.2.7"), source(expected_version="0.17.1+ip.192.0.2.7"),         # 2.10 (a): an address in a suffix
                source(generated_at_ts="1797480306"), source(generated_at_ts=0), source(generated_at_ts=4102444800), source(generated_at_ts=True),
                source(rows=[row(1)]), source(rows=[row(i) for i in range(1, 151)] + ["x"]), {"network": "mainnet"}, {"network": "mainnet", "validators": {}}, [], {}, None]
         for data in bad:
@@ -177,6 +179,7 @@ class List(unittest.TestCase):
             self.assertIsNone(v.current({**ok, "compliance": {"status": "green", "reasons": reasons}}), reasons)
         for status in (["green"], 1, True):
             self.assertIsNone(v.current({**ok, "compliance": {"status": status, "reasons": []}}), status)
+            self.assertIsNone(v.current({**ok, "compliance": {"status": status, "reasons": [{"code": "no_info"}]}}), status)   # 1.1, finding 11 of the fourth review
         for has in ("true", 1, {}):
             self.assertIsNone(v.current({**ok, "metrics": {"has_metrics": has}}), has)
         self.assertIsNone(v.current({**ok, "metrics": []})); self.assertIsNone(v.current({**ok, "compliance": []}))

@@ -14,6 +14,8 @@ let asked = null, shown = null, at = 0, tried = 0, run = 0, timer = 0, longest =
 let picked = null, alarm = null, sound = null, tipped = null, beats = 0, picks = 0;           // run and picks count the loads and the picks: only the last one counts
 let tune = null;                                                      // the two beeps that say a pick took: they go with the pick
 let book = null;                                                      // names and versions of all validators, written by validators.py
+let aged = null;                                                      // { at, age }: the greatest age that this list of names has had
+const DRIFT = 300;                                                    // seconds: a list ahead of the clock by less still counts; two clocks further apart show no version
 let copied = 0;                                                       // the timer that puts "Copy" back on the button
 let asking = null;                                                    // the AbortController of the reading on its way, to call it off
 const FAILED = 'The last new reading of the chain failed, so there is no command until a reading succeeds.';
@@ -56,11 +58,15 @@ const entry = (id) => { const e = book?.validators?.[id]; return Array.isArray(e
 // ---- drawing
 function who() {                                                      // a name is text from a stranger: textContent, nothing else
   const [name, current] = entry(asked.id), share = shown.share * 100, stake = new Intl.NumberFormat('en', { notation: 'compact', maximumSignificantDigits: 3 }).format(shown.stake);
-  // by the blocks and by this computer, whichever says older: a stuck chain or a wrong clock alone does not make a list look new
-  const age = Math.max(shown.headTime + now() - shown.seenAt, now()) - book?.at;
+  // by the blocks and by this computer, whichever says older: a stuck chain or a wrong clock alone does not make a list look new, and a
+  // new reading of the same block does not make it younger than it was. Where the two clocks are DRIFT apart, neither is believed.
+  const byBlocks = shown.headTime + now() - shown.seenAt, sure = Math.abs(byBlocks - now()) < DRIFT;
+  let age = Math.max(byBlocks, now()) - book?.at;
+  if (aged && aged.at === book?.at) age = Math.max(age, aged.age);
+  aged = book ? { at: book.at, age } : null;
   $('name').textContent = name || `Validator ${asked.id}`;
   $('facts').textContent = `${name ? `Validator ${asked.id}. ` : ''}Stake ${stake} MON, ${share < 0.01 ? 'under 0.01' : share.toFixed(2)} % of the total. Commission ${Number((shown.commission * 100).toFixed(2))} %.`
-    + (typeof current === 'boolean' && age > -300 && age < OLD ? ` ${current ? 'Runs' : 'Not on'} ${book.expected}, the version the Foundation expects (seen at ${utc(book.at)} UTC).` : '');
+    + (typeof current === 'boolean' && sure && age > -DRIFT && age < OLD ? ` ${current ? 'Runs' : 'Not on'} ${book.expected}, the version the Foundation expects (seen at ${utc(book.at)} UTC).` : '');
 }
 
 function absent({ net, id }, epoch) {                                   // the signs around the name keep one written from right to left in its place
