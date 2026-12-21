@@ -18,9 +18,15 @@ its time}), flaky_slots ({block: n}: no slotNumber in the first n answers about 
 huge ({bytes, char, header, status}: every answer is that many bytes, the right results with a field filled up with char, "x" by
 default; header: with Content-Length; status: 200 by default; an answer that the client breaks off counts in cut of /hits), garble
 ("digit" or "letter": its answer of Multicall has one hex digit more, or a last character that is no hex digit), fail_headers (an HTTP
-status for every request that asks for the header of a block by its number), bad_authors ({block: id}
-it names as the author), fail_authors (an HTTP status for every request that asks for an author). Default: two good servers. A trap
-server is not given to the programs.
+status for every request that asks for the header of a block by its number), fail_block ({block: n}: its first n requests that ask
+for that block by its number answer HTTP 500), bad_authors ({block: id}
+it names as the author), fail_authors (an HTTP status for every request that asks for an author), latest_shift and latest_slot (seconds
+and rounds added to its newest block only where it is asked for as "latest"), stale_by_number ([seconds, rounds] taken from its newest
+block where it is asked for by its number: an older version of it), old_latest (n: its first n answers for "latest" give an older version
+of its newest block, a second earlier and a round lower), new_by_number (n: its first n answers for its newest block asked for by its
+number give a newer version, a second later and a round higher), climb ([k, d]: the first time a server is asked for its newest block by
+its number, the chain grows by k blocks with only d rounds more, once for all servers). Default: two good servers. A trap server is not
+given to the programs.
 
 GET /offsets?o= sets the offsets anew: the chain then gives other rounds for blocks read before, as a server that changes its mind would.
 GET /truth?id=&a=&b= on any port gives the own rounds in [a, b) of the true chain, GET /either?id=&a=&b= those that are own by the set of
@@ -47,6 +53,13 @@ EPOCH, TIP, PACE = SC["epoch"], SC["tip"], SC.get("round_seconds", 0.3)
 SEG = sorted(SC["offsets"]); BORDER = EPOCH * 50000 - 1
 def round_of(b): return b + SEG[bisect.bisect_right([s[0] for s in SEG], b) - 1][1]
 def time_of(b): return 1797600000 + int(round_of(b) * PACE) - 39000000   # seconds, as in the header of block b
+CLIMB, CLIMBED = threading.Lock(), []
+def climb(k, d):
+    """the chain grows by k blocks at once, with only d rounds more: one time only, for all servers"""
+    global TIP
+    with CLIMB:
+        if CLIMBED: return
+        CLIMBED.append(1); SEG.append([TIP + 1, round_of(TIP) - TIP + d - k]); SEG.sort(); TIP += k
 START = round_of(BORDER) + 5000                               # the first round of the next epoch
 def known(b): return b >= BORDER                                # the stakes of the next epoch are fixed from this block on
 def true_leader(r): return (NEXT if r >= START and TIP > BORDER else NOW).leader(r)
@@ -92,6 +105,7 @@ class Server:
         if m == "eth_getBlockByNumber":
             b = self.block(p[0])
             if b is None: return None
+            if p[0] != "latest" and b == self.height() and self.c.get("climb"): climb(*self.c["climb"])     # the answer for b stays as it was
             out = {"number": hex(b), "timestamp": hex(time_of(b) + self.c.get("time_shift", 0) + int(self.c.get("bad_times", {}).get(str(b), 0)))}
             reach = self.c.get("slots", 1500)
             if reach is None or b >= self.height() - reach: out["slotNumber"] = hex(round_of(b))
@@ -103,6 +117,19 @@ class Server:
             if flaky:
                 with self.lock: n = self.flaky.get(b, 0); self.flaky[b] = n + 1
                 if n < flaky: out.pop("slotNumber", None)
+            if p[0] == "latest" and self.c.get("old_latest"):
+                with self.lock: n = self.flaky.get("latest", 0); self.flaky["latest"] = n + 1
+                if n < self.c["old_latest"]:
+                    out["timestamp"] = hex(int(out["timestamp"], 16) - 1)
+                    if "slotNumber" in out: out["slotNumber"] = hex(int(out["slotNumber"], 16) - 1)
+            if p[0] != "latest" and b == self.height() and self.c.get("new_by_number"):
+                with self.lock: n = self.flaky.get("by_number", 0); self.flaky["by_number"] = n + 1
+                if n < self.c["new_by_number"]:
+                    out["timestamp"] = hex(int(out["timestamp"], 16) + 1)
+                    if "slotNumber" in out: out["slotNumber"] = hex(int(out["slotNumber"], 16) + 1)
+            shift, more = (self.c.get("latest_shift", 0), self.c.get("latest_slot", 0)) if p[0] == "latest" else (-self.c.get("stale_by_number", [0, 0])[0], -self.c.get("stale_by_number", [0, 0])[1]) if b == self.height() else (0, 0)
+            out["timestamp"] = hex(int(out["timestamp"], 16) + shift)
+            if "slotNumber" in out and more: out["slotNumber"] = hex(int(out["slotNumber"], 16) + more)
             return out
         if m == "eth_call": return self.call(p)
         raise ValueError(m)
@@ -142,6 +169,11 @@ def handler(srv):
                 return self.reply({"error": "down"}, srv.c["fail_authors"])
             if srv.c.get("fail_headers") and any(q.get("method") == "eth_getBlockByNumber" and q.get("params", ["latest"])[0] != "latest" for q in qs):
                 return self.reply({"error": "down"}, srv.c["fail_headers"])
+            asked = {int(q["params"][0], 16) for q in qs if q.get("method") == "eth_getBlockByNumber" and (q.get("params") or ["latest"])[0] != "latest"}
+            for b, n in srv.c.get("fail_block", {}).items():
+                if int(b) in asked:
+                    with srv.lock: k = srv.flaky.get(("fail", b), 0); srv.flaky[("fail", b)] = k + 1
+                    if k < n: return self.reply({"error": "down"}, 500)
             out = []
             for q in qs:
                 try: out.append({"jsonrpc": "2.0", "id": q["id"], "result": srv.answer(q)})

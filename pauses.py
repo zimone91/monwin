@@ -207,20 +207,24 @@ class Chain:
     def read(self, data, block): return ("eth_call", [{"to": STAKING, "data": data}, hex(block)])
 
     def height(self):
-        """the newest block, as the slower of the two servers has it, and when it was seen; as height() in chain.js: one further behind the
-        other than LAG blocks or SKEW seconds gives its place, and a higher block with an earlier time, or one block with two times, is refused"""
+        """the newest block, as the slower of the two servers has it, and what each server says of its own newest block: (latest, low, high,
+        seen_at, seen_mono), low and high as (block, time, round or None), as height() in chain.js. A higher block with an earlier time, or
+        one block with two times or two rounds, is refused; one further behind the other than LAG blocks or SKEW seconds gives its place"""
         def newest(x):
             h = x[0]
             if not isinstance(h, dict): raise ValueError("gives no newest block")
             b, t = num(h.get("number"), "a block number"), num(h.get("timestamp"), "a time")
             if not TIMES[0] <= t <= TIMES[1]: raise ValueError("gives a time of block %d that cannot be right" % b)
-            return b, t
+            return b, t, None if h.get("slotNumber") is None else num(h.get("slotNumber"), "a round")
         while True:
             get = lambda i: self.one(i, [("eth_getBlockByNumber", ["latest", False])], newest)
-            with ThreadPoolExecutor(2) as ex: (a, ta), (c, tc) = ex.map(get, (0, 1))
-            if (c - a) * (tc - ta) < 0 or (a == c and ta != tc): raise self.differ("the times of their newest blocks")
-            if abs(a - c) <= LAG and abs(ta - tc) <= SKEW: return min(a, c), time.time(), time.monotonic()
-            with self.lock: self.drop(0 if a < c else 1, "is %d blocks behind" % abs(a - c) if abs(a - c) > LAG else "is %d s behind" % abs(ta - tc))
+            with ThreadPoolExecutor(2) as ex: x, y = ex.map(get, (0, 1))
+            seen_at, seen_mono = time.time(), time.monotonic()
+            if (y[0] - x[0]) * (y[1] - x[1]) < 0 or (x[0] == y[0] and x[1] != y[1]): raise self.differ("the times of their newest blocks")
+            if x[0] == y[0] and None not in (x[2], y[2]) and x[2] != y[2]: raise self.differ("the rounds of their newest blocks")
+            lo = 0 if x[0] <= y[0] else 1; low, high = (x, y)[lo], (x, y)[1 - lo]
+            if high[0] - low[0] <= LAG and abs(high[1] - low[1]) <= SKEW: return low[0], low, high, seen_at, seen_mono
+            with self.lock: self.drop(lo, "is %d blocks behind" % (high[0] - low[0]) if high[0] - low[0] > LAG else "is %d s behind" % abs(high[1] - low[1]))
     def epoch(self, H):
         """(epoch, next_known) at block H: next_known from the last block of an epoch on, when the stakes of the next one are fixed"""
         def read(x):
@@ -340,12 +344,38 @@ def check(blocks, fits):
         if slot < b or (i and slot <= blocks[i - 1][2]): raise Refused("The rounds of %s from the RPC cannot be right. MONwin gives no pauses from them." % where)
         if not fits(slot, author): raise Refused("The authors of %s do not fit the schedule from the validators that the RPC gives. MONwin gives no pauses from it. Try again in a few minutes." % where)
 
+def tip_of(chain, top, H, rnd, head_time):
+    """the round and the time of block `latest` (top, from height()), read by its number from both servers, as tipOf() in chain.js:
+    (latest, tip, tip_time, seen_at, seen_mono). What a server said of it as its newest block has to be what both give by number, else
+    both ask again, once, and a second time the reading is refused; the newest block has at least the round the servers gave before in
+    this reading for a block at its height or a lower one, and a round more for each block more, else the reading is refused, so a lower
+    round is never taken; a higher block that gives its round holds a round more for each block more;
+    and the round and the time are no lower than those of block H, the round by a round for each block between them"""
+    again, none, told = False, "The public RPC does not answer: ", []        # told: (block, round) the servers gave of their newest blocks
+    while True:
+        latest, low, high, seen_at, seen_mono = top; pair = list(chain.pair)
+        try: z = chain.blocks(latest, latest, full=True)[0]
+        except Refused as e:
+            if str(e).startswith(none): raise Refused("The public RPC does not give the round of its newest block, so there are no pauses at all: " + str(e)[len(none):])
+            raise
+        back = next(((b, r) for b, r in told if b <= latest and z[2] - r < latest - b), None)      # a round for each block at least
+        if back: raise Refused("The rounds that the RPC gave for block %d before and for block %d now cannot both be right. MONwin gives no pauses from them. Try again in a minute." % (back[0], latest))
+        told += [(x[0], x[2]) for x in (low, high, (latest, None, z[2])) if x[2] is not None]
+        if chain.pair != pair: top = chain.height(); continue           # a server gave its place: the new pair says again
+        if high[0] > latest and high[2] is not None and high[2] - z[2] < high[0] - latest: raise chain.differ("the rounds of their newest blocks")
+        fits = lambda r: r[1] == z[1] and (r[2] is None or r[2] == z[2])
+        if fits(low) and (high[0] > latest or fits(high)):
+            if z[2] < rnd + (latest - H) or z[1] < head_time: raise Refused("The rounds and times of blocks %d and %d from the RPC cannot be right. MONwin gives no pauses from them." % (H, latest))
+            return latest, z[2], z[1], seen_at, seen_mono
+        if again: raise Refused("The public RPC gives block %d with two different times or rounds. MONwin gives no pauses from it. Try again in a minute." % latest)
+        again = True; top = chain.height()
+
 def find_pauses(network, vid, say=lambda text: None):
     """Everything the page shows, as a dict; pauses: every gap (from, to) between two rounds of the validator that ends after the
     current round. Refused says why there is no answer."""
     chain = Chain(network); say("Reading the validators")
     for tries in range(3):
-        latest, seen_at, seen_mono = chain.height(); H = latest - BEHIND
+        top = chain.height(); latest, _, _, seen_at, seen_mono = top; H = latest - BEHIND
         epoch, next_known = chain.epoch(H)
         if H - LOOK + 1 >= (epoch - 1) * EPOCH_BLOCKS + START_DELAY - 1: break      # from that block on, every block belongs to this epoch
         if tries == 2: raise Refused("Epoch %d has only just begun. Try again in a minute." % epoch)
@@ -362,14 +392,7 @@ def find_pauses(network, vid, say=lambda text: None):
     head = chain.blocks(H - LOOK + 1, H, full=True)                                  # these ten need their rounds: a server without them gives its place
     check(head, lambda r, who: now.leader(r) == who)
     rnd, head_time = head[-1][2], head[-1][1]
-    # the round of the newest block, which both servers have to give, with no estimate in its stead (see tipOf in chain.js)
-    none = "The public RPC does not answer: "
-    try: x = chain.blocks(latest, latest, full=True)[0]
-    except Refused as e:
-        if str(e).startswith(none): raise Refused("The public RPC does not give the round of its newest block, so there are no pauses at all: " + str(e)[len(none):])
-        raise
-    if x[2] < rnd + (latest - H) or x[1] < head_time: raise Refused("The rounds and times of blocks %d and %d from the RPC cannot be right. MONwin gives no pauses from them." % (H, latest))
-    tip = x[2]
+    latest, tip, tip_time, seen_at, seen_mono = tip_of(chain, top, H, rnd, head_time)
     back = None
     for d in BACK:
         x = chain.blocks(H - d, H - d)[0]
@@ -402,7 +425,7 @@ def find_pauses(network, vid, say=lambda text: None):
         mine += [r for r in range(first, last_start) if now.leader(r) == vid or nxt.leader(r) == vid] + nxt.rounds_of(vid, last_start, end)
     sset = now if now.has(vid) else nxt; me = next(r for r in sset.rows if r[1] == vid)   # as it counts in this epoch, or in the next one
     return {"epoch": epoch, "next_known": next_known, "in_set": True, "head": H, "round": rnd, "pace": pace, "head_time": head_time,
-            "tip": tip, "seen_at": seen_at, "seen_mono": seen_mono, "starts": starts, "servers": [s.host for s in chain.pair], "stake": me[2] / 1e18, "commission": me[3] / 1e18,
+            "tip": tip, "tip_time": tip_time, "seen_at": seen_at, "seen_mono": seen_mono, "starts": starts, "servers": [s.host for s in chain.pair], "stake": me[2] / 1e18, "commission": me[3] / 1e18,
             "known_until": end, "share": sset.share(vid), "share_epoch": epoch if sset is now else epoch + 1, "turns": sum(1 for r in mine if r >= rnd),
             "pauses": [(a, b) for a, b in zip(mine, mine[1:]) if b > rnd]}
 

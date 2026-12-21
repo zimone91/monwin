@@ -71,4 +71,17 @@ class Pauses(unittest.TestCase):
         for rate in (0, -1, 1.5, "15"):
             with self.assertRaises(pauses.Refused): pauses.Server("http://127.0.0.1:9/", "x", rate)
 
+    # ---- the sixth review (Codex, 21 December): 2.9, the two limits of height() one at a time, in both orders, as in chain.test.mjs
+    def test_the_limits_of_height(self):
+        T = 1797600000
+        for blocks, seconds, taken in ((60, 5, True), (61, 5, False), (60, 6, False)):
+            for low_first in (True, False):
+                c = pauses.Chain("mainnet"); a, b = c.pair; low, high = (1000, T, 5000), (1000 + blocks, T + seconds, 5000 + blocks)
+                told, what = {a: low if low_first else high, b: high if low_first else low}, "%d blocks and %d s apart, %s first" % (blocks, seconds, "the lower" if low_first else "the higher")
+                c.one = lambda i, calls, read, c=c, told=told, high=high: read([dict(zip(("number", "timestamp", "slotNumber"), map(hex, told.get(c.pair[i], high))))])
+                c.blocks = lambda x, y, full=False, low=low, high=high: [(x, *(low if x == low[0] else high)[1:], 1)]
+                got, lower = c.height(), a if low_first else b
+                if taken: self.assertEqual((got[0], lower.out), (low[0], False), what)
+                else: self.assertTrue(lower.out, what + ": the lower server stayed"); self.assertEqual(got[0], high[0], what)
+
 if __name__ == "__main__": unittest.main()

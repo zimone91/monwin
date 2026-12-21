@@ -363,6 +363,86 @@ test('the share of a validator that is only in the next set is said to be of the
       refuse(rpc, 109, await run(rpc, 109, true), /disagree about the times of their newest blocks/)));
 }
 
+// ---- 2.2 of the sixth review (Codex, 21 December): what a server says of its newest block, its time and its round, has to be what both
+// servers give for that block by its number. In AFTER a server 30 blocks behind gives the time of its newest block 609 s late, only where
+// it is asked for "latest": by those two times the newest blocks are 0 s apart, and counted from its block the pause 131567533-131568639,
+// which ended 351 rounds before the newest block, would still look ahead.
+{
+  const AFTER = { ...PLAIN, tip: 131406000, offsets: [[0, 160990], [131405971, 162990]] }, TWICE = /gives block \d+ with two different times or rounds/;
+  const BEFORE = /The rounds that the RPC gave for block \d+ before and for block \d+ now cannot both be right/;
+  const noOver = async (rpc) => { const cli = await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by, fixed: true }); assert.doesNotMatch(cli.out, /131567533-131568639/, cli.out); };
+  test('r6 2.2 a server 30 blocks behind whose answer for "latest" says a time 609 s later: both programs refuse, and the command line holds no pause that is over', () =>
+    scene({ ...AFTER, servers: [{ by: MF, lag: 30, latest_shift: 609 }, { by: GS }, { by: MF }] }, async (rpc) => { await refuse(rpc, 109, await run(rpc, 109, true), TWICE); await noOver(rpc); }));
+  for (const first of [true, false]) {
+    const odd = { by: MF, latest_slot: 1 }, good = { by: GS };
+    test(`r6 2.2 two servers at one newest block, one of them a round further where it is asked for "latest"${first ? '' : ', in the other order'}: both programs refuse`, () =>
+      scene({ ...PLAIN, servers: first ? [odd, good] : [good, odd] }, async (rpc) => refuse(rpc, 109, await run(rpc, 109, true), /disagree about the rounds of their newest blocks/)));
+  }
+  // 300 s earlier: the second question finds the same mismatch; 1000 rounds lower: the second question finds a round lower than before
+  for (const [seconds, rounds, why] of [[300, 0, TWICE], [0, 1000, BEFORE]]) {
+    test(`r6 2.2 both servers give their newest block ${seconds ? `${seconds} s earlier` : `${rounds} rounds lower`} where it is asked for by its number: both programs refuse`, () =>
+      scene({ ...AFTER, servers: [{ by: MF, stale_by_number: [seconds, rounds] }, { by: GS, stale_by_number: [seconds, rounds] }] }, async (rpc) => refuse(rpc, 109, await run(rpc, 109, true), why)));
+  }
+  test('r6 2.2 a higher newest block with fewer rounds more than blocks more: both programs refuse', () =>
+    scene({ ...PLAIN, tip: 131406000, servers: [{ by: MF, lag: 10 }, { by: GS, latest_slot: -10 }] }, async (rpc) => refuse(rpc, 109, await run(rpc, 109, true), /disagree about the rounds of their newest blocks/)));
+  test('r6 2.2 the newest block proposed again between the two questions, both servers alike: each program asks again, once, and takes it', async () => {
+    // each program on servers of its own: the older version goes to the first answers for "latest", whoever asks
+    for (const who of ['js', 'py']) await scene({ ...PLAIN, servers: [{ by: MF, old_latest: 1 }, { by: GS, old_latest: 1 }] }, async (rpc) => {
+      const r = who === 'js' ? await js(rpc, 109, { fixed: true }) : await python({ net: 'mainnet', id: 109, rpc: rpc.urls, by: rpc.by, fixed: true });
+      assert.ok(!r.error, `${who}: ${r.error}`); assert.equal(r.tip, await rpc.round(PLAIN.tip), `${who}: the newest round`);
+    });
+  });
+  test('r6 2.2 the newest block by its number a round higher, then as it was before: each program refuses the lower round, and takes none', async () => {
+    // the first question by number gives a newer version, which does not fit the record for "latest"; the second gives the older one,
+    // which fits it: its round is lower than one both servers gave before. Each program on servers of its own, as above.
+    for (const who of ['js', 'py']) await scene({ ...PLAIN, servers: [{ by: MF, new_by_number: 1 }, { by: GS, new_by_number: 1 }] }, async (rpc) => {
+      const r = who === 'js' ? await js(rpc, 109, { fixed: true }) : await python({ net: 'mainnet', id: 109, rpc: rpc.urls, by: rpc.by, fixed: true });
+      assert.ok(!r.hang, `${who}: the search did not end`); assert.ok(r.error, `${who} gave an answer instead of refusing`); assert.match(r.error, BEFORE, `${who}: ${r.error}`);
+    });
+  });
+  test('r6 2.2 the chain 3 blocks higher at the second question, with 1 round more: each program refuses, though block H, 2000 rounds lower, allows it', async () => {
+    // AFTER has 2000 rounds without blocks between block H and the newest block, so the rounds from block H allow 3 blocks with 1 round;
+    // the rounds the servers gave before, at the first question, do not. Each program on servers of its own: the chain grows once.
+    for (const who of ['js', 'py']) await scene({ ...AFTER, servers: [{ by: MF, old_latest: 1, climb: [3, 1] }, { by: GS, old_latest: 1, climb: [3, 1] }] }, async (rpc) => {
+      const r = who === 'js' ? await js(rpc, 109, { fixed: true }) : await python({ net: 'mainnet', id: 109, rpc: rpc.urls, by: rpc.by, fixed: true });
+      assert.ok(!r.hang, `${who}: the search did not end`); assert.ok(r.error, `${who} gave an answer instead of refusing`); assert.match(r.error, BEFORE, `${who}: ${r.error}`);
+    });
+  });
+  test('r6 2.2 a server gives its place while the newest block is read by its number, then the chain is 3 blocks higher with 1 round more: each program refuses, by what the old pair gave', async () => {
+    // A fails twice where block 131406000 is asked for by its number, and C takes its place. What the pair gave before, A too, still holds
+    // at the second question, which the new pair answers. Each program on servers of its own: the chain grows once.
+    const servers = [{ by: MF, fail_block: { 131406000: 2 }, climb: [3, 1] }, { by: GS, climb: [3, 1] }, { by: MF, climb: [3, 1] }];
+    for (const who of ['js', 'py']) await scene({ ...AFTER, servers }, async (rpc) => {
+      const r = who === 'js' ? await js(rpc, 109, { fixed: true }) : await python({ net: 'mainnet', id: 109, rpc: rpc.urls, by: rpc.by, fixed: true });
+      assert.ok(!r.hang, `${who}: the search did not end`); assert.ok(r.error, `${who} gave an answer instead of refusing`); assert.match(r.error, BEFORE, `${who}: ${r.error}`);
+      assert.ok((await rpc.hits(2)) > 0, `${who}: C never took the place of A`);
+    });
+  });
+  test('r6 2.2 a server 10 blocks behind whose newest block is proposed again between the two questions: each program asks again and takes it, though the other server gave a higher round for a higher block', async () => {
+    for (const who of ['js', 'py']) await scene({ ...PLAIN, tip: 131406000, servers: [{ by: MF, lag: 10, old_latest: 1 }, { by: GS }] }, async (rpc) => {
+      const r = who === 'js' ? await js(rpc, 109, { fixed: true }) : await python({ net: 'mainnet', id: 109, rpc: rpc.urls, by: rpc.by, fixed: true });
+      assert.ok(!r.error, `${who}: ${r.error}`); assert.equal(r.tip, await rpc.round(131406000 - 10), `${who}: the newest round`);
+    });
+  });
+}
+// 2.9 of the sixth review: the two limits of height() one at a time, given to it straight, in both orders (Python: test_pauses.py)
+test('r6 2.9 the limits of height(): newest blocks 60 blocks and 5 s apart are taken, 61 blocks or 6 s make the lower server give its place', async () => {
+  const { Chain } = await import('../chain.js'), T = 1797600000, hx = (n) => '0x' + n.toString(16);
+  for (const [blocks, seconds, taken] of [[60, 5, true], [61, 5, false], [60, 6, false]]) for (const lowFirst of [true, false]) {
+    const c = new Chain('mainnet'), [A, B] = c.pair, low = { b: 1000, t: T, slot: 5000 }, high = { b: 1000 + blocks, t: T + seconds, slot: 5000 + blocks };
+    const told = new Map([[A, lowFirst ? low : high], [B, lowFirst ? high : low]]), what = `${blocks} blocks and ${seconds} s apart, ${lowFirst ? 'the lower first' : 'the higher first'}`;
+    c.one = async (i, calls, read) => { const r = told.get(c.pair[i]) ?? high; return read([{ number: hx(r.b), timestamp: hx(r.t), slotNumber: hx(r.slot) }]); };
+    c.blocks = async (from) => { const r = from === low.b ? low : high; return [{ ...r, author: 1 }]; };
+    const got = await c.height(), lower = lowFirst ? A : B;
+    if (taken) { assert.equal(got.latest, low.b, what); assert.equal(c.out.size, 0, what); }
+    else { assert.ok(c.out.has(lower), `${what}: the lower server stayed`); assert.equal(got.latest, high.b, what); }
+  }
+});
+// 2.11 of the sixth review, remainder 7: the check of the dates in height() is what refuses here, before the set is read
+test('r6 2.11 a validator not in the set, and both servers give times from before 2017: both programs refuse the date, not the validator', () =>
+  scene({ ...PLAIN, servers: [{ by: MF, time_shift: -300000000 }, { by: GS, time_shift: -300000000 }] }, async (rpc) =>
+    refuse(rpc, 999, await run(rpc, 999), /time of block \d+ that cannot be right/)));
+
 // 2.10 of the fifth review: the newest block is read with its time now, so a chain whose times are all from before 2017 is refused there;
 // blocks() keeps its own check, for a block of the window alone. Both servers give the same wrong time, so nothing differs.
 test('r5 2.10 blocks() itself refuses a time from before 2017 that both servers give for a block of the window, in both programs', async () => {
