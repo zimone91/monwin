@@ -651,3 +651,16 @@ test('r6 2.7 the field changed and Show pauses pressed at once while a reading i
     assert.equal(p.$('out').hidden, false, p.$('state').textContent); assert.match(p.$('code').textContent, /validator 109\n/, p.$('code').textContent);
   } finally { globalThis.fetch = real; p.rpc.stop(); }
 });
+
+// remainder 10 of the sixth review: the greatest age of a list of names is kept by network and stamp. One stamp in two networks, with the
+// clock 200 s back and then 100 s on (Codex): the age that the list of mainnet reached does not carry over to that of testnet
+test('r6 the same stamp of the list of names in two networks: the age that one reached does not carry over to the other', async () => {
+  const p = await page(PLAIN), real = globalThis.fetch; p.rpc.use(NETWORKS, 'testnet');
+  const at = p.start - 10 - 1750, file = () => new Response(JSON.stringify({ at, expected: '0.17.1', validators: { 109: ['Example node', true] } }));
+  globalThis.fetch = (url, o) => (/validators-(mainnet|testnet)\.json$/.test(String(url)) ? Promise.resolve(file()) : real(url, o));
+  try {
+    p.jump(-200); await p.ask(109, 'mainnet'); assert.match(p.$('facts').textContent, /Runs 0\.17\.1/, 'mainnet: a list 1750 s old');
+    p.jump(100); p.tick(); assert.doesNotMatch(p.$('facts').textContent, /Runs 0\.17\.1/, 'mainnet: a list 1850 s old');
+    await p.ask(109, 'testnet'); assert.match(p.$('facts').textContent, /Runs 0\.17\.1/, 'testnet: its list of the same stamp is 1750 s old by its own reading');
+  } finally { globalThis.fetch = real; p.rpc.stop(); }
+});

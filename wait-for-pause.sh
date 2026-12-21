@@ -4,7 +4,9 @@
 #   NEED=160 bash wait-for-pause.sh "131601362-131602431 131604765-131605913" && systemctl restart monad-bft monad-execution monad-rpc
 #
 # NEED: the seconds your command needs from the moment this script returns until the node is in sync again, with room to spare.
-# It takes the first pause of the list whose first round is still ahead and that holds NEED. It returns 0 only when the newest round
+# It takes the first pause of the list whose first round is still ahead and that holds NEED and 17 rounds more: 4 after your last
+# round, 9 for the clocks and 4 for the step to your command. The list has to be the one for this network and this validator, which
+# the script cannot check. It returns 0 only when the newest round
 # proposed in the log, read last and checked again to be fresh, is 4 to 60 rounds past your last round before the pause, and at least
 # NEED seconds of the pause are still ahead, as long as a round takes at least 0.25 seconds and the clocks of the node and of the
 # blocks differ by less than two seconds. Neither is a rule of the protocol (see Limits in the README). It also assumes that nothing
@@ -15,7 +17,9 @@
 # pause starts, so it has to bring the node back without you.
 #
 # Each pair is your last round before a pause and your first round after it. The list comes from the page or from pauses.py.
-# The current round is read from the log of monad-ledger-tail, a service of the monad package. Run as root, or as a user who may read
+# The current round is read from the log of monad-ledger-tail, a service of the monad package, from the round and block_ts_ms fields
+# of its proposed_block lines. Nothing promises that format: if the newest round there has a time the script cannot read, or two, the
+# script finds no round and refuses. Run as root, or as a user who may read
 # that log. Needs Linux, for /proc/uptime, bash 5 or later, for EPOCHREALTIME, and journalctl, timeout and python3, which Ubuntu has.
 # Returns 1 if it cannot tell the round, if no pause of the list is long enough, if it missed the start, or if too little of the pause is left.
 set -uo pipefail

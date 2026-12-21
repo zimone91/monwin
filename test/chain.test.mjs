@@ -510,6 +510,24 @@ test('r6 2.5 the edge of a minute on the command line: the time of a pause is th
   });
 });
 
+// 2.9 of the sixth review: the limit of the command line, from what it prints, against what it says of itself; the README has the same
+// number (schedule.test.mjs takes it from the code)
+test('r6 2.9 the command line lists the first 12 pauses ahead and says so; PAUSES holds no more, in the order of time, and its note says so (2.11, 11); the README says that number', () =>
+  scene(PLAIN, async (rpc) => {
+    const cli = await python({ net: 'mainnet', cli: ['109', 'mainnet', '180'], rpc: rpc.urls, by: rpc.by, fixed: true }), out = cli.out ?? JSON.stringify(cli);
+    const printed = out.split('\n').filter((l) => /^ {2}\d\d:\d\d UTC /.test(l)), [, said] = out.match(/ahead by the forecast, the first (\d+):/) ?? [];
+    assert.ok(said, `the command line does not say how many it lists: ${out}`); assert.equal(printed.length, Number(said), out);
+    const pairs = (out.match(/^PAUSES="([^"]*)"/m)?.[1] ?? '').split(' ').filter(Boolean).map((x) => Number(x.split('-')[0]));
+    assert.ok(pairs.length > 0 && pairs.length <= Number(said), out); assert.deepEqual(pairs, [...pairs].sort((a, b) => a - b), 'PAUSES in the order of time');
+    // remainder 11: a pause of the list that PAUSES leaves out, and one beyond the list that it holds; its note then says the limit
+    const listed = printed.map((l) => Number(l.match(/ (\d+)-\d+$/)[1])), { NEED, TAKES } = await import('../chain.js');
+    assert.ok(listed.some((x) => !pairs.includes(x)) && pairs.some((x) => !listed.includes(x)), `the case of remainder 11 is not there: ${out}`);
+    const note = `PAUSES holds only pauses of ${TAKES} rounds or more whose first round is still ahead: with NEED=${NEED} wait-for-pause.sh takes no other. Among the pauses of 180 s and longer, it holds the first ${said} such pauses in the order of time.`;
+    assert.ok(out.split('\n').includes(note), `the command line does not print "${note}": ${out}`);
+    const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+    for (const x of [`It lists the first ${said} pauses ahead`, `the first ${said} in the order of time`]) assert.ok(readme.includes(x), `README.md lacks "${x}"`);
+  }));
+
 // 2.10 of the fifth review: the newest block is read with its time now, so a chain whose times are all from before 2017 is refused there;
 // blocks() keeps its own check, for a block of the window alone. Both servers give the same wrong time, so nothing differs.
 test('r5 2.10 blocks() itself refuses a time from before 2017 that both servers give for a block of the window, in both programs', async () => {

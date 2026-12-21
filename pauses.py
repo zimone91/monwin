@@ -5,10 +5,12 @@
   python3 pauses.py 132 testnet 300         testnet, 5 minutes and longer
 
 It lists the first 12 pauses ahead that are long enough in seconds by the forecast. Its last line, PAUSES, picks on its own among all
-the pauses ahead that are long enough: the first 12 that wait-for-pause.sh takes with NEED=160, 657 rounds or more, whose first round
-is still ahead, as the command of the page holds them when the length is the same. On a slow chain the two lists can differ far
-from any start. Both programs check the pauses against the round at the moment they show them, so their commands can differ by a
-pause that starts within seconds. The last line can go straight to wait-for-pause.sh."""
+the pauses ahead that are long enough: the first 12 in the order of time that wait-for-pause.sh takes with
+NEED=160, 657 rounds or more, whose first round is still ahead. On a slow chain the two lists can differ far from any start. That last
+line is what the command of the page holds when the length is the same and both read the chain at about the same time. Each counts
+from its own reading: from the newest round both servers gave, and from the moment it asked for that block. Two readings made a while
+apart differ by the pauses that began in between, and even two at once can differ by a pause that starts within seconds. The last line
+can go straight to wait-for-pause.sh."""
 import bisect, datetime as dt, json, random, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -442,7 +444,7 @@ def find_pauses(network, vid, say=lambda text: None):
     sset = now if now.has(vid) else nxt; me = next(r for r in sset.rows if r[1] == vid)   # as it counts in this epoch, or in the next one
     return {"net": network, "id": vid, "epoch": epoch, "next_known": next_known, "in_set": True, "head": H, "round": rnd, "pace": pace, "head_time": head_time,
             "tip": tip, "tip_time": tip_time, "seen_at": seen_at, "seen_mono": seen_mono, "starts": starts, "servers": [s.host for s in chain.pair], "stake": me[2] / 1e18, "commission": me[3] / 1e18,
-            "known_until": end, "share": sset.share(vid), "share_epoch": epoch if sset is now else epoch + 1, "turns": sum(1 for r in mine if r >= rnd),
+            "known_until": end, "share": me[2] / sset.total, "share_epoch": epoch if sset is now else epoch + 1, "turns": sum(1 for r in mine if r >= rnd),
             "pauses": [(a, b) for a, b in zip(mine, mine[1:]) if b > rnd]}
 
 def main(args):
@@ -466,7 +468,7 @@ def main(args):
           % (net, r["epoch"], r["head"], rnd, hm(r["head_time"]), tip, utc(r["known_until"])))
     print("Validator %d: at most %d of its rounds from block %d until then. %s of %d s and longer ahead by the forecast%s:" % (vid, r["turns"], r["head"], "No pause" if not good else "%d pause%s" % (len(good), "s" * (len(good) > 1)), short, ", the first %d" % ROWS if len(ahead) > ROWS else ""))
     for a, b in good: print("  %s UTC  %2d min %02d s  %d-%d" % (utc(a + CLEAR), (b - a) * pace // 60, (b - a) * pace % 60, a, b))   # when the countdown ends
-    if any(p not in takes for p in good): print("PAUSES holds only pauses of %d rounds or more whose first round is still ahead: with NEED=%d wait-for-pause.sh takes no other." % (TAKES, NEED))
+    if any(p not in takes for p in good): print("PAUSES holds only pauses of %d rounds or more whose first round is still ahead: with NEED=%d wait-for-pause.sh takes no other. Among the pauses of %d s and longer, it holds the first %d such pauses in the order of time." % (TAKES, NEED, short, ROWS))
     print('PAUSES="%s"' % " ".join("%d-%d" % p for p in takes))
 
 if __name__ == "__main__": main(sys.argv[1:])
