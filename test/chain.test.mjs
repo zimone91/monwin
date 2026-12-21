@@ -443,6 +443,34 @@ test('r6 2.11 a validator not in the set, and both servers give times from befor
   scene({ ...PLAIN, servers: [{ by: MF, time_shift: -300000000 }, { by: GS, time_shift: -300000000 }] }, async (rpc) =>
     refuse(rpc, 999, await run(rpc, 999), /time of block \d+ that cannot be right/)));
 
+// ---- 2.4 of the sixth review (Codex, 21 December): one call of an answer that gives an error, or no result, takes nothing from the other
+// calls of that answer. A server gives a round of block H-2 that differs from the other's, and in the same answer an error, or no result,
+// for block H: what both gave is compared first, so the two are refused, and no reserve is asked.
+for (const kind of ['error', 'null']) for (const first of [true, false]) {
+  const bad = { by: MF, bad_slots: { [PLAIN.tip - 32]: PLAIN.tip - 32 + 160991 }, error_items: { [PLAIN.tip - 30]: kind } }, good = { by: GS };
+  test(`r6 2.4 a round of H-2 that differs, and ${kind === 'error' ? 'an error' : 'no result'} for H in the same answer${first ? '' : ', in the other order'}: both programs refuse, and no reserve is asked`, () =>
+    scene({ ...PLAIN, servers: [...(first ? [bad, good] : [good, bad]), { by: MF }] }, async (rpc) => {
+      await refuse(rpc, 109, await run(rpc, 109, true), /disagree about blocks/); assert.equal(await rpc.hits(2), 0, 'a reserve was asked');
+    }));
+}
+// and an error or no result for block H, with nothing else wrong, is a miss, not a difference: the server has its second try, then gives
+// its place, as a public server behind a balancer whose node lags may answer
+for (const kind of ['error', 'null']) {
+  test(`r6 2.4 ${kind === 'error' ? 'an error' : 'no result'} for block H alone, in every answer of one server: it has its second try, then gives its place, and the answer is right`, () =>
+    scene({ ...PLAIN, servers: [{ by: MF, error_items: { [PLAIN.tip - 30]: kind } }, { by: GS }, { by: MF }] }, async (rpc) => {
+      await holds(rpc, 109, await run(rpc, 109, true)); assert.ok((await rpc.hits(2)) > 0, 'the reserve was not asked');
+    }));
+}
+// 2.9 of the sixth review: a server that came back short is counted by itself, not by its place. A always leaves out the round of H-1, B
+// is right, and C, which takes the place of A, leaves it out the first time only: C has its two tries. Each program on servers of its own,
+// so that the first answer of C goes to the program that is tested.
+test('r6 2.9 the misses of a server are its own: the server that takes the place of one that missed twice has its own two tries', async () => {
+  for (const who of ['js', 'py']) await scene({ ...PLAIN, servers: [{ by: MF, flaky_slots: { [PLAIN.tip - 31]: 1000 } }, { by: GS }, { by: MF, flaky_slots: { [PLAIN.tip - 31]: 1 } }] }, async (rpc) => {
+    const r = who === 'js' ? await js(rpc, 109, { fixed: true }) : await python({ net: 'mainnet', id: 109, rpc: rpc.urls, by: rpc.by, fixed: true });
+    await truthful(rpc, 109, r, who); assert.ok((await rpc.hits(2)) > 0, `${who}: C was not asked`);
+  });
+});
+
 // 2.10 of the fifth review: the newest block is read with its time now, so a chain whose times are all from before 2017 is refused there;
 // blocks() keeps its own check, for a block of the window alone. Both servers give the same wrong time, so nothing differs.
 test('r5 2.10 blocks() itself refuses a time from before 2017 that both servers give for a block of the window, in both programs', async () => {

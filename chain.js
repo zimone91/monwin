@@ -23,6 +23,8 @@ const LOOK = 10;                                  // blocks whose authors are re
 const BEHIND = 30, LAG = 60;                      // blocks between the newest one and the one that is read; a server further behind is not used
 const BATCH = 10, PAGES = 10;                     // calls in one request (two of the public servers take no more); pages of the list of validators
 const BAD = Symbol('BAD');                        // a field that a server gives but that cannot be read: it differs from any that can
+/** one call of an answer that came, which itself gave an error or no result: it takes nothing from the other calls of that answer */
+class Missing { constructor(why) { this.why = why; } }
 const BACK = [1000, 400, 150];                    // blocks back for the length of a round: most servers give rounds only for the newest ~1000 blocks
 const TIMES = [1.5e9, 4.1e9];                     // seconds: the time of a block is from 2017 to 2100, else it is no date
 // seconds: the newest blocks of the two servers may be this far apart by the times written in them (see height()). On 20 December the
@@ -138,10 +140,17 @@ class Server {
       if (x?.jsonrpc !== '2.0') throw new Error('gives an answer that is not JSON-RPC 2.0');
       if (!Number.isInteger(x.id) || x.id < 0 || x.id >= calls.length || got[x.id]) throw new Error('gives an answer with a wrong or repeated id'); got[x.id] = x;
     }
-    return got.map((x) => { if (x.error != null || x.result == null) throw new Error(`gives an error: ${String(x.error?.message ?? 'no result').slice(0, 100)}`); return x.result; });
+    return got.map((x) => (x.error != null || x.result == null ? new Missing(`gives an error: ${String(x.error?.message ?? 'no result').slice(0, 100)}`) : x.result));
   }
-  /** in requests of at most BATCH calls, and never more calls in one request than the rate allows in a second (a whole number from 1) */
-  async ask(calls, signal) { const out = [], n = Math.min(BATCH, this.rate); for (let i = 0; i < calls.length; i += n) out.push(...(await this.post(calls.slice(i, i + n), signal))); return out; }
+  /**
+   * in requests of at most BATCH calls, and never more calls in one request than the rate allows in a second (a whole number from 1);
+   * a call without its result makes the whole question fail, as a request that failed does
+   */
+  async ask(calls, signal) {
+    const out = [], n = Math.min(BATCH, this.rate);
+    for (let i = 0; i < calls.length; i += n) { const part = await this.post(calls.slice(i, i + n), signal), miss = part.find((x) => x instanceof Missing); if (miss) throw new Error(miss.why); out.push(...part); }
+    return out;
+  }
 }
 
 /** Two servers that answer the same questions about the same block. One that fails, lags or answers nonsense gives its place to another. */
@@ -247,7 +256,7 @@ export class Chain {
   }
   /**
    * blocks from..to: { b, t, slot, author }; slot is the round (slotNumber) when both servers give it, else null: one server alone is not
-   * believed. Whatever comes from a server is kept field by field, request by request (see side). Everything that both servers gave is
+   * believed. Whatever comes from a server is kept field by field, call by call (see side). Everything that both servers gave is
    * compared first, before anything is asked again or a server is replaced: a value that
    * differs is refused, and so is a field that cannot be read against one that can, or against a missing round. Only then does a server
    * that came back short (an answer that did not come, a field that cannot be read, or no round where full needs every round) get a
@@ -278,8 +287,10 @@ export class Chain {
   }
   /**
    * What the server in place i gives about blocks bs: { s, rows, why }. The calls go in requests of BATCH as before, the headers first: a
-   * request that fails takes nothing away from one that came. A row keeps what came for its block: a value, BAD for a field that cannot
-   * be read (with why), slot null for a header without a round, or no field when its request failed (why of the side says what failed).
+   * request that fails takes nothing away from one that came, and a call that gives an error or no result takes nothing away from the
+   * other calls of its answer. A row keeps what came for its block: a value, BAD for a field that cannot be read (with why), slot null
+   * for a header without a round, no field when its call gave an error or no result (with why), or no field when its request failed (why
+   * of the side says what failed).
    * Nothing is thrown before blocks() has compared the two sides, unless the reading is over.
    */
   async side(i, bs, parts) {
@@ -288,7 +299,11 @@ export class Chain {
     const rows = bs.map((b) => ({ b })), n = Math.min(BATCH, s.rate); let why = '';
     for (let k = 0; k < calls.length; k += n) {
       let out; try { out = await s.post(calls.slice(k, k + n), this.limit.signal); } catch (e) { this.stopped(); why ||= e.message; continue; }
-      out.forEach((x, j) => { const [put, at] = puts[k + j], { why: w, ...f } = put(x, bs[at]), row = rows[at]; Object.assign(row, f); row.why ||= w; });
+      out.forEach((x, j) => {
+        const [put, at] = puts[k + j], row = rows[at];
+        if (x instanceof Missing) { row.why ||= x.why; return; }       // nothing to compare, and the side is short
+        const { why: w, ...f } = put(x, bs[at]); Object.assign(row, f); row.why ||= w;
+      });
     }
     return { s, rows, why };
   }

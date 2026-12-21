@@ -26,6 +26,9 @@ LOOK = 10                                            # blocks whose authors are 
 BEHIND, LAG = 30, 60                                 # blocks between the newest one and the one that is read; a server further behind is not used
 BATCH, PAGES = 10, 10                                # calls in one request (two of the public servers take no more); pages of the list of validators
 BAD = object()                                       # a field that a server gives but that cannot be read: it differs from any that can
+class Missing:
+    """one call of an answer that came, which itself gave an error or no result: it takes nothing from the other calls of that answer"""
+    def __init__(self, why): self.why = why
 BACK = (1000, 400, 150)                              # blocks back for the length of a round: most servers give rounds only for the newest ~1000 blocks
 TIMES = (1_500_000_000, 4_100_000_000)               # seconds: the time of a block is from 2017 to 2100, else it is no date
 SKEW = 5                                             # seconds that the newest block of one server may be behind that of the other (see chain.js)
@@ -162,12 +165,17 @@ class Server:
         res = []
         for i in range(len(calls)):
             e = got[i].get("error")
-            if e is not None or got[i].get("result") is None: raise ValueError("gives an error: %s" % str(e.get("message", "no result") if isinstance(e, dict) else "no result")[:100])
-            res.append(got[i]["result"])
+            res.append(Missing("gives an error: %s" % str(e.get("message", "no result") if isinstance(e, dict) else "no result")[:100]) if e is not None or got[i].get("result") is None else got[i]["result"])
         return res
     def ask(self, calls):
-        n = min(BATCH, self.rate)                    # never more calls in one request than the rate allows in a second (a whole number from 1)
-        return [x for i in range(0, len(calls), n) for x in self.post(calls[i:i + n])]
+        """never more calls in one request than the rate allows in a second (a whole number from 1); a call without its result makes the
+        whole question fail, as a request that failed does"""
+        n, out = min(BATCH, self.rate), []
+        for i in range(0, len(calls), n):
+            part = self.post(calls[i:i + n]); miss = next((x for x in part if isinstance(x, Missing)), None)
+            if miss: raise ValueError(miss.why)
+            out += part
+        return out
 
 class Chain:
     """Two servers that answer the same questions about the same block. One that fails, lags or answers nonsense gives its place to another."""
@@ -263,7 +271,7 @@ class Chain:
         return Schedule(rows)
     def blocks(self, a, b, full=False):
         """blocks a..b: [(block, time, slot, author)]; slot is the round (slotNumber) when both servers give it, else None: one server alone is not
-        believed. As blocks() in chain.js: whatever comes from a server is kept field by field, request by request, and everything that both
+        believed. As blocks() in chain.js: whatever comes from a server is kept field by field, call by call, and everything that both
         servers gave is compared before anything is asked again or a server is replaced: a value that
         differs is refused, and so is a field that cannot be read against one that can, or against a missing round. Only then does a server
         that came back short (an answer that did not come, a field that cannot be read, or no round where full needs every round) get a second
@@ -291,8 +299,9 @@ class Chain:
             if again: time.sleep(1)
     def side(self, i, bs, parts):
         """what the server in place i gives about blocks bs, as side() in chain.js: (server, rows, why). The calls go in requests of BATCH as
-        before, the headers first: a request that fails takes nothing away from one that came. A row keeps what came for its block, BAD for a
-        field that cannot be read, and no field when its request failed; nothing is raised before blocks() has compared both sides."""
+        before, the headers first: a request that fails takes nothing away from one that came, nor a call that gives an error or no result
+        from the other calls of its answer. A row keeps what came for its block, BAD for a field that cannot be read, and no field when its
+        call or its request failed; nothing is raised before blocks() has compared both sides."""
         s = self.pair[i]
         if s is None: raise Refused("The public RPC does not answer: %s. Try again in a few minutes." % self.why)
         calls = [c for cs, _ in parts for c in cs]; puts = [(put, k) for cs, put in parts for k in range(len(cs))]
@@ -301,7 +310,9 @@ class Chain:
             try: out = s.post(calls[k:k + n])
             except Exception as e: why = why or str(e); continue
             for j, x in enumerate(out):
-                put, at = puts[k + j]; f = put(x, bs[at]); w = f.pop("why"); row = rows[at]; row.update(f); row["why"] = row.get("why") or w
+                put, at = puts[k + j]; row = rows[at]
+                if isinstance(x, Missing): row["why"] = row.get("why") or x.why; continue      # nothing to compare, and the side is short
+                f = put(x, bs[at]); w = f.pop("why"); row.update(f); row["why"] = row.get("why") or w
         return s, rows, why
 
 def field(f):

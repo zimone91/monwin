@@ -25,8 +25,9 @@ and rounds added to its newest block only where it is asked for as "latest"), st
 block where it is asked for by its number: an older version of it), old_latest (n: its first n answers for "latest" give an older version
 of its newest block, a second earlier and a round lower), new_by_number (n: its first n answers for its newest block asked for by its
 number give a newer version, a second later and a round higher), climb ([k, d]: the first time a server is asked for its newest block by
-its number, the chain grows by k blocks with only d rounds more, once for all servers). Default: two good servers. A trap server is not
-given to the programs.
+its number, the chain grows by k blocks with only d rounds more, once for all servers), error_items ({block: "error" or "null"}: where
+the header of that block is asked for by its number, that one call gives an error, or no result, and the other calls of the answer are
+right). Default: two good servers. A trap server is not given to the programs.
 
 GET /offsets?o= sets the offsets anew: the chain then gives other rounds for blocks read before, as a server that changes its mind would.
 GET /truth?id=&a=&b= on any port gives the own rounds in [a, b) of the true chain, GET /either?id=&a=&b= those that are own by the set of
@@ -106,6 +107,9 @@ class Server:
             b = self.block(p[0])
             if b is None: return None
             if p[0] != "latest" and b == self.height() and self.c.get("climb"): climb(*self.c["climb"])     # the answer for b stays as it was
+            kind = None if p[0] == "latest" else self.c.get("error_items", {}).get(str(b))
+            if kind == "error": raise ValueError("no such block here")             # do_POST makes it an error of this call alone
+            if kind == "null": return None
             out = {"number": hex(b), "timestamp": hex(time_of(b) + self.c.get("time_shift", 0) + int(self.c.get("bad_times", {}).get(str(b), 0)))}
             reach = self.c.get("slots", 1500)
             if reach is None or b >= self.height() - reach: out["slotNumber"] = hex(round_of(b))
