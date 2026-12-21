@@ -22,6 +22,7 @@ const EPOCH_BLOCKS = 50000, START_DELAY = 5000;   // blocks in an epoch; rounds 
 const LOOK = 10;                                  // blocks whose authors are read together
 const BEHIND = 30, LAG = 60;                      // blocks between the newest one and the one that is read; a server further behind is not used
 const BATCH = 10, PAGES = 10;                     // calls in one request (two of the public servers take no more); pages of the list of validators
+const BROKEN = -1;                                   // a round that a server gives but that cannot be read: it differs from any
 const BACK = [1000, 400, 150];                    // blocks back for the length of a round: most servers give rounds only for the newest ~1000 blocks
 const TIMES = [1.5e9, 4.1e9];                     // seconds: the time of a block is from 2017 to 2100, else it is no date
 // seconds: the newest block of a server may be this old, or this far ahead, by the clock of this computer. On 20 December the five public
@@ -150,9 +151,10 @@ export class Chain {
   /** the same calls on both servers; join() puts the two answers together or says that they differ */
   async both(calls, read, what, join = (a, b) => (same(a, b) ? a : null)) {
     const [a, b] = await Promise.all([this.one(0, calls, read), this.one(1, calls, read)]), out = join(a, b);
-    if (out === null) throw new Error(`Two public RPC servers, ${this.pair[0]?.host} and ${this.pair[1]?.host}, disagree about ${what}. MONwin gives no pauses from such answers. Try again in a few minutes.`);
+    if (out === null) throw this.differ(what);
     return out;
   }
+  differ(what) { return new Error(`Two public RPC servers, ${this.pair[0]?.host} and ${this.pair[1]?.host}, disagree about ${what}. MONwin gives no pauses from such answers. Try again in a few minutes.`); }
   read(data, block) { return ['eth_call', [{ to: STAKING, data }, hexOf(block)]]; }
 
   /** the newest block, as the slower of the two servers has it, and when it was seen */
@@ -218,8 +220,9 @@ export class Chain {
   }
   /**
    * blocks from..to: { b, t, slot, author }; slot is the round (slotNumber) when both servers give it, else null: one server alone is not
-   * believed. full: every block needs its round; a server that leaves one out is not used for the rest of this reading, and a server
-   * from the pool takes its place for the same blocks, of another provider than the one that stays if there is one.
+   * believed. Whatever both servers give is compared first, times, authors and rounds, and anything that differs is refused, a round
+   * that cannot be read too. full: every block needs its round. A server that only leaves rounds out gets a second try, then gives its
+   * place to a server from the pool, of another provider than the one that stays if there is one, and both read the same blocks again.
    */
   async blocks(from, to, { full = false } = {}) {
     const bs = []; for (let b = from; b <= to; b++) bs.push(b);
@@ -229,15 +232,27 @@ export class Chain {
       if (!h || typeof h !== 'object' || num(h.number, 'a block number') !== b) throw new Error(`gives another block for block ${b}`);
       if (w.length !== 1 || w[0] < 1n || w[0] >= 1n << 32n) throw new Error(`gives an author of block ${b} that cannot be read`);
       const t = num(h.timestamp, 'a time'); if (t < TIMES[0] || t > TIMES[1]) throw new Error(`gives a time of block ${b} that cannot be right`);
-      const slot = h.slotNumber == null ? null : num(h.slotNumber, 'a round');
-      if (full && slot === null) throw new Error(`gives no round (slotNumber) for block ${b}`);
+      let slot = null; if (h.slotNumber != null) { try { slot = num(h.slotNumber, 'a round'); } catch { slot = BROKEN; } }
       return { b, t, slot, author: Number(w[0]) };
     });
-    const join = (a, c) => (a.every((x, i) => x.t === c[i].t && x.author === c[i].author && (x.slot === null || c[i].slot === null || x.slot === c[i].slot))
+    const join = (a, c) => (a.every((x, i) => x.t === c[i].t && x.author === c[i].author && x.slot !== BROKEN && c[i].slot !== BROKEN && (x.slot === null || c[i].slot === null || x.slot === c[i].slot))
       ? a.map((x, i) => ({ ...x, slot: c[i].slot === null ? null : x.slot })) : null);
-    const out = await this.both(calls, read, `blocks ${from}-${to}`, join);
-    for (let i = 1; i < out.length; i++) if (out[i].t < out[i - 1].t) throw new Error(`The times of blocks ${from}-${to} from the RPC go back. MONwin gives no pauses from it.`);
-    return out;
+    for (const gaps = new Map(); ;) {                                  // gaps: how often a server left a round of these blocks out
+      const [a, c] = await Promise.all([this.one(0, calls, read), this.one(1, calls, read)]), out = join(a, c);
+      if (out === null) throw this.differ(`blocks ${from}-${to}`);
+      const holes = full ? [a, c].map((side) => side.find((x) => x.slot === null)) : [];
+      if (!holes[0] && !holes[1]) {
+        for (let i = 1; i < out.length; i++) if (out[i].t < out[i - 1].t) throw new Error(`The times of blocks ${from}-${to} from the RPC go back. MONwin gives no pauses from it.`);
+        return out;
+      }
+      let again = false;
+      for (const i of [0, 1]) {
+        if (!holes[i]) continue;
+        const s = this.pair[i], n = (gaps.get(s) ?? 0) + 1; gaps.set(s, n);
+        if (n < 2) again = true; else this.drop(i, `gives no round (slotNumber) for block ${holes[i].b}`);
+      }
+      this.stopped(); if (again) await wait(1000);
+    }
   }
 }
 

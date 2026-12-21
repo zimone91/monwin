@@ -290,3 +290,49 @@ test('the share of a validator that is only in the next set is said to be of the
     finally { rpc.stop(); }
   }
 });
+
+// ---- 2.4 of the fourth review (Codex, 20 December): whatever both servers give is compared before a server that leaves rounds out
+// is replaced. Servers A (the one with the fault), B and C (the reserve), in both orders of A and B; each program alone, so that the
+// requests to each server are its own.
+{
+  const H = PLAIN.tip - 30, R = (b) => b + PLAIN.offsets[0][1];   // block H of a reading of PLAIN, and the true round of a block
+  const cases = [
+    ['a wrong round of H−2', { bad_slots: { [H - 2]: R(H - 1) } }, 'refuse'],
+    ['a wrong round of H−2 and no round of H−1', { bad_slots: { [H - 2]: R(H - 1), [H - 1]: null } }, 'refuse'],
+    ['no round of H−5 before a wrong round of H−2', { bad_slots: { [H - 5]: null, [H - 2]: R(H - 1) } }, 'refuse'],
+    ['the time of H−3 one second off and no round of H−1', { bad_times: { [H - 3]: 1 }, bad_slots: { [H - 1]: null } }, 'refuse'],
+    ['a round of H−2 that cannot be read', { bad_slots: { [H - 2]: 'zz' } }, 'refuse'],
+    ['no round of H−1 in the first answer only', { flaky_slots: { [H - 1]: 1 } }, 'true'],
+  ];
+  for (const [what, fault, want] of cases) for (const first of [true, false]) {
+    test(`r4 2.4 ${what}, the server with it ${first ? 'first' : 'second'}: ${want === 'refuse' ? 'both programs refuse, and no reserve is asked' : 'a second try, no reserve'}`, async () => {
+      const A = { by: MF, ...fault }, B = { by: GS }, C = { by: MF };
+      for (const who of ['JS', 'Python']) {
+        const rpc = await fakeRpc({ ...PLAIN, servers: first ? [A, B, C] : [B, A, C] });
+        try {
+          const r = who === 'JS' ? await js(rpc, 109, { fixed: true }) : await python({ net: 'mainnet', id: 109, rpc: rpc.urls, by: rpc.by, fixed: true });
+          if (want === 'refuse') { assert.match(r.error ?? '', /disagree/, `${who}: ${JSON.stringify(r).slice(0, 300)}`); }
+          else { assert.ok(!r.error && r.inSet, `${who}: ${r.error}`); assert.equal(r.round, await rpc.round(r.head), `${who}: the round of block ${r.head}`); }
+          assert.equal(await rpc.hits(2), 0, `${who}: the reserve was asked`);
+        } finally { rpc.stop(); }
+      }
+    });
+  }
+}
+
+// ---- 1.2 of the fourth review: a start of the next epoch before the round after the newest one, with every author right. 5001 rounds
+// without a block right after the last block of the epoch: by the chain the next epoch has begun, but the epoch still says it has not.
+test('r4 1.2 a start of the next epoch before the round after the newest one, the authors all right: both programs refuse', () =>
+  scene({ epoch: 2629, tip: 131450100, offsets: [[0, 162127], [131450000, 167128]] }, async (rpc) =>
+    refuse(rpc, 109, await run(rpc, 109), /does not fit the current round/)));
+
+test('r4 2.4 a round that cannot be read from one server and none from the other: refused at once, no reserve is asked', async () => {
+  const H = PLAIN.tip - 30, A = { by: MF, bad_slots: { [H - 2]: 'zz' } }, B = { by: GS, bad_slots: { [H - 2]: null } }, C = { by: MF };
+  for (const who of ['JS', 'Python']) {
+    const rpc = await fakeRpc({ ...PLAIN, servers: [A, B, C] });
+    try {
+      const r = who === 'JS' ? await js(rpc, 109, { fixed: true }) : await python({ net: 'mainnet', id: 109, rpc: rpc.urls, by: rpc.by, fixed: true });
+      assert.match(r.error ?? '', /disagree/, `${who}: ${JSON.stringify(r).slice(0, 300)}`); assert.equal(await rpc.hits(2), 0, `${who}: the reserve was asked`);
+    } finally { rpc.stop(); }
+  }
+});

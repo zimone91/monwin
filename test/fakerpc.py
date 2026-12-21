@@ -13,7 +13,8 @@ tip), ignore_block (answers about its newest block whatever block is asked), tam
 stuck_cursor, stale_consensus (its list of the next epoch is the one from before the end of the epoch), batch_limit (larger batches get HTTP 413), redirect (to the server that has trap: true), reverse (answers in reverse
 order), dead (HTTP 500), drip (sends its answers one byte a second), bad_slots ({block: round} it gives instead of the true one, null: no slotNumber at all), far (k: for the ten blocks around the last one of
 the epoch it gives rounds from k rounds after the true ones on, each led by the true author of its block), no_jsonrpc (answers without
-"jsonrpc": "2.0"), time_shift (seconds added to the time of every block), pad (spaces after every answer). Default: two good servers. A trap server is not given to the programs.
+"jsonrpc": "2.0"), time_shift (seconds added to the time of every block), pad (spaces after every answer), bad_times ({block: seconds added to
+its time}), flaky_slots ({block: n}: no slotNumber in the first n answers about that block). Default: two good servers. A trap server is not given to the programs.
 
 GET /truth?id=&a=&b= on any port gives the own rounds in [a, b) of the true chain, GET /round?b= the true round of block b, GET /time the
 time written in the newest block of the true chain, GET /hits how many requests a server got, how many batches it refused, the blocks its
@@ -45,7 +46,7 @@ STRANGER = {int(k): v for k, v in SC.get("stranger_authors", {}).items()}
 SERVERS = SC.get("servers") or [{"by": "Foundation"}, {"by": "other"}]
 
 class Server:
-    def __init__(self, i, conf): self.i, self.c, self.hits, self.rejected, self.tags, self.times = i, conf, 0, 0, set(), []
+    def __init__(self, i, conf): self.i, self.c, self.hits, self.rejected, self.tags, self.times, self.flaky, self.lock = i, conf, 0, 0, set(), [], {}, threading.Lock()
     def height(self): return TIP - self.c.get("lag", 0)
     def block(self, tag):                                     # the block a call speaks of, or None if this server does not have it
         b = self.height() if tag == "latest" or self.c.get("ignore_block") else int(tag, 16)
@@ -81,13 +82,17 @@ class Server:
         if m == "eth_getBlockByNumber":
             b = self.block(p[0])
             if b is None: return None
-            out = {"number": hex(b), "timestamp": hex(time_of(b) + self.c.get("time_shift", 0))}
+            out = {"number": hex(b), "timestamp": hex(time_of(b) + self.c.get("time_shift", 0) + int(self.c.get("bad_times", {}).get(str(b), 0)))}
             reach = self.c.get("slots", 1500)
             if reach is None or b >= self.height() - reach: out["slotNumber"] = hex(round_of(b))
             wrong = {**(far_rounds(self.c["far"]) if "far" in self.c else {}), **{int(k): v for k, v in self.c.get("bad_slots", {}).items()}}
             if b in wrong:
                 if wrong[b] is None: out.pop("slotNumber", None)
-                else: out["slotNumber"] = hex(wrong[b])
+                else: out["slotNumber"] = wrong[b] if isinstance(wrong[b], str) else hex(wrong[b])      # a string goes as it is: a round that cannot be read
+            flaky = int(self.c.get("flaky_slots", {}).get(str(b), 0))
+            if flaky:
+                with self.lock: n = self.flaky.get(b, 0); self.flaky[b] = n + 1
+                if n < flaky: out.pop("slotNumber", None)
             return out
         if m == "eth_call": return self.call(p)
         raise ValueError(m)
