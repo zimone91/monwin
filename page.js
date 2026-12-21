@@ -87,11 +87,11 @@ function card() {
     else set(`The pause you picked, ${length} long, starts in about`, before ? span(before) : 'any moment now', times);
     $('sound').textContent = late ? 'The page learned too late that it had started.' : on ? 'You will hear two falling notes at the end.'
       : sound.ctx.state !== 'running' ? 'The browser has stopped the sound. Pick the pause again.'
-      : alarm.state === 'unsure' ? `The public RPC does not tell the round now for sure: its two servers do not fit each other, or their newest blocks are more than ${SKEW} s old or ahead by the clock of this device. Until it does there will be no start signal. The script on the node does not need the RPC.`
+      : alarm.state === 'unsure' ? `The page is not sure of the round now: the two RPC servers did not answer within 4 s or do not fit each other, their newest blocks are more than ${SKEW} s old or ahead by the clock of this device, or a new reading of the chain failed. Until their newest blocks fit, there is no start signal. The script on the node does not need the RPC.`
       : `The sound is on: ${SIGNALS}. Keep this tab open and the computer awake. On a phone, keep the page on the screen and the ringer on. The script on the node goes by the newest round proposed in its own log, see below.`;
     document.title = late ? TITLE : `${digits(on ? until(p.to) : before)} ${on ? 'left' : 'to go'} | ${TITLE}`;
   } else if (on) {
-    set('By the forecast a pause is on. It ends in about', end, `The script on the node goes by the newest round proposed in its log. ${list.none ? `There is no other of ${list.size} until ${utc(day(shown.knownUntil))} UTC.` : `For a full restart wait for the next one, at ${utc(day(list.rows[0].from))} UTC.`}`);
+    set('By the forecast a pause is on. It ends in about', end, `The script on the node goes by the newest round proposed in its log. ${list.none ? `There is no other of ${list.size} until ${utc(day(shown.knownUntil))} UTC.` : `For a full restart, wait for the next one, at ${utc(day(list.rows[0].from))} UTC, if it is long enough for your restart.`}`);
   } else if (longest) set(`The longest pause, ${length}, starts in about`, span(until(p.from + CLEAR)), times);
   else if (list.none) set(`No pause of ${list.size} is left in the known schedule. The longest, ${length}, starts in about`, span(until(p.from + CLEAR)), times);
   else set(`The next pause of ${length} starts in about`, span(until(p.from + CLEAR)), times);
@@ -131,8 +131,8 @@ function draw() {
   // the first line says for which network and validator the list is: a list of another one has rounds of its own in these pauses
   const text = code.length ? `# ${asked.net}, validator ${asked.id}\nPAUSES="${code.map((p) => `${p.from}-${p.to}`).join(' ')}"\nNEED=${NEED} bash wait-for-pause.sh "$PAUSES" && systemctl restart monad-bft monad-execution monad-rpc`
     : failed ? FAILED
-    : picked ? `The pause you picked is shorter than ${size}, or than the ${TAKES} rounds that wait-for-pause.sh needs with NEED=${NEED}, so there is no command for it.`
-    : `No pause of ${size} or longer, and of ${TAKES} rounds or more for NEED=${NEED}, to wait for.`;
+    : picked ? `The pause you picked is shorter than ${size}, or has fewer than the ${TAKES} rounds that wait-for-pause.sh needs with NEED=${NEED}, so there is no command for it.`
+    : fit.length ? `No pause of ${size} or longer has the ${TAKES} rounds that wait-for-pause.sh needs with NEED=${NEED}. The table shows the shorter ones.` : `No pause of ${size} or longer to wait for.`;
   if ($('code').textContent !== text) { $('code').textContent = text; uncopied(); }
   $('copy').hidden = !code.length; card();
 }

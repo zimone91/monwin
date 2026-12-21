@@ -1,7 +1,7 @@
 // Writes test/fixtures/border-2646.json: every call that findPauses of chain.js makes at block 132300099 of mainnet, 100 blocks after
 // the last block of epoch 2646, while the next epoch was known, as rpc2.monad.xyz answers it: the one public server that still gives
 // slotNumber that far back. Headers are cut to the fields the program reads. eth_blockNumber is answered with that block + 30, so that
-// the program reads at that block. It only reads: about a hundred calls, a few a second.     node test/fixtures/record-border.mjs
+// the program reads at that block. It only reads: about fifty calls, a few a second.     node test/fixtures/record-border.mjs
 import { writeFileSync } from 'node:fs';
 import * as chain from '../../chain.js';
 const H = 132300099, SOURCE = 'https://rpc2.monad.xyz', calls = new Map(), asked = new Map(), real = globalThis.fetch;

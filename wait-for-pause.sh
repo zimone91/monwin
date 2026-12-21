@@ -4,16 +4,17 @@
 #   NEED=160 bash wait-for-pause.sh "131601362-131602431 131604765-131605913" && systemctl restart monad-bft monad-execution monad-rpc
 #
 # NEED: the seconds your command needs from the moment this script returns until the node is in sync again, with room to spare.
-# The script returns 0 only when the log shows your last round before the pause four rounds back and at least NEED seconds of the
-# pause are still ahead, as long as a round takes at least 0.25 seconds and the clocks of the node and of the blocks differ by less
-# than two seconds. Neither is a rule of the protocol (see Limits in the README). Measure your own restart.
+# The script returns 0 only when the newest round proposed in the log is 4 to 60 rounds past your last round before the pause, and
+# at least NEED seconds of the pause are still ahead, as long as a round takes at least 0.25 seconds and the clocks of the node and of
+# the blocks differ by less than two seconds. Neither is a rule of the protocol (see Limits in the README). Your own block need not be
+# in the log, and where the start of the next epoch is in doubt, your last round may be one in doubt. Measure your own restart.
 #
 # Run it inside tmux. The wait can take an hour, and a lost connection can end it. What you put after && runs on its own when the
 # pause starts, so it has to bring the node back without you.
 #
 # Each pair is your last round before a pause and your first round after it. The list comes from the page or from pauses.py.
 # The current round is read from the log of monad-ledger-tail, a service of the monad package. Run as root, or as a user who may read
-# that log. Needs bash 5 or later, journalctl, timeout and python3, which Ubuntu has.
+# that log. Needs Linux, for /proc/uptime, bash 5 or later, for EPOCHREALTIME, and journalctl, timeout and python3, which Ubuntu has.
 # Returns 1 if it cannot tell the round, if no pause of the list is long enough, if it missed the start, or if too little of the pause is left.
 set -uo pipefail
 die() { echo "wait-for-pause: $*" >&2; exit 1; }
