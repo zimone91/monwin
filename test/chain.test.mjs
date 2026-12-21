@@ -364,3 +364,33 @@ test('r4 1.1 the real readAgain asks both servers for the height and the blocks,
     assert.equal(s?.round, await rpc.round(r.head + 10)); assert.ok((await rpc.hits(2)) > 0, 'the reserve was not asked');
   } finally { Math.random = random; rpc.stop(); }
 });
+
+// ---- 2.8 of the fourth review: the limit of an answer is 4 000 000 bytes however the answer comes, and the rest of a longer one is not read
+{
+  const post = async (huge) => {
+    const { Chain, NETWORKS } = await import('../chain.js'), rpc = await fakeRpc({ ...PLAIN, servers: [{ by: MF, huge }, { by: GS }] }); rpc.use(NETWORKS);
+    return [rpc, new Chain('mainnet').pool.find((x) => x.url === rpc.urls[0]).post([['eth_blockNumber', []]])];
+  };
+  for (const [huge, what, broken, why = /more than 4000000 bytes/] of [
+    [{ bytes: 4_000_042 }, 'ASCII without Content-Length, 42 bytes too many'],
+    [{ bytes: 4_500_055, char: '界' }, '1 500 000 characters of three bytes each, without Content-Length'],
+    [{ bytes: 12_000_000 }, '12 MB without Content-Length', true],
+    [{ bytes: 12_000_000, header: true }, '12 MB with Content-Length', true],
+    [{ bytes: 12_000_000, header: true, status: 502 }, 'HTTP 502 with 12 MB', true, /answers HTTP 502/],
+  ]) {
+    test(`r4 2.8 ${what}: refused${broken ? ', and the rest of it is called off' : ''}`, async () => {
+      const [rpc, asked] = await post(huge);
+      try {
+        await assert.rejects(asked, why);
+        if (broken) {                                                   // the server sees the connection end long before its last byte
+          const t0 = Date.now(); while (!(await rpc.cut(0)) && Date.now() - t0 < 3000) await new Promise((ok) => setTimeout(ok, 50));
+          assert.equal(await rpc.cut(0), 1, 'it was read to the end, or left open');
+        }
+      } finally { rpc.stop(); }
+    });
+  }
+  test('r4 2.8 an answer just under the limit, in characters of three bytes, is read', async () => {
+    const [rpc, asked] = await post({ bytes: 3_999_000, char: '界' });
+    try { assert.deepEqual(await asked, ['0x7']); } finally { rpc.stop(); }
+  });
+}

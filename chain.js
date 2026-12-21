@@ -41,11 +41,13 @@ function num(x, what) {
   if (typeof x !== 'string' || !/^0x[0-9a-fA-F]{1,13}$/.test(x)) throw new Error(`gives ${what} that is not a number`);
   return Number(x);
 }
-/** the 32-byte words of an answer of eth_call */
-function wordsOf(x, what) {
+/** an answer of eth_call in lower case, once it is checked to be whole 32-byte words; the words themselves are not made here */
+function callHex(x, what) {
   if (typeof x !== 'string' || !/^0x([0-9a-fA-F]{64})*$/.test(x)) throw new Error(`gives ${what} that cannot be read`);
-  return words(x.toLowerCase());
+  return x.toLowerCase();
 }
+/** the 32-byte words of an answer of eth_call */
+const wordsOf = (x, what) => words(callHex(x, what));
 
 /** many calls to the staking precompile in one, through Multicall3.aggregate3 */
 export function packCalls(datas) {
@@ -80,6 +82,19 @@ export function unpackResults(hex) {
 // the server than a second, as long as the difference stays under 100 ms. POSTS: requests in a window, under the 5 batches a second that
 // the Foundation lists for its servers. MOST: bytes of an answer at most, as in pauses.py, so that no answer holds the page up.
 const sent = new Map(), WINDOW = 1100, POSTS = 4, MOST = 4_000_000;
+/** the body of an answer as text: it is read in parts, and the reading stops once it passes MOST bytes (post() calls the rest of it off) */
+async function textOf(res) {
+  if (!res.body) return '';
+  const reader = res.body.getReader(), parts = []; let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if ((n += value.byteLength) > MOST) throw new Error(`gives an answer of more than ${MOST} bytes`);
+    parts.push(value);
+  }
+  const all = new Uint8Array(n); let at = 0; for (const p of parts) { all.set(p, at); at += p.byteLength; }
+  return new TextDecoder().decode(all);
+}
 /** One RPC server. It sends at most BATCH calls in a request and no more than its rate in any second, and it checks every answer. */
 class Server {
   constructor(url, by, rate) {
@@ -104,9 +119,9 @@ class Server {
       catch (e) { throw new Error(`cannot be reached (${e.message})`); }
       if (!res.ok) throw new Error(`answers HTTP ${res.status}`);
       if (Number(res.headers.get('content-length')) > MOST) throw new Error(`gives an answer of more than ${MOST} bytes`);
-      const text = await res.text(); if (text.length > MOST) throw new Error(`gives an answer of more than ${MOST} bytes`);
+      const text = await textOf(res);
       try { out = JSON.parse(text); } catch { throw new Error('gives an answer that is not JSON'); }
-    } finally { clearTimeout(limit); signal?.removeEventListener('abort', off); }
+    } finally { clearTimeout(limit); signal?.removeEventListener('abort', off); stop.abort(); }   // a body that is not read to its end is called off
     if (!Array.isArray(out) || out.length !== calls.length) throw new Error(`gives ${Array.isArray(out) ? out.length : 'no list of'} answers to ${calls.length} questions`);
     const got = [];
     for (const x of out) {
@@ -192,7 +207,7 @@ export class Chain {
     if (ids.some((id) => id < 1n || id >= 1n << 32n) || new Set(ids).size !== ids.length) throw new Error('The list of validators from the RPC holds a wrong or repeated ID. MONwin gives no pauses from it.');
     if (!ids.length) return new Schedule([]);
     const rows = await this.both([['eth_call', [{ to: MULTICALL, data: packCalls(ids.map((id) => GET.validator + word(id))) }, hexOf(H)]]], ([x]) => {
-      wordsOf(x, 'the stakes'); const out = unpackResults(x.toLowerCase());
+      const out = unpackResults(callHex(x, 'the stakes'));
       if (out.length !== ids.length) throw new Error(`gives the stakes of ${out.length} validators for ${ids.length}`);
       return out.map((hex, i) => {
         const w = wordsOf(hex, 'a validator'), at = w.length > 10 ? Number(w[10]) : -1, len = at >= 0 && at + 32 <= (hex.length - 2) / 2 ? Number(BigInt('0x' + hex.slice(2 + 2 * at, 66 + 2 * at))) : -1;

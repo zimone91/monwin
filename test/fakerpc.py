@@ -14,7 +14,9 @@ stuck_cursor, stale_consensus (its list of the next epoch is the one from before
 order), dead (HTTP 500), drip (sends its answers one byte a second), bad_slots ({block: round} it gives instead of the true one, null: no slotNumber at all), far (k: for the ten blocks around the last one of
 the epoch it gives rounds from k rounds after the true ones on, each led by the true author of its block), no_jsonrpc (answers without
 "jsonrpc": "2.0"), time_shift (seconds added to the time of every block), pad (spaces after every answer), bad_times ({block: seconds added to
-its time}), flaky_slots ({block: n}: no slotNumber in the first n answers about that block), slow (seconds before every answer). Default: two good servers. A trap server is not given to the programs.
+its time}), flaky_slots ({block: n}: no slotNumber in the first n answers about that block), slow (seconds before every answer),
+huge ({bytes, char, header, status}: every answer is that many bytes, the right results with a field filled up with char, "x" by
+default; header: with Content-Length; status: 200 by default; an answer that the client breaks off counts in cut of /hits). Default: two good servers. A trap server is not given to the programs.
 
 GET /truth?id=&a=&b= on any port gives the own rounds in [a, b) of the true chain, GET /round?b= the true round of block b, GET /time the
 time written in the newest block of the true chain, GET /hits how many requests a server got, how many batches it refused, the blocks its
@@ -46,7 +48,7 @@ STRANGER = {int(k): v for k, v in SC.get("stranger_authors", {}).items()}
 SERVERS = SC.get("servers") or [{"by": "Foundation"}, {"by": "other"}]
 
 class Server:
-    def __init__(self, i, conf): self.i, self.c, self.hits, self.rejected, self.tags, self.times, self.flaky, self.lock = i, conf, 0, 0, set(), [], {}, threading.Lock()
+    def __init__(self, i, conf): self.i, self.c, self.hits, self.rejected, self.tags, self.times, self.flaky, self.lock, self.cut = i, conf, 0, 0, set(), [], {}, threading.Lock(), 0
     def height(self): return TIP - self.c.get("lag", 0)
     def block(self, tag):                                     # the block a call speaks of, or None if this server does not have it
         b = self.height() if tag == "latest" or self.c.get("ignore_block") else int(tag, 16)
@@ -124,6 +126,7 @@ def handler(srv):
             srv.hits += 1; qs = json.loads(self.rfile.read(int(self.headers["Content-Length"]))); one = not isinstance(qs, list); qs = [qs] if one else qs
             srv.times.append([time.monotonic(), len(qs), self.headers.get("User-Agent", "")])
             if srv.c.get("slow"): time.sleep(srv.c["slow"])
+            if srv.c.get("huge"): return self.huge(qs, srv.c["huge"])
             if srv.c.get("dead"): return self.reply({"error": "down"}, 500)
             if srv.c.get("redirect"): return self.reply({}, 307, [("Location", TRAP)])
             if len(qs) > srv.c.get("batch_limit", 1000): srv.rejected += 1; return self.reply({"error": "batch too large"}, 413)
@@ -136,11 +139,20 @@ def handler(srv):
                 for x in out: del x["jsonrpc"]
             if srv.c.get("reverse"): out.reverse()
             self.reply(out[0] if one else out, drip=srv.c.get("drip", False))
+        def huge(self, qs, h):
+            ch = h.get("char", "x"); base = json.dumps([{"jsonrpc": "2.0", "id": q.get("id"), "result": "0x7", "pad": ""} for q in qs], ensure_ascii=False).encode()
+            fill = (h["bytes"] - len(base)) // len(ch.encode()); body = base.replace(b'"pad": ""', b'"pad": "' + (ch * fill).encode() + b'"', 1)
+            self.send_response(h.get("status", 200)); self.send_header("Content-Type", "application/json")
+            if h.get("header"): self.send_header("Content-Length", str(len(body)))
+            self.end_headers(); self.close_connection = True                     # without Content-Length the answer ends with the connection
+            try:
+                for i in range(0, len(body), 65536): self.wfile.write(body[i:i + 65536])
+            except OSError: srv.cut += 1
         def do_GET(self):
             global TIP
             u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
             if u.path == "/settip": TIP = int(q["b"][0]); return self.reply({"tip": TIP})      # the chain grows: every server sees the new newest block
-            if u.path == "/hits": return self.reply({"hits": srv.hits, "rejected": srv.rejected, "tags": sorted(srv.tags), "times": srv.times})
+            if u.path == "/hits": return self.reply({"hits": srv.hits, "rejected": srv.rejected, "tags": sorted(srv.tags), "times": srv.times, "cut": srv.cut})
             if u.path == "/round": return self.reply({"round": round_of(int(q["b"][0]))})
             if u.path == "/time": return self.reply({"time": time_of(TIP)})
             i, a, b = int(q["id"][0]), int(q["a"][0]), int(q["b"][0])

@@ -1,5 +1,5 @@
 """python3 -m unittest discover test        The same checks as test/schedule.test.mjs, for the terminal version. No network needed."""
-import json, os, subprocess, sys, time, unittest
+import json, os, subprocess, sys, threading, time, types, unittest, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(HERE))
 import pauses
 F = json.load(open(os.path.join(HERE, "fixtures.json")))
@@ -17,6 +17,8 @@ class Pauses(unittest.TestCase):
         for bad in ([0, 1, 32, 1, 0, 32, 7], [32, 1, 32, 2, 64, 32, 7], [32, 1, 32, 1, 96, 32, 7, 7],          # С: offsets and the flag that the layout fixes
                     [0, 1, 32, 1, 64, 32, 7], [32, 2, 64, 64, 1, 64, 32, 7], [32, 1, 64, 99, 1, 64, 32, 7], [32, 1, 32, 1, 64, 32, 7, 9]):   # № 12: two places for one
             with self.assertRaisesRegex(ValueError, "cannot be read"): pauses.unpack_results("0x" + "".join(map(w, bad)))   # result, a gap, a tail
+        odd = "0x" + "".join(map(w, [32, 2, 64, 224, 1, 64, 33])) + "ab" * 33 + "0" * 62 + "".join(map(w, [1, 64, 32])) + "cd" * 32   # № 12 of the fourth
+        self.assertEqual(pauses.unpack_results(odd), ["0x" + "ab" * 33, "0x" + "cd" * 32])                                          # review: 33 bytes, two words
     def test_command_line(self):                     # О: what the command line refuses, before any request (a dead proxy keeps it off the network)
         env = dict(os.environ, https_proxy="http://127.0.0.1:9", http_proxy="http://127.0.0.1:9")
         for args in (["109", "mainnet", "0", "extra"], ["0"], ["007"], ["109", "testnet", "00000"], []):
@@ -32,6 +34,28 @@ class Pauses(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no whole answer in 1 s"): pauses.Server(srv.url, "x", 15).post([("eth_blockNumber", [])])
             self.assertLess(time.monotonic() - t0, 2, "the headers held the request")
         finally: pauses.TIMEOUT = before; srv.stop()
+    # ---- the fourth review (Codex, 20 December): 2.8, and № 10 of 1.1
+    def test_a_late_read_ends_soon(self):            # the thread of a read whose time is up stops at its next part, and closes the connection
+        from slowserver import SlowBody
+        srv = SlowBody(); before = set(threading.enumerate())
+        try:
+            with self.assertRaisesRegex(TimeoutError, "no whole answer in 1 s"): pauses.whole(urllib.request.Request(srv.url, data=b"[]"), 1)
+            t0 = time.monotonic()
+            while [t for t in set(threading.enumerate()) - before if t.is_alive()] and time.monotonic() - t0 < 5: time.sleep(0.05)
+            self.assertEqual([t for t in set(threading.enumerate()) - before if t.is_alive()], [], "the read lives on")
+        finally: srv.stop()
+    def test_the_rate_does_not_follow_the_clock_of_the_computer(self):   # a clock put back an hour makes no wait of an hour
+        n, real_time, real_whole = [0], pauses.time, pauses.whole
+        def jumped(): n[0] += 1; return time.time() - (3600 if n[0] > 2 else 0)
+        def short(s):
+            if s > 5: raise AssertionError("asked to wait %.0f s" % s)
+            time.sleep(s)
+        pauses.time = types.SimpleNamespace(time=jumped, monotonic=time.monotonic, sleep=short)
+        pauses.whole = lambda request, seconds: b'[{"jsonrpc": "2.0", "id": 0, "result": "0x1"}]'
+        try:
+            s = pauses.Server("http://127.0.0.1:9/", "x", 2)
+            for _ in range(3): self.assertEqual(s.post([("eth_blockNumber", [])]), ["0x1"])
+        finally: pauses.time, pauses.whole = real_time, real_whole
     def test_a_rate_below_one_is_refused(self):
         for rate in (0, -1, 1.5, "15"):
             with self.assertRaises(pauses.Refused): pauses.Server("http://127.0.0.1:9/", "x", rate)

@@ -42,10 +42,14 @@ def num(x, what):
     if not isinstance(x, str) or not re.fullmatch(r"0x[0-9a-fA-F]{1,13}", x): raise ValueError("gives %s that is not a number" % what)
     return int(x, 16)
 
+def call_hex(x, what):
+    """an answer of eth_call in lower case, once it is checked to be whole 32-byte words; the words themselves are not made here"""
+    if not isinstance(x, str) or not re.fullmatch(r"0x(?:[0-9a-fA-F]{64})*", x): raise ValueError("gives %s that cannot be read" % what)
+    return x.lower()
+
 def words_of(x, what):
     """the 32-byte words of an answer of eth_call"""
-    if not isinstance(x, str) or not re.fullmatch(r"0x(?:[0-9a-fA-F]{64})*", x): raise ValueError("gives %s that cannot be read" % what)
-    return words(x.lower())
+    return words(call_hex(x, what))
 
 def pack_calls(datas):
     """many calls to the staking precompile in one, through Multicall3.aggregate3"""
@@ -227,7 +231,7 @@ class Chain:
         if any(not 1 <= i < 1 << 32 for i in ids) or len(set(ids)) != len(ids): raise Refused("The list of validators from the RPC holds a wrong or repeated ID. MONwin gives no pauses from it.")
         if not ids: return Schedule([])
         def stakes(x):
-            words_of(x[0], "the stakes"); out = unpack_results(x[0].lower())
+            out = unpack_results(call_hex(x[0], "the stakes"))
             if len(out) != len(ids): raise ValueError("gives the stakes of %d validators for %d" % (len(out), len(ids)))
             rows = []
             for vid, h in zip(ids, out):
