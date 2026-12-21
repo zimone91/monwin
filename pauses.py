@@ -27,6 +27,7 @@ BATCH, PAGES = 10, 10                                # calls in one request (two
 BROKEN = -1                                          # a round that a server gives but that cannot be read: it differs from any
 BACK = (1000, 400, 150)                              # blocks back for the length of a round: most servers give rounds only for the newest ~1000 blocks
 TIMES = (1_500_000_000, 4_100_000_000)               # seconds: the time of a block is from 2017 to 2100, else it is no date
+SKEW = 5                                             # seconds that the newest block of one server may be behind that of the other (see chain.js)
 M32, M64 = (1 << 32) - 1, (1 << 64) - 1
 TIMEOUT, MOST = 15, 4_000_000                        # seconds for a whole answer of a server, and its bytes at most
 WINDOW, POSTS = 1.1, 4                               # seconds over which `rate` calls and POSTS requests are counted: a second and 100 ms for the way
@@ -206,12 +207,20 @@ class Chain:
     def read(self, data, block): return ("eth_call", [{"to": STAKING, "data": data}, hex(block)])
 
     def height(self):
-        """the newest block, as the slower of the two servers has it, and when it was seen"""
+        """the newest block, as the slower of the two servers has it, and when it was seen; as height() in chain.js: one further behind the
+        other than LAG blocks or SKEW seconds gives its place, and a higher block with an earlier time, or one block with two times, is refused"""
+        def newest(x):
+            h = x[0]
+            if not isinstance(h, dict): raise ValueError("gives no newest block")
+            b, t = num(h.get("number"), "a block number"), num(h.get("timestamp"), "a time")
+            if not TIMES[0] <= t <= TIMES[1]: raise ValueError("gives a time of block %d that cannot be right" % b)
+            return b, t
         while True:
-            get = lambda i: self.one(i, [("eth_blockNumber", [])], lambda x: num(x[0], "a block number"))
-            with ThreadPoolExecutor(2) as ex: a, b = ex.map(get, (0, 1))
-            if abs(a - b) <= LAG: return min(a, b), time.time()
-            with self.lock: self.drop(0 if a < b else 1, "is %d blocks behind" % abs(a - b))
+            get = lambda i: self.one(i, [("eth_getBlockByNumber", ["latest", False])], newest)
+            with ThreadPoolExecutor(2) as ex: (a, ta), (c, tc) = ex.map(get, (0, 1))
+            if (c - a) * (tc - ta) < 0 or (a == c and ta != tc): raise self.differ("the times of their newest blocks")
+            if abs(a - c) <= LAG and abs(ta - tc) <= SKEW: return min(a, c), time.time()
+            with self.lock: self.drop(0 if a < c else 1, "is %d blocks behind" % abs(a - c) if abs(a - c) > LAG else "is %d s behind" % abs(ta - tc))
     def epoch(self, H):
         """(epoch, next_known) at block H: next_known from the last block of an epoch on, when the stakes of the next one are fixed"""
         def read(x):
@@ -321,9 +330,14 @@ def find_pauses(network, vid, say=lambda text: None):
     head = chain.blocks(H - LOOK + 1, H, full=True)                                  # these ten need their rounds: a server without them gives its place
     check(head, lambda r, who: now.leader(r) == who)
     rnd, head_time = head[-1][2], head[-1][1]
-    # the round of the newest block when both servers give it, else the least it can be (see tipOf in chain.js)
-    least = rnd + (latest - H); x = chain.blocks(latest, latest)[0]; tip = least if x[2] is None else x[2]
-    if tip < least: raise Refused("The rounds of blocks %d and %d from the RPC cannot be right. MONwin gives no pauses from them." % (H, latest))
+    # the round of the newest block, which both servers have to give, with no estimate in its stead (see tipOf in chain.js)
+    none = "The public RPC does not answer: "
+    try: x = chain.blocks(latest, latest, full=True)[0]
+    except Refused as e:
+        if str(e).startswith(none): raise Refused("The public RPC does not give the round of its newest block, so there are no pauses at all: " + str(e)[len(none):])
+        raise
+    if x[2] < rnd + (latest - H) or x[1] < head_time: raise Refused("The rounds and times of blocks %d and %d from the RPC cannot be right. MONwin gives no pauses from them." % (H, latest))
+    tip = x[2]
     back = None
     for d in BACK:
         x = chain.blocks(H - d, H - d)[0]

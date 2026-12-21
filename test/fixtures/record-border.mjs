@@ -1,7 +1,8 @@
 // Writes test/fixtures/border-2646.json: every call that findPauses of chain.js makes at block 132300099 of mainnet, 100 blocks after
 // the last block of epoch 2646, while the next epoch was known, as rpc2.monad.xyz answers it: the one public server that still gives
-// slotNumber that far back. Headers are cut to the fields the program reads. eth_blockNumber is answered with that block + 30, so that
-// the program reads at that block. It only reads: about fifty calls, a few a second.     node test/fixtures/record-border.mjs
+// slotNumber that far back. Headers are cut to the fields the program reads. The newest block ("latest") is answered with block + 30,
+// the header that the source gives for it, so that the program reads at that block. It only reads: about fifty calls, a few a second.
+//     node test/fixtures/record-border.mjs
 import { writeFileSync } from 'node:fs';
 import * as chain from '../../chain.js';
 const H = 132300099, SOURCE = 'https://rpc2.monad.xyz', calls = new Map(), asked = new Map(), real = globalThis.fetch;
@@ -21,7 +22,8 @@ function source(qs) {
   return asked.get(key);
 }
 globalThis.fetch = async (url, { body }) => {
-  const qs = JSON.parse(body), ask = qs.filter((q) => q.method !== 'eth_blockNumber'), got = ask.length ? await source(ask) : [];
+  const pin = (q) => (q.method === 'eth_getBlockByNumber' && q.params[0] === 'latest' ? { ...q, params: ['0x' + (H + 30).toString(16), q.params[1]] } : q);
+  const qs = JSON.parse(body), ask = qs.filter((q) => q.method !== 'eth_blockNumber').map(pin), got = ask.length ? await source(ask) : [];
   return new Response(JSON.stringify(qs.map((q) => {
     let result = q.method === 'eth_blockNumber' ? '0x' + (H + 30).toString(16) : got.find((x) => x.id === q.id)?.result;
     if (q.method === 'eth_getBlockByNumber' && result) result = { number: result.number, timestamp: result.timestamp, slotNumber: result.slotNumber };

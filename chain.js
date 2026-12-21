@@ -176,13 +176,23 @@ export class Chain {
   differ(what) { return new Error(`Two public RPC servers, ${this.pair[0]?.host} and ${this.pair[1]?.host}, disagree about ${what}. MONwin gives no pauses from such answers. Try again in a few minutes.`); }
   read(data, block) { return ['eth_call', [{ to: STAKING, data }, hexOf(block)]]; }
 
-  /** the newest block, as the slower of the two servers has it, and when it was seen */
+  /**
+   * the newest block, as the slower of the two servers has it, and when it was seen. Each server gives its newest block with the time
+   * written in it. One further behind the other than LAG blocks, or than SKEW seconds by those two times, gives its place: its newest
+   * round would already be an old one. A higher block with an earlier time, or one block with two times, is refused.
+   */
   async height() {
     for (;;) {
-      const get = (i) => this.one(i, [['eth_blockNumber', []]], ([h]) => num(h, 'a block number'));
-      const [a, b] = await Promise.all([get(0), get(1)]);
-      if (Math.abs(a - b) <= LAG) return { latest: Math.min(a, b), seenAt: clock() };
-      this.drop(a < b ? 0 : 1, `is ${Math.abs(a - b)} blocks behind`);
+      const get = (i) => this.one(i, [['eth_getBlockByNumber', ['latest', false]]], ([h]) => {
+        if (!h || typeof h !== 'object') throw new Error('gives no newest block');
+        const b = num(h.number, 'a block number'), t = num(h.timestamp, 'a time');
+        if (t < TIMES[0] || t > TIMES[1]) throw new Error(`gives a time of block ${b} that cannot be right`);
+        return { b, t };
+      });
+      const [x, y] = await Promise.all([get(0), get(1)]), blocks = Math.abs(x.b - y.b), seconds = Math.abs(x.t - y.t);
+      if (Math.sign(x.b - y.b) * Math.sign(x.t - y.t) < 0 || (x.b === y.b && x.t !== y.t)) throw this.differ('the times of their newest blocks');
+      if (blocks <= LAG && seconds <= SKEW) return { latest: Math.min(x.b, y.b), seenAt: clock() };
+      this.drop(x.b < y.b ? 0 : 1, blocks > LAG ? `is ${blocks} blocks behind` : `is ${seconds} s behind`);
     }
   }
   /** { epoch, nextKnown } at block H: nextKnown from the last block of an epoch on, when the stakes of the next one are fixed */
@@ -286,13 +296,20 @@ function check(blocks, fits) {
 }
 
 /**
- * The round of block `latest` when both servers give it, else the least it can be, the round of block `head` and one for every block
- * between them: rounds without a block after `head` would make that estimate too low. A round below the least is wrong data.
+ * The round of block `latest`, which both servers have to give: a server without it gets a second try, then gives its place. There is
+ * no estimate in its stead, so without it the whole reading gives no pauses, and the message says so. The round is at least that of
+ * block `head` and one for every block between them, and the time of `latest` is not earlier than that of `head`: anything else is
+ * wrong data.
  */
-async function tipOf(chain, latest, head, round) {
-  const least = round + (latest - head), [x] = await chain.blocks(latest, latest);
-  if (x.slot === null) return least;
-  if (x.slot < least) throw new Error(`The rounds of blocks ${head} and ${latest} from the RPC cannot be right. MONwin gives no pauses from them.`);
+async function tipOf(chain, latest, head, round, headTime) {
+  let x;
+  try { [x] = await chain.blocks(latest, latest, { full: true }); }
+  catch (e) {
+    const none = 'The public RPC does not answer: ';
+    if (typeof e?.message === 'string' && e.message.startsWith(none)) throw new Error(`The public RPC does not give the round of its newest block, so there are no pauses at all: ${e.message.slice(none.length)}`);
+    throw e;
+  }
+  if (x.slot < round + (latest - head) || x.t < headTime) throw new Error(`The rounds and times of blocks ${head} and ${latest} from the RPC cannot be right. MONwin gives no pauses from them.`);
   return x.slot;
 }
 
@@ -324,7 +341,7 @@ export async function findPauses(network, id, say = () => {}, limit = {}) {
   say('Finding the current round');
   const head = await chain.blocks(H - LOOK + 1, H, { full: true });  // these ten need their rounds: a server without them gives its place
   check(head, (r, who) => now.leader(r) === who);
-  const round = head.at(-1).slot, headTime = head.at(-1).t, tip = await tipOf(chain, latest, H, round);
+  const round = head.at(-1).slot, headTime = head.at(-1).t, tip = await tipOf(chain, latest, H, round, headTime);
   let back = null;
   for (const d of BACK) { const [x] = await chain.blocks(H - d, H - d); if (x.slot !== null) { back = x; break; } }
   if (!back) throw new Error('The public RPC gives no rounds (slotNumber) for recent blocks. Try again in a minute.');
@@ -380,7 +397,7 @@ export async function readAgain(r, seconds = 10, limit = {}) {
   const mine = r.reads = (r.reads ?? 0) + 1, t0 = performance.now(), chain = r.chain.view(limit);     // limit: the signal and time of this question
   const { latest, seenAt } = await chain.height(), head = latest - BEHIND, win = await chain.blocks(head - LOOK + 1, head, { full: true });
   check(win, r.fits);
-  const tip = await tipOf(chain, latest, head, win.at(-1).slot);
+  const tip = await tipOf(chain, latest, head, win.at(-1).slot, win.at(-1).t);
   if (mine !== r.reads || head < r.head || performance.now() - t0 > seconds * 1000) return null;
   const before = new Map(r.win.map((x) => [x.b, x])), last = r.win.at(-1), next = win.find((x) => x.b > last.b);
   if (win.some((x) => before.has(x.b) && (before.get(x.b).slot !== x.slot || before.get(x.b).t !== x.t))

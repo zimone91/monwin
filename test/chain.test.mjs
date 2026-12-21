@@ -201,7 +201,9 @@ test('№ 3 times of blocks that are no dates: both programs refuse, and the com
     await refuse(rpc, 109, await run(rpc, 109), /time of block \d+ that cannot be right/);
     const cli = await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by });
     assert.equal(cli.code, 1, JSON.stringify(cli)); assert.equal(cli.out, '');
-  }).then(() => scene({ ...PLAIN, servers: [{ by: MF, time_shift: 1e13 }, { by: GS }, { by: MF }] }, async (rpc) => holds(rpc, 109, await run(rpc, 109)))));
+  }).then(() => scene({ ...PLAIN, servers: [{ by: MF, time_shift: -300000000 }, { by: GS, time_shift: -300000000 }] },   // before 2017 (r5 2.10)
+    async (rpc) => refuse(rpc, 109, await run(rpc, 109), /time of block \d+ that cannot be right/)))
+    .then(() => scene({ ...PLAIN, servers: [{ by: MF, time_shift: 1e13 }, { by: GS }, { by: MF }] }, async (rpc) => holds(rpc, 109, await run(rpc, 109)))));
 
 test('№ 3 a reading that is called off between two requests of one question sends the second one no more', async () => {
   const rpc = await fakeRpc(PLAIN), real = globalThis.fetch, stop = new AbortController(); let sent = 0;
@@ -320,6 +322,33 @@ test('the share of a validator that is only in the next set is said to be of the
   }
 }
 
+// ---- 2.1 of the fifth review (Codex, 21 December): the round of the newest block comes from both servers and from no estimate, and a
+// server whose newest block is behind the other's by more than SKEW seconds gives its place. 2000 rounds without a block right after H:
+// counted from H, the pause 131567533-131568639 still looks ahead, but it ended 351 rounds before the newest block.
+{
+  const AFTER = { ...PLAIN, tip: 131406000, offsets: [[0, 160990], [131405971, 162990]] }, OVER = '131567533-131568639';
+  const newest = async (rpc) => {                                  // both programs, the pair fixed (A and B), and the command line
+    const out = await run(rpc, 109, true), tip = await rpc.round(131406000);
+    for (const [who, r] of Object.entries(out)) { assert.ok(!r.error, `${who}: ${r.error}`); assert.equal(r.tip, tip, `${who}: the newest round`); }
+    const cli = await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by, fixed: true }), pairs = cli.out.match(/PAUSES="([^"]*)"/)?.[1].split(' ').filter(Boolean) ?? [];
+    assert.ok(pairs.length > 0, cli.out); assert.ok(!pairs.includes(OVER), `the command holds ${OVER}, which ended before the newest block`);
+    assert.equal(pairs[0], '131576549-131577465', cli.out);
+  };
+  test('r5 2.1 a server that gives no round of the newest block: a reserve takes its place, and no pause that is over is in the command', () =>
+    scene({ ...AFTER, servers: [{ by: MF, bad_slots: { 131406000: null } }, { by: GS }, { by: MF }] }, newest));
+  test('r5 2.1 a server 30 blocks behind the other, 609 s by the times of the two blocks: a reserve takes its place, and no pause that is over is in the command', () =>
+    scene({ ...AFTER, servers: [{ by: MF, lag: 30 }, { by: GS }, { by: MF }] }, newest));
+  test('r5 2.1 no server gives the round of the newest block: no pauses at all, and the message says so', () =>
+    scene({ ...AFTER, servers: [{ by: MF, bad_slots: { 131406000: null } }, { by: GS, bad_slots: { 131406000: null } }] }, async (rpc) =>
+      refuse(rpc, 109, await run(rpc, 109, true), /does not give the round of its newest block, so there are no pauses at all: .*131406000/)));
+  test('r5 2.1 the newest block 100 s earlier than block H by the times written in them: both programs refuse', () =>
+    scene({ ...PLAIN, servers: [{ by: MF, bad_times: { [PLAIN.tip]: -100 } }, { by: GS, bad_times: { [PLAIN.tip]: -100 } }] }, async (rpc) =>
+      refuse(rpc, 109, await run(rpc, 109, true), /The rounds and times of blocks \d+ and \d+ from the RPC cannot be right/)));
+  test('r5 2.1 a higher newest block with an earlier time than the lower one: both programs refuse', () =>
+    scene({ ...PLAIN, servers: [{ by: MF, lag: 1 }, { by: GS, bad_times: { [PLAIN.tip]: -100 } }] }, async (rpc) =>
+      refuse(rpc, 109, await run(rpc, 109, true), /disagree about the times of their newest blocks/)));
+}
+
 // ---- 1.2 of the fourth review: a start of the next epoch before the round after the newest one, with every author right. 5001 rounds
 // without a block right after the last block of the epoch: by the chain the next epoch has begun, but the epoch still says it has not.
 test('r4 1.2 a start of the next epoch before the round after the newest one, the authors all right: both programs refuse', () =>
@@ -413,7 +442,7 @@ test('r4 2.9 rounds without a block after H: both programs count from the round 
 test('r4 2.9 a round of the newest block below that of H and the blocks after it: both programs refuse', async () => {
   const first = await fakeRpc(PLAIN), least = (await first.round(PLAIN.tip - 30)) + 30; first.stop();
   await scene({ ...PLAIN, servers: [{ by: MF, bad_slots: { [PLAIN.tip]: least - 1 } }, { by: GS, bad_slots: { [PLAIN.tip]: least - 1 } }] }, async (rpc) =>
-    refuse(rpc, 109, await run(rpc, 109), /The rounds of blocks \d+ and \d+ from the RPC cannot be right/));
+    refuse(rpc, 109, await run(rpc, 109), /The rounds and times of blocks \d+ and \d+ from the RPC cannot be right/));
 });
 test('r4 2.9 the command line prints no pause that began while it read the chain (1.1, finding 9)', () =>
   scene({ ...PLAIN, tip: 131406546, servers: [{ by: MF, slow: 0.4 }, { by: GS, slow: 0.4 }] }, async (rpc) => {
@@ -439,3 +468,31 @@ test('r4 the answer of Multicall about the stakes is checked as a string first: 
     await scene({ ...PLAIN, servers: [{ by: MF, garble }, { by: GS, garble }] }, async (rpc) => refuse(rpc, 109, await run(rpc, 109), /gives the stakes that cannot be read/));
   }
 });
+
+// ---- 2.1 of the fifth review, the checks of the newest blocks in height() and tipOf() (the lead's mutants, 21 December): one block with
+// two times; two newest blocks within LAG blocks but more than SKEW seconds apart by the times written in them; and two rounds for one
+// newest block, which is a disagreement, not a missing round
+/** each program alone, one after the other, and how often it asked the third server, the reserve */
+const alone = async (rpc, id) => {
+  const out = {};
+  for (const [who, f] of [['js', () => js(rpc, id, { fixed: true })], ['py', () => python({ net: 'mainnet', id, rpc: rpc.urls, by: rpc.by, fixed: true })]]) {
+    const before = await rpc.hits(2), r = await f(); out[who] = { r, reserve: (await rpc.hits(2)) - before };
+  }
+  return out;
+};
+test('r5 2.1 both servers give the same newest block, its times 3 s apart: both programs refuse, and no reserve is asked', () =>
+  scene({ ...PLAIN, servers: [{ by: MF, bad_times: { [PLAIN.tip]: 3 } }, { by: GS }, { by: MF }] }, async (rpc) => {
+    await refuse(rpc, 109, await run(rpc, 109, true), /disagree about the times of their newest blocks/); assert.equal(await rpc.hits(2), 0, 'a reserve was asked');
+  }));
+test('r5 2.1 a server 40 blocks behind the other, 12 s by the times of the two blocks: each program puts a reserve in its place; 5 blocks, 1.5 s: it stays', async () => {
+  for (const [lag, asks] of [[40, true], [5, false]]) {
+    await scene({ ...PLAIN, tip: 131406000, servers: [{ by: MF, lag }, { by: GS }, { by: MF }] }, async (rpc) => {   // PLAIN is 11 rounds into its epoch
+      for (const [who, { r, reserve }] of Object.entries(await alone(rpc, 109))) {
+        await truthful(rpc, 109, r, `${who}, ${lag} blocks behind:`); assert.equal(reserve > 0, asks, `${who}, ${lag} blocks behind: ${reserve} requests to the reserve`);
+      }
+    });
+  }
+});
+test('r5 2.1 the two servers give two rounds for the same newest block: both programs say that they disagree, not that there is no round', () =>
+  scene({ ...PLAIN, servers: [{ by: MF, bad_slots: { [PLAIN.tip]: PLAIN.tip + 160991 } }, { by: GS }] }, async (rpc) =>
+    refuse(rpc, 109, await run(rpc, 109, true), /^Two public RPC servers, .* disagree about /)));

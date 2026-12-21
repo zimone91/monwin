@@ -552,7 +552,7 @@ test('r4 2.3 an older full reading that comes after a newer one of the watch is 
   try {
     await p.ask(109); const tr = p.$('rows').querySelectorAll('tr').find((x) => Number(x.dataset.from) === 131567533); assert.ok(tr, 'no row 131567533');
     pickRow(p, tr); await flush(); assert.equal(picked(p), 1, 'the pick did not take');
-    const heights = h.hold((cs) => cs.some((c) => c.method === 'eth_blockNumber')), old = h.hold((cs) => cs.some((c) => blockOf(c) !== null && blockOf(c) < T0 + 500));
+    const heights = h.hold((cs) => cs.some((c) => c.method === 'eth_getBlockByNumber' && c.params?.[0] === 'latest')), old = h.hold((cs) => cs.some((c) => blockOf(c) !== null && blockOf(c) < T0 + 500));
     await new Promise((ok) => setTimeout(ok, 1300));             // the window of the rate of each server is empty again: A asks at once
     await p.rpc.settip(T0 + 1000); p.jump(300); p.tick();         // five minutes on: the full reading A begins, and the watch sees the jump
     assert.equal(heights.count, 2, 'reading A did not ask for the height at once'); heights.release(2);
@@ -592,7 +592,7 @@ test('r4 2.5в a watch turned off while it waits for the chain asks it nothing m
   globalThis.AudioContext = sound.Context;
   try {
     await p.ask(109); const tr = p.$('rows').querySelectorAll('tr').find((x) => Number(x.dataset.from) === 131567533); assert.ok(tr, 'no row 131567533');
-    const heights = h.hold((cs) => cs.some((c) => c.method === 'eth_blockNumber'));
+    const heights = h.hold((cs) => cs.some((c) => c.method === 'eth_getBlockByNumber' && c.params?.[0] === 'latest'));
     pickRow(p, tr); await flush(); await until(() => heights.count >= 2, 'the watch to ask for the height');
     p.$('off').dispatch('click'); const seen = h.seen;
     heights.done(); heights.release(); for (let i = 0; i < 30; i++) await settle();
