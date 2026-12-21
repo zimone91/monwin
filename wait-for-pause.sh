@@ -60,11 +60,12 @@ PY
 fresh() { timeout -k 2 "$READ_S" bash -o pipefail -c 'trap : TERM; journalctl -u "$1" --since=-30s --no-pager -o cat 2>/dev/null | python3 -I -c "$2"' _ "$UNIT" "$NEWEST"; }
 # True when a stamp in milliseconds is fresh by the clock of this machine at this moment: at most STALE_MS old and at most AHEAD_MS
 # ahead. The clock of bash itself, so that no outside command can hold the check. Asked right before every decision, so that the time
-# of reading counts too. It leaves the age in ms, for the last check.
-young() { local us=${EPOCHREALTIME/[.,]/}; (( ms = us / 1000 - $1, ms >= -AHEAD_MS && ms <= STALE_MS )); }
+# of reading counts too. It leaves the age in ms, for the last check, counted up from microseconds: a block 250.9 ms old is 251 ms old.
+young() { local us=${EPOCHREALTIME/[.,]/}; (( ms = (us + 999) / 1000 - $1, ms >= -AHEAD_MS && ms <= STALE_MS )); }
 # The newest round of the log as "round stamp_ms" when the read worked and its block is fresh, else nothing
 look() { local g; g=$(fresh) && [ -n "$g" ] && young "${g#* }" && echo "$g"; }
-uptime_s() { local u; read -r u _ < /proc/uptime && [[ $u =~ ^[0-9]+ ]] && echo "${BASH_REMATCH[0]}"; }   # seconds since boot: a clock that never jumps
+# Whole seconds since boot into up: a clock that never jumps. Built-in commands only, and no subshell, so the last check can use it too.
+uptime_s() { local u; read -r u _ < /proc/uptime && [[ $u =~ ^[0-9]+ ]] && up=${BASH_REMATCH[0]}; }
 
 for _ in 1 2 3 4 5; do got=$(look) && break; sleep 1; done
 [ -n "$got" ] || die "no fresh round in the log of $UNIT. Is the node in sync, and does the service run? To start it: systemctl start $UNIT"
@@ -78,14 +79,14 @@ done
 [ -n "$from" ] || die "no pause of the list is ahead and long enough for NEED=$NEED s. Take a new list, or a smaller NEED if your restart is faster"
 (( to - now <= FAR )) || die "the pause $from-$to of the list ends $((to - now)) rounds from now, further than a schedule is ever known. Is the list for this network and this validator?"
 [ -n "${TMUX:-}${STY:-}" ] || echo "Note: this does not look like tmux. If the connection drops, the wait can end."
-t0=$(uptime_s) || die "cannot read /proc/uptime"
+uptime_s || die "cannot read /proc/uptime"; t0=$up
 left=$(( (from - now) * 3 / 10 )); end=$(( t0 + left * 4 / 3 + SLACK ))
 echo "Round $now. The next pause starts after round $from, in about $((left / 60)) min $((left % 60)) s, and lasts about $(( (to - from) * 3 / 10 )) s. NEED=$NEED s. Ctrl-C to stop waiting."
 shown=""
 while :; do
   got=$(look)
-  t=$(uptime_s) || die "cannot read /proc/uptime"
-  (( t < end )) || die "round $from did not come in time"           # also after a read that took long
+  uptime_s || die "cannot read /proc/uptime"
+  (( up < end )) || die "round $from did not come in time"          # also after a read that took long
   if [ -n "$got" ]; then
     now=${got% *}; stamp=${got#* }
     (( now >= from + CLEAR )) && break                               # four rounds past our last round: our block is out, by the log
@@ -95,13 +96,15 @@ while :; do
 done
 (( now <= from + LATE )) || die "missed the start of the pause: round $now. Run it again"
 # Everything that can stop or wait comes before the last check, this line too: a terminal stopped with Ctrl-S holds it, and the time it
-# holds counts in the check below. So the line promises nothing that the check might not keep.
-echo "Round $now. The pause has started. One last check, then the command after && runs."
+# holds counts in the check below. So the line promises nothing: whether the command runs is for the check to say.
+echo "Round $now. Checking whether the command may run."
 # The last check, and the only one of what is left: with built-in commands only, so nothing outside the script can hold it. The time
 # is not up, the block is still fresh by the same rule as every read, and NEED fits, counted from this moment, with the clocks as far
 # apart as they may be and a second for the step to the next command. Nothing is written between the check and the exit.
-read -r up _ < /proc/uptime || die "cannot read /proc/uptime"
-(( ${up%%.*} < end )) || die "round $from did not come in time"
+uptime_s || die "cannot read /proc/uptime"
+(( up < end )) || die "round $from did not come in time"
 young "$stamp" || die "round $now of the log is no longer fresh. Run it again"
-(( lag = (ms + AHEAD_MS + FAST_MS - 1) / FAST_MS, to - now - lag - HANDOFF >= need )) || die "round $now: only $(( to - now - lag - HANDOFF )) rounds of the pause are left, and NEED=$NEED s may take $need. Run it again"
+# What is left of the pause after the margins: the age of the block with the clocks as far apart as they may be, and the step.
+(( lag = (ms + AHEAD_MS + FAST_MS - 1) / FAST_MS, rest = to - now - lag - HANDOFF, rest >= need )) || { (( rest > 0 )) || rest=0
+  die "round $now: $rest rounds of the pause are left after the margins for the clocks and for the step to the command, and NEED=$NEED s may take $need. Run it again"; }
 exit 0
