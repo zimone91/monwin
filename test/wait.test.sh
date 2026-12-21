@@ -8,19 +8,30 @@ trap 'rm -rf -- "$T"' EXIT
 [ -z "${INNER:-}" ] || exit 3                                     # only the first check below runs this file once more
 mkdir "$T/bin" "$T/d" "$T/p" || exit 1; bad=0
 
-# The pretend journalctl: each call takes the first line of $Q, "round age_ms exit_code sleep_s deaf", and keeps the last line for good.
-# deaf=1: it does not stop on TERM, and leaves the mark $Q.deaf if it is still alive when its sleep ends.
+# The pretend journalctl: each call takes the first line of $Q, "round age_ms exit_code sleep_s deaf form", and keeps the last line for
+# good. age_ms =N: the stamp is N itself, for a clock that is held. deaf=1: it does not stop on TERM, and leaves the mark $Q.deaf if it is
+# still alive when its sleep ends. form, for the newest block: num, its stamp a JSON number; null, no stamp; int, its round a JSON number;
+# twice, a second line of the same round 9 s older. Each round it makes is added to $Q.made, when its stamp is made.
 # Around the newest proposed block it prints lines that must not count: another message that names proposed_block, one without a round, a finalized block.
 cat > "$T/bin/journalctl" <<'J'
 #!/bin/bash
-read -r r age rc nap deaf < "$Q"; [ "$(wc -l < "$Q")" -gt 1 ] && sed -i 1d "$Q"
+read -r r age rc nap deaf form < "$Q"; [ "$(wc -l < "$Q")" -gt 1 ] && sed -i 1d "$Q"
 [ "$r" = none ] && exit 0                                          # nothing at all, and no error: a log without a proposed block
 [ "${deaf:-0}" = 1 ] && trap '' TERM
-sleep "${nap:-0}"; [ "${deaf:-0}" = 1 ] && touch "$Q.deaf"; now=$(command -p date +%s%3N); ts=$((now - ${age:-0}))
+sleep "${nap:-0}"; [ "${deaf:-0}" = 1 ] && touch "$Q.deaf"; now=$(command -p date +%s%3N)
+case $age in =*) ts=${age#=} ;; *) ts=$((now - ${age:-0})) ;; esac
 line() { printf '{"timestamp":"x","level":"INFO","fields":{"message":"%s","round":"%s","parent_round":"%s","epoch":"2629","block_ts_ms":"%s"}}\n' "$1" "$2" "$(($2 - 1))" "$3"; }
 printf '{"fields":{"message":"other","note":"proposed_block","round":"%s","block_ts_ms":"%s"}}\n' "$((r + 500))" "$ts"
 printf '{"fields":{"message":"proposed_block"}}\n'
-line proposed_block $((r - 2)) $((ts - 600)); line finalized_block $((r - 3)) $((ts - 700)); line proposed_block $((r - 1)) $((ts - 300)); line proposed_block "$r" "$ts"
+line proposed_block $((r - 2)) $((ts - 600)); line finalized_block $((r - 3)) $((ts - 700)); line proposed_block $((r - 1)) $((ts - 300))
+case ${form:-} in
+  num) printf '{"fields":{"message":"proposed_block","round":"%s","block_ts_ms":%s}}\n' "$r" "$ts" ;;
+  null) printf '{"fields":{"message":"proposed_block","round":"%s","block_ts_ms":null}}\n' "$r" ;;
+  int) printf '{"fields":{"message":"proposed_block","round":%s,"block_ts_ms":"%s"}}\n' "$r" "$ts" ;;
+  twice) line proposed_block "$r" "$ts"; line proposed_block "$r" $((ts - 9000)) ;;
+  *) line proposed_block "$r" "$ts" ;;
+esac
+echo "$r" >> "$Q.made"
 exit "${rc:-0}"
 J
 printf '#!/bin/bash\nsleep 30\nexit 1\n' > "$T/d/date"      # a date that hangs: the script must not need one
@@ -29,7 +40,7 @@ printf 'unset EPOCHREALTIME\n' > "$T/bash4"                       # for BASH_ENV
 printf '#!/bin/bash\n[ "${PYDEAF:-0}" = 1 ] && trap "" TERM\nn=$(( $(cat "$Q.n" 2>/dev/null || echo 0) + 1 )); echo $n > "$Q.n"\n[ "$n" -ge 2 ] && sleep "${PYNAP:-0}"\nexec /usr/bin/python3 "$@"\n' > "$T/p/python3"
 chmod +x "$T/bin/journalctl" "$T/d/date" "$T/p/python3"
 
-q() { tr '|' '\n' <<<"$1" > "$T/q"; rm -f "$T/q.n"; }              # the log the next run will see
+q() { tr '|' '\n' <<<"$1" > "$T/q"; rm -f "$T/q.n" "$T/q.made"; }  # the log the next run will see
 w() { env Q="$T/q" PATH="$T/bin:$PATH" TMUX=x "$@"; }                # run with the pretend journalctl
 check() {                                                           # name, expected exit code, patterns joined by " ;; ", then the command
   local name=$1 want=$2 pats=$3 out code ok=1 pat; shift 3; local t0; t0=$(date +%s)
@@ -47,7 +58,7 @@ check stops-without-a-temporary-folder 1 'cannot make a temporary folder' env TM
 q "999 0|1000 0|1001 0|1002 0|1003 0|1004 0"; check starts-four-rounds-after-our-block 0 '^Round 1004\. Checking whether the command may run\.$' run "1000-2000"
 q "999 0|1003 0"; check not-on-our-block-or-the-three-after 1 'round 1000 did not come in time' w SLACK=1 timeout 60 bash wait-for-pause.sh "1000-2000"
 q "999 0|1004 0"; check takes-the-first-pause-ahead 0 'after round 1000, ;; ^Round 1004\. Checking whether the command may run' run "500-900 1000-2000"
-q "999 0|1604 0"; check skips-a-pause-shorter-than-NEED 0 '^Skipping 1000-1500 ;; ^Round 1604\. Checking whether the command may run' run "1000-1500 1600-2600"
+q "999 0|1604 0"; check skips-a-pause-shorter-than-NEED 0 '^Skipping 1000-1500: it holds less than NEED=160 s after the margins\.$ ;; ^Round 1604\. Checking whether the command may run' run "1000-1500 1600-2600"
 q "999 0"; check refuses-when-no-pause-is-long-enough 1 'no pause of the list is ahead and long enough' run "1000-1500"
 q "999 0|1004 0"; check a-smaller-NEED-fits-a-shorter-pause 0 '^Round 1004\. Checking whether the command may run' w NEED=100 timeout 60 bash wait-for-pause.sh "1000-1500"
 q "999 0|1800 0"; check refuses-after-the-end-of-the-pause 1 'missed the start of the pause: round 1800' run "1000-1700"
@@ -87,12 +98,16 @@ q "999 0|1004 260"; check takes-one-round-more-with-that-block 0 '^Round 1004\. 
 # the command after && runs only if the block is still fresh and NEED still fits
 cat > "$T/tty.py" <<'PY'
 import os, pty, sys, time
-stop, pair, mark = float(sys.argv[1]), sys.argv[2], sys.argv[3]
+stop, pair, mark, made, second = float(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
 pid, fd = pty.fork()
 if pid == 0: os.execvp("bash", ["bash", "-c", "stty ixon; bash wait-for-pause.sh '%s' && touch '%s'" % (pair, mark)])
 out = b""
 while b"Ctrl-C to stop waiting." not in out: out += os.read(fd, 4096)
-os.write(fd, b"\x13"); time.sleep(stop); os.write(fd, b"\x11")          # Ctrl-S, then Ctrl-Q `stop` seconds later
+os.write(fd, b"\x13")                                                   # Ctrl-S, then Ctrl-Q `stop` seconds after the stamp of the second round is made
+for _ in range(600):
+    if os.path.exists(made) and second in open(made).read().split(): break
+    time.sleep(0.05)
+time.sleep(stop); os.write(fd, b"\x11")
 while True:
     try: c = os.read(fd, 4096)
     except OSError: break
@@ -101,17 +116,17 @@ while True:
 _, st = os.waitpid(pid, 0)
 print(out.decode(errors="replace").replace("\r", "")); sys.exit(os.waitstatus_to_exitcode(st))
 PY
-q "999 0|1004 0 0 1"; rm -f "$T/mark"; check a-terminal-held-7-s-gives-no-start 1 'no longer fresh' w timeout 60 python3 -I "$T/tty.py" 7 1000-1700 "$T/mark"
+q "999 0|1004 0 0 1"; rm -f "$T/mark"; check a-terminal-held-7-s-gives-no-start 1 'no longer fresh' w timeout 60 python3 -I "$T/tty.py" 7 1000-1700 "$T/mark" "$T/q.made" 1004
 [ ! -e "$T/mark" ] || { echo "FAIL a-terminal-held-7-s: the command after && ran"; bad=$((bad + 1)); }
-q "999 0|1004 0 0 1"; rm -f "$T/mark"; check a-terminal-held-half-a-second-still-starts 0 'Checking whether the command may run' w timeout 60 python3 -I "$T/tty.py" 0.5 1000-1700 "$T/mark"
+q "999 0|1004 0 0 1"; rm -f "$T/mark"; check a-terminal-held-half-a-second-still-starts 0 'Checking whether the command may run' w timeout 60 python3 -I "$T/tty.py" 0.5 1000-1700 "$T/mark" "$T/q.made" 1004
 [ -e "$T/mark" ] || { echo "FAIL a-terminal-held-half-a-second: the command after && did not run"; bad=$((bad + 1)); }
 # 2.6 of the fourth review: held while the block is still fresh, the last check alone stops it. The time runs out (SLACK=3, held 5 s);
 # what is left of the pause runs out (1000-1660 fits with a block younger than a second, held 3 s it is two seconds old)
-q "999 0|1004 0 0 1"; rm -f "$T/mark"; check a-terminal-held-past-the-time-gives-no-start 1 'round 1000 did not come in time' w SLACK=3 STALE_MS=8000 timeout 60 python3 -I "$T/tty.py" 5 1000-2000 "$T/mark"
+q "999 0|1004 0 0 1"; rm -f "$T/mark"; check a-terminal-held-past-the-time-gives-no-start 1 'round 1000 did not come in time' w SLACK=3 STALE_MS=8000 timeout 60 python3 -I "$T/tty.py" 5 1000-2000 "$T/mark" "$T/q.made" 1004
 [ ! -e "$T/mark" ] || { echo "FAIL a-terminal-held-past-the-time: the command after && ran"; bad=$((bad + 1)); }
-q "999 0|1004 0 0 1"; rm -f "$T/mark"; check a-terminal-held-3-s-leaves-too-little-of-the-pause 1 'rounds of the pause are left' w timeout 60 python3 -I "$T/tty.py" 3 1000-1660 "$T/mark"
+q "999 0|1004 0 0 1"; rm -f "$T/mark"; check a-terminal-held-3-s-leaves-too-little-of-the-pause 1 'rounds of the pause are left' w timeout 60 python3 -I "$T/tty.py" 3 1000-1660 "$T/mark" "$T/q.made" 1004
 [ ! -e "$T/mark" ] || { echo "FAIL a-terminal-held-3-s-leaves-too-little: the command after && ran"; bad=$((bad + 1)); }
-q "999 0|1004 0 0 1"; rm -f "$T/mark"; check a-terminal-held-half-a-second-takes-1000-1660 0 'Checking whether the command may run' w timeout 60 python3 -I "$T/tty.py" 0.5 1000-1660 "$T/mark"
+q "999 0|1004 0 0 1"; rm -f "$T/mark"; check a-terminal-held-half-a-second-takes-1000-1660 0 'Checking whether the command may run' w timeout 60 python3 -I "$T/tty.py" 0.5 1000-1660 "$T/mark" "$T/q.made" 1004
 [ -e "$T/mark" ] || { echo "FAIL a-terminal-held-half-a-second-takes-1000-1660: the command after && did not run"; bad=$((bad + 1)); }
 
 # what it refuses to read
@@ -154,5 +169,37 @@ for _ in $(seq 50); do grep -q 'min left' "$T/out" 2>/dev/null && break; sleep 0
 if grep -q 'min left' "$T/out"; then pkill -TERM -P $p -f wait-for-pause.sh; wait $p; sleep 0.5
   if [ -e "$T/next" ]; then echo "FAIL an-interrupted-wait-runs-the-next-command"; bad=$((bad + 1)); else echo "ok   an-interrupted-wait-does-not-run-the-next-command"; fi
 else echo "FAIL an-interrupted-wait: it never started to wait"; sed 's/^/     /' "$T/out"; bad=$((bad + 1)); kill $p; fi
+
+# 2.8 of the sixth review (Codex, 21 December): the newest round of the log is the highest that can be read, whatever its stamp. A stamp
+# that is not digits in a string, or two stamps of that round, give no round at all, never an older one: here 1061, and 1060 before it
+q "999 0|1061 0 0 0 0 num"; check the-newest-round-with-its-stamp-a-number-gives-no-round 1 'round 1000 did not come in time' w SLACK=3 timeout 60 bash wait-for-pause.sh "1000-2000"
+q "999 0|1061 0 0 0 0 null"; check the-newest-round-without-a-stamp-gives-no-round 1 'round 1000 did not come in time' w SLACK=3 timeout 60 bash wait-for-pause.sh "1000-2000"
+q "999 0|1061 0 0 0 0 int"; check a-round-that-is-a-number-counts 1 'missed the start of the pause: round 1061' run "1000-2000"
+q "999 0|1004 0 0 0 0 twice"; check the-newest-round-with-two-stamps-gives-no-round 1 'round 1000 did not come in time' w SLACK=3 timeout 60 bash wait-for-pause.sh "1000-2000"
+# a stamp ahead is held to 2000 ms in microseconds, before any rounding: 2000.9 ms ahead is refused, 2000.0 ms is taken
+got=$(bash -c 'eval "$(grep "^young() " wait-for-pause.sh)"; AHEAD_MS=2000; STALE_MS=5000; unset EPOCHREALTIME; for t in 999.999100 1000.000000; do EPOCHREALTIME=$t; ms=x; young 1002000; printf "%s %s;" "$?" "$ms"; done')
+if [ "$got" = "1 x;0 -2000;" ]; then echo "ok   a-stamp-2000.9-ms-ahead-is-refused"; else echo "FAIL a-stamp-2000.9-ms-ahead-is-refused: $got, not 1 x;0 -2000;"; bad=$((bad + 1)); fi
+# 2.9 of the sixth review: the whole script with its clock held, the newest block 250000, 250001 and 250900 us old. Of 1000-1657, 640
+# rounds are left after the margins when the block is 250 ms old, 639 from 250.001 ms on
+for a in "250000 0 ^Round 1004\. Checking whether the command may run" "250001 1 round 1004: 639 rounds of the pause are left after the margins" "250900 1 round 1004: 639 rounds of the pause are left after the margins"; do
+  read -r us code pat <<<"$a"; printf 'unset EPOCHREALTIME; EPOCHREALTIME=1800000000.%s\n' "$us" > "$T/clock"
+  q "999 =1800000000000|1004 =1800000000000"; check "a-held-clock-$us-us-old" "$code" "$pat" w BASH_ENV="$T/clock" timeout 60 bash wait-for-pause.sh "1000-1657"
+done
+# the last check reads the clock of the machine itself: the part of the script from the line that promises nothing on, with an uptime_s
+# that says the time is up, refuses, though everything before it was in time
+cat > "$T/last.sh" <<'L'
+eval "$(grep -E '^(die|young)\(\) ' wait-for-pause.sh)"
+uptime_s() { up=1000; }
+AHEAD_MS=2000; FAST_MS=250; HANDOFF=4; STALE_MS=5000; NEED=160; need=640
+up=0; end=100; from=1000; now=1004; to=2000; stamp=$(( ${EPOCHREALTIME/[.,]/} / 1000 ))
+eval "$(sed -n '/Checking whether the command may run\."$/,$p' wait-for-pause.sh)"
+L
+check the-last-check-reads-the-clock-itself 1 'round 1000 did not come in time' bash "$T/last.sh"
+# a read of /proc/uptime that fails ends the script in uptime_s itself
+cat > "$T/up.sh" <<'U'
+eval "$(grep -E '^die\(\) ' wait-for-pause.sh)"; eval "$(grep -E '^uptime_s\(\) ' wait-for-pause.sh | sed 's#< /proc/uptime#< /nonexistent/uptime#')"
+uptime_s; echo "it went on"
+U
+check uptime_s-ends-the-script-when-it-cannot-read 1 '^wait-for-pause: cannot read /proc/uptime$' bash "$T/up.sh"
 
 echo "failed: $bad"; [ "$bad" = 0 ]

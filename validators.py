@@ -21,7 +21,7 @@ VERSION = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}(-[0-9A-Za-z][0-9A-Za-z.-]{0,15}
 # also right after or before an underscore (Node_2001:db8::1, Node_::1); a host with a letter in it and a port of any length, Node:1
 # too, also with a letter or an underscore right after the port (node.example.org:9_admin). Such a name is written empty: it may say
 # where a node is, and a name that only looks like that loses little. The version may not hold one either.
-ADDRESS = re.compile(r"(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)|(?<![0-9A-Za-z:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![0-9A-Za-z:])|(?=[\w.-]*[A-Za-z])[\w-]+(?:\.[\w-]+)*\.?:\d{1,5}(?!\d)")
+ADDRESS = re.compile(r"(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)|(?<![0-9A-Za-z:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![0-9A-Za-z:])|(?=[\w.-]*[A-Za-z])[\w-]+(?:\.[\w-]+)*\.?:\d+")
 
 
 def clean(text):

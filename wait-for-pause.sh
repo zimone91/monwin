@@ -40,20 +40,24 @@ command -v python3 >/dev/null || die "python3 is needed to read the log"
 need=$(( (NEED * 1000 + FAST_MS - 1) / FAST_MS ))                     # rounds that NEED seconds may take at the fastest
 clocks=$(( (AHEAD_MS + FAST_MS) / FAST_MS ))                          # rounds the answer counts for the clocks even with a block that is new
 
-# The newest proposed block in the log, as "round stamp_ms", or nothing; a failed read gives nothing. The read and the parse together
-# get READ_S seconds, then both are stopped. Its age is counted apart, by young().
+# The newest proposed block in the log, as "round stamp_ms", or nothing; a failed read gives nothing. The newest round is the highest
+# that can be read, digits in a string or a whole JSON number, whatever its stamp. If its stamp is not digits in a string, or the log
+# gives it two stamps, there is nothing: never an older round in its place. The read and the parse together get READ_S seconds, then
+# both are stopped. Its age is counted apart, by young().
 # No "-n" for journalctl: with --since it gives the first lines of the range on Ubuntu 22.04, not the last ones.
 read -r -d '' NEWEST <<'PY'
 import json, re, sys
-best = None
+top, stamps = None, set()
 for line in sys.stdin:
     try: f = json.loads(line).get("fields")
     except Exception: continue
     if not isinstance(f, dict) or f.get("message") != "proposed_block": continue
     r, t = f.get("round"), f.get("block_ts_ms")
-    if isinstance(r, str) and isinstance(t, str) and re.fullmatch(r"[0-9]{1,15}", r) and re.fullmatch(r"[0-9]{1,15}", t) and (best is None or int(r) > best[0]):
-        best = (int(r), int(t))
-if best: print(best[0], best[1])
+    if isinstance(r, str) and re.fullmatch(r"[0-9]{1,15}", r): r = int(r)
+    elif type(r) is not int or not 0 <= r < 10 ** 15: continue        # true and false are no numbers here
+    if top is None or r > top: top, stamps = r, set()
+    if r == top: stamps.add(int(t) if isinstance(t, str) and re.fullmatch(r"[0-9]{1,15}", t) else None)
+if top is not None and len(stamps) == 1 and None not in stamps: print(top, *stamps)
 PY
 # The inner bash does not end on TERM, so timeout waits for it the 2 s of -k and then kills the whole group: a journalctl or python3
 # that does not stop on TERM does not outlive the read, nor keeps the script waiting for the end of its output.
@@ -61,13 +65,15 @@ PY
 # shellcheck disable=SC2016
 fresh() { timeout -k 2 "$READ_S" bash -o pipefail -c 'trap : TERM; journalctl -u "$1" --since=-30s --no-pager -o cat 2>/dev/null | python3 -I -c "$2"' _ "$UNIT" "$NEWEST"; }
 # True when a stamp in milliseconds is fresh by the clock of this machine at this moment: at most STALE_MS old and at most AHEAD_MS
-# ahead. The clock of bash itself, so that no outside command can hold the check. Asked right before every decision, so that the time
-# of reading counts too. It leaves the age in ms, for the last check, counted up from microseconds: a block 250.9 ms old is 251 ms old.
-young() { local us=${EPOCHREALTIME/[.,]/}; (( ms = (us + 999) / 1000 - $1, ms >= -AHEAD_MS && ms <= STALE_MS )); }
+# ahead, both held in microseconds, before any rounding: a stamp 2000.9 ms ahead is refused. The clock of bash itself, so that no
+# outside command can hold the check. Asked right before every decision, so that the time of reading counts too. It leaves the age in
+# ms, for the last check, counted up from microseconds: a block 250.9 ms old is 251 ms old.
+young() { local us=${EPOCHREALTIME/[.,]/} age; (( age = us - $1 * 1000, age >= -AHEAD_MS * 1000 && age <= STALE_MS * 1000 )) && (( ms = age >= 0 ? (age + 999) / 1000 : -(-age / 1000), 1 )); }
 # The newest round of the log as "round stamp_ms" when the read worked and its block is fresh, else nothing
 look() { local g; g=$(fresh) && [ -n "$g" ] && young "${g#* }" && echo "$g"; }
 # Whole seconds since boot into up: a clock that never jumps. Built-in commands only, and no subshell, so the last check can use it too.
-uptime_s() { local u; read -r u _ < /proc/uptime && [[ $u =~ ^[0-9]+ ]] && up=${BASH_REMATCH[0]}; }
+# A read that fails ends the script, wherever it is.
+uptime_s() { local u; read -r u _ < /proc/uptime && [[ $u =~ ^[0-9]+ ]] || die "cannot read /proc/uptime"; up=${BASH_REMATCH[0]}; }
 
 for _ in 1 2 3 4 5; do got=$(look) && break; sleep 1; done
 [ -n "$got" ] || die "no fresh round in the log of $UNIT. Is the node in sync, and does the service run? To start it: systemctl start $UNIT"
@@ -76,18 +82,18 @@ from=""; for p in $PAUSES; do
   a=$((10#${p%-*})); b=$((10#${p#*-}))
   (( now < a )) || continue
   if (( b - a - CLEAR - clocks - HANDOFF >= need )); then from=$a; to=$b; break; fi   # what the last check will ask for, at least
-  echo "Skipping $p: it holds less than NEED=$NEED s after the start."
+  echo "Skipping $p: it holds less than NEED=$NEED s after the margins."
 done
 [ -n "$from" ] || die "no pause of the list is ahead and long enough for NEED=$NEED s. Take a new list, or a smaller NEED if your restart is faster"
 (( to - now <= FAR )) || die "the pause $from-$to of the list ends $((to - now)) rounds from now, further than a schedule is ever known. Is the list for this network and this validator?"
 [ -n "${TMUX:-}${STY:-}" ] || echo "Note: this does not look like tmux. If the connection drops, the wait can end."
-uptime_s || die "cannot read /proc/uptime"; t0=$up
+uptime_s; t0=$up
 left=$(( (from - now) * 3 / 10 )); end=$(( t0 + left * 4 / 3 + SLACK ))
 echo "Round $now. The next pause starts after round $from, in about $((left / 60)) min $((left % 60)) s, and lasts about $(( (to - from) * 3 / 10 )) s. NEED=$NEED s. Ctrl-C to stop waiting."
 shown=""
 while :; do
   got=$(look)
-  uptime_s || die "cannot read /proc/uptime"
+  uptime_s
   (( up < end )) || die "round $from did not come in time"          # also after a read that took long
   if [ -n "$got" ]; then
     now=${got% *}; stamp=${got#* }
@@ -103,7 +109,7 @@ echo "Round $now. Checking whether the command may run."
 # The last check, and the only one of what is left: with built-in commands only, so nothing outside the script can hold it. The time
 # is not up, the block is still fresh by the same rule as every read, and NEED fits, counted from this moment, with the clocks as far
 # apart as they may be and a second for the step to the next command. Nothing is written between the check and the exit.
-uptime_s || die "cannot read /proc/uptime"
+uptime_s
 (( up < end )) || die "round $from did not come in time"
 young "$stamp" || die "round $now of the log is no longer fresh. Run it again"
 # What is left of the pause after the margins: the age of the block with the clocks as far apart as they may be, and the step.
