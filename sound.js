@@ -75,7 +75,7 @@ export class Alarm {
       // two servers says whether it is too late, the earlier one whether our block is out
       if (round === null) this.tell('unsure');
       else if (round.high > from + LATE || round.high >= to - LEFT || io.until(to) <= 0) return this.tell('missed');
-      else if (round.low >= from + CLEAR) { this.plans.start = io.play('start', 0); this.tell('on'); break; }
+      else if (round.low >= from + CLEAR) { this.plans.start = io.play('start', 0); this.tell('on'); break; }   // kept before anybody is told: stop() takes it back
       else this.tell('waiting');
       if (await this.nap(1)) sure = await this.read();
     }

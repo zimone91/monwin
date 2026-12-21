@@ -83,9 +83,9 @@ function card() {
   if (picked) {
     const before = Math.max(0, until(p.from + CLEAR));
     if (on) set('The pause you picked has started. It ends in about', end, `at ${utc(day(p.to))} UTC, ${local(day(p.to))} your time`);
-    else if (late) set('The pause you picked began without a signal. It ends in about', end, 'For a full restart pick the next one.');
+    else if (late) set('The page could not confirm in time that the pause you picked has begun, so there is no start signal. By the forecast it ends in about', end, 'Before a restart, check the next pause and its length.');
     else set(`The pause you picked, ${length} long, starts in about`, before ? span(before) : 'any moment now', times);
-    $('sound').textContent = late ? 'The page learned too late that it had started.' : on ? 'You will hear two falling notes at the end.'
+    $('sound').textContent = late ? 'No start signal: the page could not confirm the start in time.' : on ? 'You will hear two falling notes at the end.'
       : sound.ctx.state !== 'running' ? 'The browser has stopped the sound. Pick the pause again.'
       : alarm.state === 'unsure' ? `The page is not sure of the round now: the two RPC servers did not answer within 4 s or do not fit each other, their newest blocks are more than ${SKEW} s old or ahead by the clock of this device, or a new reading of the chain failed. Until their newest blocks fit, there is no start signal. The script on the node does not need the RPC.`
       : `The sound is on: ${SIGNALS}. Keep this tab open and the computer awake. On a phone, keep the page on the screen and the ringer on. The script on the node goes by the newest round proposed in its own log, see below.`;
@@ -162,7 +162,7 @@ async function pick(from) {
   if (failed) return say('The last new reading of the chain failed, so a pause can be picked only when a reading succeeds again.', true);
   const p = shown.pauses.find((x) => x.from === from); if (!p || isOn(p)) return;
   const mine = ++picks, q = asked;
-  alarm?.stop(); let ok = false;
+  alarm?.stop(); tune?.cancel(); tune = null; let ok = false;        // the beeps of the pick before go with it
   try { sound ??= new Sound(); ok = await sound.on(); } catch { ok = false; }                              // first of all, while this is still the click
   if (mine !== picks) return;                                                                            // another pick came meanwhile
   if (!ok) { drop(); return say('The browser does not allow the sound. Pick the pause once more, or rely on the script on the node.', true); }
@@ -173,7 +173,10 @@ async function pick(from) {
     say(''); picked = { from: p.from, to: p.to }; tune = sound.play('ready'); setWait((ms) => sound.after(ms / 1000));
     sound.ctx.onstatechange = () => { if (picked && sound.ctx.state !== 'running') paused(); };
     // a new reading goes into the answer only while this watch is still on and the answer is the one it was read for
-    const me = alarm = new Alarm(picked, { until, readAgain: async (signal) => { const r = shown, s = await readAgain(r, 10, { signal }); if (!s || alarm !== me || !me.alive || r !== shown) return false; let ok; try { ok = follows(r, s); } catch (e) { fail(e.message); return false; } if (ok) Object.assign(r, s); return ok; }, roundNow: (signal) => roundNow(shown, { signal }), play: (n, s) => { const tone = sound.play(n, s); if (n === 'start') note(n); return tone; }, after: (s) => sound.after(s), time: () => sound.time, tell: (state) => { note(state); if (state === 'over') { drop(); say('The pause you picked is over.'); } else card(); } });
+    const me = alarm = new Alarm(picked, { until, readAgain: async (signal) => { const r = shown, s = await readAgain(r, 10, { signal }); if (!s || alarm !== me || !me.alive || r !== shown) return false; let ok; try { ok = follows(r, s); } catch (e) { fail(e.message); return false; } if (ok) Object.assign(r, s); return ok; }, roundNow: (signal) => roundNow(shown, { signal }), play: (n, s) => sound.play(n, s), after: (s) => sound.after(s), time: () => sound.time,
+      // told only once the watch has kept what it planned, so that whoever hears of it may turn the sound off at once; and after them it
+      // looks again whether this is still the pick
+      tell: (state) => { note(state === 'on' ? 'start' : state); if (alarm !== me) return; if (state === 'over') { drop(); say('The pause you picked is over.'); } else card(); } });
     alarm.run().catch(lost); note('picked'); draw();
     for (const mine = ++beats; picked && mine === beats;) { await sound.after(1); if (mine === beats) tick(); }  // a hidden tab gets its seconds from the clock of the sound
   } catch { lost(); }

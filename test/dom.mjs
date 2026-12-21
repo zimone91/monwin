@@ -45,11 +45,11 @@ export function browser(start = REAL_NOW() / 1000) {
   byId.get('rw-code').textContent = html.match(/<pre id="rw-code">([^<]*)<\/pre>/)[1];
   byId.get('rw-source').append(new Element('a'));
   for (const id of ['rw-out', 'rw-sound', 'rw-off', 'rw-tip', 'rw-copy', 'rw-source']) byId.get(id).hidden = true;
-  const events = [], ticks = [];
+  const events = [], ticks = [], listeners = {};                   // listeners hear the events of page.js at once, as in a browser
   globalThis.document = {
     title: 'MONwin: when to restart a Monad validator', hidden: false, activeElement: null,
     getElementById: (id) => byId.get(id) ?? null, createElement: (tag) => new Element(tag), querySelector: () => null,
-    addEventListener() {}, dispatchEvent: (e) => events.push(e.detail),
+    addEventListener: (type, f) => { (listeners[type] ??= []).push(f); }, dispatchEvent: (e) => { events.push(e.detail); for (const f of listeners[e.type] ?? []) f(e); },
   };
   globalThis.history = { replaceState() {} }; globalThis.location = { hash: '' };
   globalThis.setInterval = (f) => { ticks.push(f); return ticks.length; }; globalThis.clearInterval = () => {};

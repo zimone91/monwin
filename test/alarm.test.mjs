@@ -106,6 +106,12 @@ test('picked 20 seconds before the start: no beeps, but the start', async () => 
 test('turned off: nothing more is heard', async () => {
   for (const off of [100, 545, 590, 700]) { const w = world({ first: 600 }); let done = false; const until = w.io.until; w.io.until = (q) => { if (!done && w.t >= off) { done = true; w.alarm.stop(); } return until(q); }; await w.go(960); assert.ok(w.heard().every((x) => x[1] <= off + 5), JSON.stringify([off, w.heard()])); }
 });
+test('r5 2.5 turned off as soon as the start is told: the notes of the start are taken back (A102)', async () => {
+  const w = world({ first: 600 }), tell = w.io.tell; let start;
+  w.io.tell = (s) => { tell(s); if (s === 'on') w.alarm.stop(); };          // a listener that turns it off at once
+  const play = w.io.play; w.io.play = (name, s) => { const tone = play(name, s); if (name === 'start') start = tone; return tone; };
+  await w.go(700); assert.ok(start, 'no start'); assert.equal(start.live, false, 'the notes of the start were left to play');
+});
 test('it asks the chain a few times, not all the time, and never not at all', async () => {
   const w = world({ first: 3000 }); await w.go(3400); assert.ok(w.asked.length <= 8, w.asked.length + ' requests');
   assert.ok(w.asked.length >= 3, 'it did not ask the chain before the start: ' + w.asked.length);           // one reading half a minute before, at least one round at the start

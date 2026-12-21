@@ -628,6 +628,63 @@ test('r5 2.2 the watch reads a block read before with another round: the reading
   } finally { globalThis.AudioContext = before; p.rpc.stop(); p.$('off').dispatch('click'); }
 });
 
+// 2.4 and 2.5 of the fifth review (Codex, 21 December): the card said that a pause had begun when the chain had not shown it, and a
+// listener that turned the sound off at the start could leave the notes of the start to play.
+/** keeps the newest block of the pretend chain as new as the clock of the page (0.3 s a round, t0 the time of block T), and never below
+ *  block `least`: a chain that stood still would make every answer about it too old by that clock. It moves a block at a time; a jump
+ *  of the chain belongs before the pick, where no question of the watch is on its way. Returns a function that stops it. */
+function follow(p, T, t0, least) {
+  let on = true;
+  (async () => { while (on) { await p.rpc.settip(Math.max(least, T + Math.floor((Date.now() / 1000 - t0 - 0.5) / 0.3))); await settle(); } })();
+  return () => { on = false; };
+}
+
+test('r5 2.4 a pause whose start the chain shows too late: the card does not say that it began, and no start or end is planned', async () => {
+  // 20 rounds before the last own round 131567533 of 109. The chain is 100 blocks on, 80 rounds past it, when the pause is picked, and
+  // then the clock of the page jumps 26 s to it: more than 60 rounds past, so there is no start signal. The card is the same whatever the
+  // chain shows then, also before the pause begins.
+  const T = 131406523, p = await page({ ...PLAIN, tip: T }), t0 = await p.rpc.time(), sound = audio(true), before = globalThis.AudioContext;
+  globalThis.AudioContext = sound.Context; let stop = () => {};
+  try {
+    await p.ask(109); const tr = p.$('rows').querySelectorAll('tr').find((x) => Number(x.dataset.from) === 131567533); assert.ok(tr, 'no row 131567533');
+    await p.rpc.settip(T + 100); pickRow(p, tr); await flush(); assert.equal(picked(p), 1, 'the pick did not take');
+    p.jump(26); stop = follow(p, T, t0, T + 100); await settled(p, 'missed');
+    assert.ok(p.events.some((e) => e.what === 'missed'), 'the watch did not give up on the start');
+    const card = [p.$('what'), p.$('when'), p.$('sound')].map((e) => e.textContent).join(' ');
+    assert.doesNotMatch(card, /began|has started|had started/, card); assert.match(card, /could not confirm/, card);
+    assert.doesNotMatch(p.$('next').className, /rw-on/);
+    assert.ok(!sound.tones.some((n) => [523, 392].includes(n.frequency.value)), 'a start or an end was planned');
+  } finally { stop(); globalThis.AudioContext = before; p.rpc.stop(); p.$('off').dispatch('click'); }
+});
+
+test('r5 2.5 a listener that turns the sound off when it hears of the start: no note of the start is left to play', async () => {
+  // 20 rounds before the last own round 131567533 of 109. The chain is 24 blocks on when the pause is picked, round 131567537: four past
+  // it, so the start is confirmed, and the listener presses Off in the same moment.
+  const T = 131406523, p = await page({ ...PLAIN, tip: T }), t0 = await p.rpc.time(), sound = audio(true), before = globalThis.AudioContext;
+  globalThis.AudioContext = sound.Context; document.addEventListener('monwin', (e) => { if (e.detail.what === 'start') p.$('off').dispatch('click'); });
+  let stop = () => {};
+  try {
+    await p.ask(109); const tr = p.$('rows').querySelectorAll('tr').find((x) => Number(x.dataset.from) === 131567533); assert.ok(tr, 'no row 131567533');
+    await p.rpc.settip(T + 24); pickRow(p, tr); await flush(); assert.equal(picked(p), 1, 'the pick did not take');
+    stop = follow(p, T, t0, T + 24); await settled(p, 'dropped');
+    assert.ok(p.events.some((e) => e.what === 'start'), 'the start was not confirmed');
+    const start = sound.tones.filter((n) => n.frequency.value === 523);
+    assert.ok(start.length > 0, 'no note of the start was planned'); assert.ok(start.every((n) => n.cut), 'a note of the start was left to play after Off');
+  } finally { stop(); globalThis.AudioContext = before; p.rpc.stop(); }
+});
+
+test('r5 2.5 a pause picked, another picked at once, then Off: the beeps of the first pick do not play', async () => {
+  const p = await page(PLAIN), sound = audio(true), before = globalThis.AudioContext;
+  globalThis.AudioContext = sound.Context;
+  try {
+    await p.ask(109); const [a, b] = p.$('rows').querySelectorAll('tr');
+    const n0 = sound.tones.length; pickRow(p, a); await flush(); const first = sound.tones.slice(n0);
+    assert.ok(first.length > 0, 'the first pick planned no beeps');
+    pickRow(p, b); await flush(); p.$('off').dispatch('click');
+    assert.ok(first.every((n) => n.cut), 'the beeps of the first pick are left to play');
+  } finally { globalThis.AudioContext = before; p.rpc.stop(); p.$('off').dispatch('click'); }
+});
+
 test('r4 2.3 a watch turned off while the last answer of its reading is on the way: what it read is not written', async () => {
   // Off calls the requests of the watch off (2.5в), so only an answer that has come already, here the last request of the reading, the
   // newest block, can still end it: the check before the page writes it is all that stands in the way then
