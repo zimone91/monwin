@@ -1,4 +1,4 @@
-{"about": "Every call that findPauses of chain.js made at block 132300099 of mainnet, 100 blocks after the last block of epoch 2646, as https://rpc2.monad.xyz answered it on 2026-12-20. Written by record-border.mjs; headers cut to number, timestamp and slotNumber.",
+{"about": "Every call that findPauses of chain.js made at block 132300099 of mainnet, 100 blocks after the last block of epoch 2646, as https://rpc2.monad.xyz answered it on 2026-12-21. Written by record-border.mjs; headers cut to number, timestamp and slotNumber.",
 "calls": [
 {"method":"eth_blockNumber","params":[],"result":"0x7e2bd61"},
 {"method":"eth_call","params":[{"to":"0x0000000000000000000000000000000000001000","data":"0x757991a8"},"0x7e2bd43"],"result":"0x0000000000000000000000000000000000000000000000000000000000000a560000000000000000000000000000000000000000000000000000000000000001"},
@@ -28,6 +28,8 @@
 {"method":"eth_call","params":[{"to":"0x0000000000000000000000000000000000001000","data":"0xfbacb0be"},"0x7e2bd41"],"result":"0x0000000000000000000000000000000000000000000000000000000000000061"},
 {"method":"eth_call","params":[{"to":"0x0000000000000000000000000000000000001000","data":"0xfbacb0be"},"0x7e2bd42"],"result":"0x0000000000000000000000000000000000000000000000000000000000000060"},
 {"method":"eth_call","params":[{"to":"0x0000000000000000000000000000000000001000","data":"0xfbacb0be"},"0x7e2bd43"],"result":"0x0000000000000000000000000000000000000000000000000000000000000061"},
+{"method":"eth_getBlockByNumber","params":["0x7e2bd61",false],"result":{"number":"0x7e2bd61","timestamp":"0x6b2722cb","slotNumber":"0x7e53377"}},
+{"method":"eth_call","params":[{"to":"0x0000000000000000000000000000000000001000","data":"0xfbacb0be"},"0x7e2bd61"],"result":"0x0000000000000000000000000000000000000000000000000000000000000061"},
 {"method":"eth_getBlockByNumber","params":["0x7e2b95b",false],"result":{"number":"0x7e2b95b","timestamp":"0x6b272194","slotNumber":"0x7e52f71"}},
 {"method":"eth_call","params":[{"to":"0x0000000000000000000000000000000000001000","data":"0xfbacb0be"},"0x7e2b95b"],"result":"0x0000000000000000000000000000000000000000000000000000000000000024"},
 {"method":"eth_getBlockByNumber","params":["0x7e2bcdb",false],"result":{"number":"0x7e2bcdb","timestamp":"0x6b2722a3","slotNumber":"0x7e532f1"}},

@@ -1,10 +1,9 @@
 // The page itself. The calculation is in schedule.js, the reading of the chain in chain.js, the sound in sound.js.
-import { findPauses, readAgain, roundNow, setWait, SKEW } from './chain.js';
+import { findPauses, readAgain, roundNow, setWait, SKEW, NEED, TAKES } from './chain.js';
 import { Alarm, Sound, CLEAR } from './sound.js';
 const CODE_URL = 'https://github.com/zimone91/monwin';                // the repository on GitHub
 const FRESH = 300, AHEAD = 3 * 3600, ROWS = 12, OLD = 1800;           // seconds until the round is read again, seconds on the strip, rows in the table, seconds that a version is worth showing
 const STUCK = 180;                                                    // seconds after which a reading that has not come back counts as lost
-const NEED = 160;                                                     // seconds a restart needs, as in wait-for-pause.sh; the command says it, so it can be changed there
 const SIGNALS = 'two short beeps a minute before, three rising notes at the start, two falling notes at the end';
 const $ = (id) => document.getElementById('rw-' + id), two = (n) => String(n).padStart(2, '0'), make = (tag, set = {}) => Object.assign(document.createElement(tag), set);
 const TITLE = document.title, NOTHING = $('code').textContent;
@@ -113,19 +112,21 @@ function draw() {
   if (held) document.querySelector(`.rw [data-rw="${held}"]`)?.focus({ preventScroll: true });
   $('longest').setAttribute('aria-pressed', longest);
   who();
-  // the share is that of the running epoch, or of the next one for a validator that joins the set there
+  // the share is that of the running epoch, or of the next one for a validator that joins the set there; without one, no interval
   const share = `one round in ${Math.round(1 / shown.share)} is yours, on average one every ${span(shown.pace / shown.share)}`;
-  $('known').textContent = `Epoch ${shown.epoch}${shown.shareEpoch === shown.epoch ? `: ${share}` : `. From epoch ${shown.shareEpoch}, ${share.replace('is yours', 'will be yours')}`}. The schedule is known until about ${utc(day(shown.knownUntil))} UTC.${end < 100 ? ' The hatched part is not known yet.' : ''}`;
+  $('known').textContent = `Epoch ${shown.epoch}${!(shown.share > 0) ? '' : shown.shareEpoch === shown.epoch ? `: ${share}` : `. From epoch ${shown.shareEpoch}, ${share.replace('is yours', 'will be yours')}`}. The schedule is known until about ${utc(day(shown.knownUntil))} UTC.${end < 100 ? ' The hatched part is not known yet.' : ''}`;
   $('fresh').textContent = failed ? `Calculated at ${utc(at)} UTC. The last new reading failed. The page tries again every minute while this tab is visible.`
     : `Calculated at ${utc(at)} UTC. The page reads the chain again every five minutes while this tab is visible or a pause is picked, but not within 45 seconds of the start of a picked pause.`;
-  // The command never holds a pause shorter than the chosen length, not even one of the longest shown for want of others, and nothing
+  // The command never holds a pause shorter than the chosen length, not even one of the longest shown for want of others, nor one of
+  // fewer than TAKES rounds, which the script would skip with NEED (a slow chain makes such pauses long enough in seconds), and nothing
   // that the last reading did not confirm.
-  const fits = (p) => lasts(p) >= Number($('min').value), size = `${$('min').value / 60} minutes`;
-  const code = failed ? [] : picked ? [picked].filter(fits) : fit.slice(0, ROWS);                       // the script takes the first one that is still ahead
+  const fits = (p) => lasts(p) >= Number($('min').value) && p.to - p.from >= TAKES, size = `${$('min').value / 60} minutes`;
+  const code = failed ? [] : picked ? [picked].filter(fits) : fit.filter(fits).slice(0, ROWS);           // the script takes the first one that is still ahead
   // the first line says for which network and validator the list is: a list of another one has rounds of its own in these pauses
   const text = code.length ? `# ${asked.net}, validator ${asked.id}\nPAUSES="${code.map((p) => `${p.from}-${p.to}`).join(' ')}"\nNEED=${NEED} bash wait-for-pause.sh "$PAUSES" && systemctl restart monad-bft monad-execution monad-rpc`
     : failed ? FAILED
-    : picked ? `The pause you picked is shorter than ${size}, so there is no command for it.` : `No pause of ${size} or longer to wait for.`;
+    : picked ? `The pause you picked is shorter than ${size}, or than the ${TAKES} rounds that wait-for-pause.sh needs with NEED=${NEED}, so there is no command for it.`
+    : `No pause of ${size} or longer, and of ${TAKES} rounds or more for NEED=${NEED}, to wait for.`;
   if ($('code').textContent !== text) { $('code').textContent = text; uncopied(); }
   $('copy').hidden = !code.length; card();
 }

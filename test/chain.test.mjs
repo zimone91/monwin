@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { fakeRpc, PLAIN } from './dom.mjs';
@@ -394,3 +394,48 @@ test('r4 1.1 the real readAgain asks both servers for the height and the blocks,
     try { assert.deepEqual(await asked, ['0x7']); } finally { rpc.stop(); }
   });
 }
+
+// ---- 2.9 and 2.10 (c) of the fourth review: where the newest round is, the pauses that the script takes, the share of a stake of 1 wei
+test('r4 2.9 the pauses of the command are those that wait-for-pause.sh takes with NEED: the same numbers as the script', async () => {
+  const { NEED, TAKES } = await import('../chain.js'), sh = readFileSync(new URL('../wait-for-pause.sh', import.meta.url), 'utf8');
+  const get = (re) => Number(sh.match(re)?.[1]), fast = get(/FAST_MS=(\d+);/), ahead = get(/AHEAD_MS=(\d+) /), clear = get(/^CLEAR=(\d+);/m), handoff = get(/^HANDOFF=(\d+) /m);
+  assert.equal(get(/NEED=\$\{NEED:-(\d+)\}/), NEED, 'the NEED of the script');
+  assert.equal(Math.ceil((NEED * 1000) / fast) + clear + Math.floor((ahead + fast) / fast) + handoff, TAKES);
+  assert.equal(TAKES, 657); assert.equal(Number(execFileSync('python3', ['-I', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import pauses; print(pauses.TAKES)', fileURLToPath(new URL('..', import.meta.url))], { encoding: 'utf8' })), 657);
+});
+test('r4 2.9 rounds without a block after H: both programs count from the round of the newest block, and the command line drops what is over', () =>
+  scene({ ...PLAIN, tip: 131406000, offsets: [[0, 160990], [131405971, 162990]] }, async (rpc) => {
+    const out = await run(rpc, 109), tip = await rpc.round(131406000);
+    for (const [who, r] of Object.entries(out)) { assert.ok(!r.error, `${who}: ${r.error}`); assert.equal(r.tip, tip, `${who}: the newest round`); }
+    const cli = await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by }), pairs = cli.out.match(/PAUSES="([^"]*)"/)?.[1].split(' ').filter(Boolean) ?? [];
+    assert.ok(pairs.length > 0, cli.out); for (const p of pairs) assert.ok(Number(p.split('-')[0]) + 4 > tip, `${p} began before round ${tip}`);
+  }));
+test('r4 2.9 a round of the newest block below that of H and the blocks after it: both programs refuse', async () => {
+  const first = await fakeRpc(PLAIN), least = (await first.round(PLAIN.tip - 30)) + 30; first.stop();
+  await scene({ ...PLAIN, servers: [{ by: MF, bad_slots: { [PLAIN.tip]: least - 1 } }, { by: GS, bad_slots: { [PLAIN.tip]: least - 1 } }] }, async (rpc) =>
+    refuse(rpc, 109, await run(rpc, 109), /The rounds of blocks \d+ and \d+ from the RPC cannot be right/));
+});
+test('r4 2.9 the command line prints no pause that began while it read the chain (1.1, finding 9)', () =>
+  scene({ ...PLAIN, tip: 131406546, servers: [{ by: MF, slow: 0.4 }, { by: GS, slow: 0.4 }] }, async (rpc) => {
+    const cli = await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by });
+    assert.equal(cli.code, 0, JSON.stringify(cli)); assert.doesNotMatch(cli.out, /131567533-131568639/, cli.out);   // 131567533 + 4 was 0.3 s ahead when it read
+  }));
+test('r4 2.10в a stake of 1 wei in the running set: a share above zero, of this epoch, in both programs', async () => {
+  const F = JSON.parse(readFileSync(new URL('./fixtures.json', import.meta.url), 'utf8')).epochs[0], stake = BigInt(F.validators.find((v) => v[0] === 109)[2]);
+  await scene({ ...BORDER, tip: 131452999, now: { 109: '-' + String(stake - 1n) } }, async (rpc) => {
+    for (const [who, r] of Object.entries(await run(rpc, 109))) {
+      assert.ok(!r.error, `${who}: ${r.error}`); assert.equal(r.shareEpoch, 2629, `${who}: the epoch of the share`); assert.ok(r.share > 0 && r.share < 1e-20, `${who}: share ${r.share}`);
+    }
+  });
+});
+test('r4 2.9 rounds without a block after H: a new reading of the watch also counts from the round of the newest block', () =>
+  scene({ ...PLAIN, tip: 131406000, offsets: [[0, 160990], [131405971, 162990]] }, async (rpc) => {
+    const { findPauses, readAgain, NETWORKS } = await import('../chain.js'); rpc.use(NETWORKS);
+    const r = await findPauses('mainnet', 109), s = await readAgain(r);
+    assert.equal(s?.tip, await rpc.round(131406000)); assert.equal(s.round, r.round);
+  }));
+test('r4 the answer of Multicall about the stakes is checked as a string first: a digit more, or a letter that is no hex digit, is refused as such', async () => {
+  for (const garble of ['digit', 'letter']) {
+    await scene({ ...PLAIN, servers: [{ by: MF, garble }, { by: GS, garble }] }, async (rpc) => refuse(rpc, 109, await run(rpc, 109), /gives the stakes that cannot be read/));
+  }
+});

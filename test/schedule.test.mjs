@@ -45,9 +45,10 @@ test('the README and the page promise nothing that the code does not keep (revie
     for (const kept of ['as long as the data from the public RPC is right', 'python3 -m http.server --bind 127.0.0.1']) assert.ok(text.includes(kept), `${name} lacks "${kept}"`);
   }
   for (const kept of ['slotNumber', 'suspiciously small', 'only by comparing the two endpoints', 'puts the sound to sleep']) assert.ok(readme.includes(kept), `README.md lacks "${kept}"`);
-  // one NEED everywhere: the script, the page and the command in the README
-  const need = [read('wait-for-pause.sh').match(/NEED=\$\{NEED:-(\d+)\}/)?.[1], read('page.js').match(/const NEED = (\d+);/)?.[1], readme.match(/\nNEED=(\d+) bash wait-for-pause\.sh/)?.[1]];
-  assert.deepEqual(need, ['160', '160', '160']);
+  // one NEED everywhere: the script, the page (chain.js), pauses.py and the command in the README
+  const need = [read('wait-for-pause.sh').match(/NEED=\$\{NEED:-(\d+)\}/)?.[1], read('chain.js').match(/export const NEED = (\d+),/)?.[1], read('pauses.py').match(/^NEED = (\d+) /m)?.[1],
+    readme.match(/\nNEED=(\d+) bash wait-for-pause\.sh/)?.[1]];
+  assert.deepEqual(need, ['160', '160', '160', '160']);
 });
 
 test('the texts after the second review (Codex, 20 December): what the code does not keep is gone, what it needs is said', () => {

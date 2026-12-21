@@ -492,18 +492,19 @@ test('r4 № 3 a reading that fails while the browser turns the sound on: the pi
  * called off, as a real one does, unless abortable is false. seen counts the requests that reached fetch.
  */
 function hands() {
-  const real = globalThis.fetch, box = { seen: 0, open: 0, rules: [] };
+  const real = globalThis.fetch, box = { seen: 0, open: 0, last: performance.now(), rules: [] };
   globalThis.fetch = (url, o) => {
     if (!String(url).startsWith('http://127.0.0.1')) return real(url, o);
-    box.seen++; box.open++; const calls = JSON.parse(String(o?.body ?? '[]')), rule = box.rules.find((r) => r.match(calls));
+    box.seen++; box.open++; box.last = performance.now(); const calls = JSON.parse(String(o?.body ?? '[]')), rule = box.rules.find((r) => r.match(calls));
     const answer = rule ? new Promise((ok, no) => {
       rule.queue.push(() => real(url, { ...o, signal: undefined }).then(ok, no));       // release() counts it as answered when it is
       if (rule.abortable && o?.signal) o.signal.addEventListener('abort', () => { rule.aborted++; no(new DOMException('This operation was aborted', 'AbortError')); });
     }) : real(url, o);
-    return answer.finally(() => { box.open--; });
+    return answer.finally(() => { box.open--; box.last = performance.now(); });
   };
-  /** no request open for 1.5 s, longer than a wait for the rate of a server or before a second try: a reading has ended or waits elsewhere */
-  box.quiet = async () => { let calm = 0; await until(() => { calm = box.open === 0 ? calm + 1 : 0; return calm >= 30; }, 'no request for 1.5 s'); };
+  /** no request open, and none begun or ended for 1.5 s, longer than a wait for the rate of a server or before a second try: a reading has
+   *  ended, or waits for something else. A request too quick to be seen open still counts by its times. */
+  box.quiet = () => until(() => box.open === 0 && performance.now() - box.last > 1500, 'no request for 1.5 s');
   box.hold = (match, abortable = true) => {
     const r = { match, abortable, queue: [], answered: 0, aborted: 0 }; box.rules.push(r);
     return { get count() { return r.queue.length; }, get answered() { return r.answered; }, get aborted() { return r.aborted; }, done: () => box.rules.splice(box.rules.indexOf(r), 1),
@@ -569,14 +570,14 @@ test('r4 2.3 an older full reading that comes after a newer one of the watch is 
 });
 
 test('r4 2.3 a watch turned off while the last answer of its reading is on the way: what it read is not written', async () => {
-  // Off calls the requests of the watch off (2.5в), so only an answer that has come already, here the second request of the window, the
-  // authors, can still end the reading: the check before the page writes it is all that stands in the way then
+  // Off calls the requests of the watch off (2.5в), so only an answer that has come already, here the last request of the reading, the
+  // newest block, can still end it: the check before the page writes it is all that stands in the way then
   const T = 131406523, p = await page({ ...PLAIN, tip: T }), sound = audio(true), before = globalThis.AudioContext, h = hands();
   globalThis.AudioContext = sound.Context;
   try {
     await p.ask(109); const tr = p.$('rows').querySelectorAll('tr').find((x) => Number(x.dataset.from) === 131567533); assert.ok(tr, 'no row 131567533');
     await p.rpc.settip(T + 50);                                   // the chain is 50 blocks on when the watch asks
-    const win = h.hold((cs) => cs.some((c) => c.method === 'eth_call' && /^0x[0-9a-f]+$/.test(c.params?.[1]) && parseInt(c.params[1], 16) > T - 100), false);
+    const win = h.hold((cs) => cs.some((c) => c.method === 'eth_getBlockByNumber' && c.params?.[0] === '0x' + (T + 50).toString(16)), false);
     pickRow(p, tr); await flush(); assert.equal(picked(p), 1, 'the pick did not take');
     await until(() => win.count >= 2, 'the watch to read its window');
     p.$('off').dispatch('click'); const command = p.$('code').textContent;
@@ -627,4 +628,25 @@ test('r4 1.1 the clock of node after a page test, 1 of 2: a page whose clock is 
 });
 test('r4 1.1 the clock of node after a page test, 2 of 2: it is the clock of node again', () => {
   assert.ok(Math.abs(Date.now() - (performance.timeOrigin + performance.now())) < 2000, new Date(Date.now()).toISOString());
+});
+
+// ---- 2.9 and 2.10 (c) of the fourth review
+test('r4 2.9 a slow chain: a pause long enough in seconds but under 657 rounds is in the table, not in the command', async () => {
+  const p = await page({ ...PLAIN, round_seconds: 0.6 });
+  try {
+    await p.ask(109); const rows = p.$('rows').querySelectorAll('tr').map((tr) => tr.textContent), code = p.$('code').textContent;
+    assert.ok(rows.some((x) => x.includes('131566329-131566834')), 'the pause of 505 rounds, 5 min 03 s, is not in the table');
+    assert.doesNotMatch(code, /131566329-131566834/, code);
+    for (const x of code.match(/PAUSES="([^"]*)"/)?.[1].split(' ') ?? []) { const [a, b] = x.split('-').map(Number); assert.ok(b - a >= 657, `${x} in the command`); }
+    const said = cli(p.rpc, ['109', 'mainnet', '240']);                // the command line lists it, and leaves it out of PAUSES as the page does
+    assert.match(said.out, /131566329-131566834/, said.out); assert.equal(said.out.match(/PAUSES="([^"]*)"/)?.[1], code.match(/PAUSES="([^"]*)"/)?.[1], said.out);
+  } finally { p.rpc.stop(); }
+});
+test('r4 2.10в a stake of 1 wei in the running set: its share is of this epoch, and the page says no Infinity or NaN', async () => {
+  const F = JSON.parse(readFileSync(new URL('./fixtures.json', import.meta.url), 'utf8')).epochs[0], stake = BigInt(F.validators.find((v) => v[0] === 109)[2]);
+  const p = await page({ epoch: 2629, tip: 131452999, offsets: [[0, 162127], [131449999, 162128]], now: { 109: '-' + String(stake - 1n) } });
+  try {
+    await p.ask(109); const known = p.$('known').textContent;
+    assert.match(known, /^Epoch 2629: one round in /, known); assert.doesNotMatch(known + p.$('facts').textContent, /Infinity|NaN/, known);
+  } finally { p.rpc.stop(); }
 });

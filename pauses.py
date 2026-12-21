@@ -30,6 +30,9 @@ M32, M64 = (1 << 32) - 1, (1 << 64) - 1
 TIMEOUT, MOST = 15, 4_000_000                        # seconds for a whole answer of a server, and its bytes at most
 WINDOW, POSTS = 1.1, 4                               # seconds over which `rate` calls and POSTS requests are counted: a second and 100 ms for the way
 CLEAR, ROWS = 4, 12                                  # rounds after our last block when a pause has begun, as in wait-for-pause.sh; pauses in the list
+NEED = 160                                           # seconds a restart needs, as the command of the page gives it to wait-for-pause.sh
+TAKES = -(-NEED * 1000 // 250) + CLEAR + 9 + 4       # rounds a pause needs before the script takes it with NEED, as the script counts them
+                                                     # (0.25 s a round, 9 rounds for the clocks, 4 for the step): PAUSES holds no shorter pause
 
 class Refused(Exception):
     """MONwin gives no pauses, and the message says why."""
@@ -97,7 +100,7 @@ class Schedule:
         self.rows, self.upper, self.total = sorted(r for r in rows if r[2] > 0), [], 0
         for r in self.rows: self.total += r[2]; self.upper.append(self.total)
     def has(self, vid): return any(r[1] == vid for r in self.rows)
-    def share(self, vid): return next((r[2] * 10 ** 9 // self.total / 1e9 for r in self.rows if r[1] == vid), 0)
+    def share(self, vid): return next((r[2] / self.total for r in self.rows if r[1] == vid), 0)    # a plain ratio: 1 wei is not 0
     def leader(self, rnd): return self.rows[bisect.bisect_right(self.upper, draw(rnd) % self.total)][1]
     def rounds_of(self, vid, a, b):
         i = next((k for k, r in enumerate(self.rows) if r[1] == vid), None)
@@ -317,6 +320,9 @@ def find_pauses(network, vid, say=lambda text: None):
     head = chain.blocks(H - LOOK + 1, H, full=True)                                  # these ten need their rounds: a server without them gives its place
     check(head, lambda r, who: now.leader(r) == who)
     rnd, head_time = head[-1][2], head[-1][1]
+    # the round of the newest block when both servers give it, else the least it can be (see tipOf in chain.js)
+    least = rnd + (latest - H); x = chain.blocks(latest, latest)[0]; tip = least if x[2] is None else x[2]
+    if tip < least: raise Refused("The rounds of blocks %d and %d from the RPC cannot be right. MONwin gives no pauses from them." % (H, latest))
     back = None
     for d in BACK:
         x = chain.blocks(H - d, H - d)[0]
@@ -347,10 +353,10 @@ def find_pauses(network, vid, say=lambda text: None):
     mine = now.rounds_of(vid, rnd - past, first)
     if nxt:                                      # a round in doubt about the start of the next epoch is the validator's if it is so by either set
         mine += [r for r in range(first, last_start) if now.leader(r) == vid or nxt.leader(r) == vid] + nxt.rounds_of(vid, last_start, end)
-    me = next(r for r in (now.rows if now.has(vid) else nxt.rows) if r[1] == vid)
+    sset = now if now.has(vid) else nxt; me = next(r for r in sset.rows if r[1] == vid)   # as it counts in this epoch, or in the next one
     return {"epoch": epoch, "next_known": next_known, "in_set": True, "head": H, "round": rnd, "pace": pace, "head_time": head_time,
-            "tip": rnd + (latest - H), "seen_at": seen_at, "starts": starts, "servers": [s.host for s in chain.pair], "stake": me[2] / 1e18, "commission": me[3] / 1e18,
-            "known_until": end, "share": now.share(vid) or (nxt.share(vid) if nxt else 0), "turns": sum(1 for r in mine if r >= rnd),
+            "tip": tip, "seen_at": seen_at, "starts": starts, "servers": [s.host for s in chain.pair], "stake": me[2] / 1e18, "commission": me[3] / 1e18,
+            "known_until": end, "share": sset.share(vid), "share_epoch": epoch if sset is now else epoch + 1, "turns": sum(1 for r in mine if r >= rnd),
             "pauses": [(a, b) for a, b in zip(mine, mine[1:]) if b > rnd]}
 
 def main(args):
@@ -363,11 +369,15 @@ def main(args):
         sys.exit("Validator %d is not in the active set of %s that the public RPC gave for epoch %d, so there are no pauses for it. Check the number and the network." % (vid, net, r["epoch"]))
     rnd, tip, pace, t = r["round"], r["tip"], r["pace"], r["head_time"]
     utc = lambda x: dt.datetime.fromtimestamp(t + (x - rnd) * pace, dt.timezone.utc).strftime("%H:%M")
-    good = [(a, b) for a, b in r["pauses"] if a + CLEAR > tip and (b - a) * pace >= short][:ROWS]     # ahead of the newest round and long enough, as on the page
+    now = tip + (time.time() - r["seen_at"]) / pace                 # the round when this is printed, as the page counts it when it shows it
+    ahead = [(a, b) for a, b in r["pauses"] if a + CLEAR > now and (b - a) * pace >= short]   # ahead of that round and long enough, as on the page
+    good = ahead[:ROWS]
+    takes = [p for p in ahead if p[1] - p[0] >= TAKES][:ROWS]       # the ones that wait-for-pause.sh takes with NEED, as in the command of the page
     print("%s, epoch %d: block %d in round %d at %s UTC; the newest round is about %d. The schedule is known until about %s UTC."
           % (net, r["epoch"], r["head"], rnd, utc(rnd), tip, utc(r["known_until"])))
-    print("Validator %d: at most %d rounds until then. %s of %d s and longer ahead by the forecast%s:" % (vid, r["turns"], "No pause" if not good else "%d pause%s" % (len(good), "s" * (len(good) > 1)), short, ", the first %d" % ROWS if len(good) == ROWS else ""))
+    print("Validator %d: at most %d rounds until then. %s of %d s and longer ahead by the forecast%s:" % (vid, r["turns"], "No pause" if not good else "%d pause%s" % (len(good), "s" * (len(good) > 1)), short, ", the first %d" % ROWS if len(ahead) > ROWS else ""))
     for a, b in good: print("  %s UTC  %2d min %02d s  %d-%d" % (utc(a), (b - a) * pace // 60, (b - a) * pace % 60, a, b))
-    print('PAUSES="%s"' % " ".join("%d-%d" % p for p in good))
+    if any(b - a < TAKES for a, b in good): print("PAUSES holds only the pauses of %d rounds or more: with NEED=%d wait-for-pause.sh skips shorter ones." % (TAKES, NEED))
+    print('PAUSES="%s"' % " ".join("%d-%d" % p for p in takes))
 
 if __name__ == "__main__": main(sys.argv[1:])

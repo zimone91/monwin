@@ -16,7 +16,8 @@ the epoch it gives rounds from k rounds after the true ones on, each led by the 
 "jsonrpc": "2.0"), time_shift (seconds added to the time of every block), pad (spaces after every answer), bad_times ({block: seconds added to
 its time}), flaky_slots ({block: n}: no slotNumber in the first n answers about that block), slow (seconds before every answer),
 huge ({bytes, char, header, status}: every answer is that many bytes, the right results with a field filled up with char, "x" by
-default; header: with Content-Length; status: 200 by default; an answer that the client breaks off counts in cut of /hits). Default: two good servers. A trap server is not given to the programs.
+default; header: with Content-Length; status: 200 by default; an answer that the client breaks off counts in cut of /hits), garble
+("digit" or "letter": its answer of Multicall has one hex digit more, or a last character that is no hex digit). Default: two good servers. A trap server is not given to the programs.
 
 GET /truth?id=&a=&b= on any port gives the own rounds in [a, b) of the true chain, GET /round?b= the true round of block b, GET /time the
 time written in the newest block of the true chain, GET /hits how many requests a server got, how many batches it refused, the blocks its
@@ -76,7 +77,9 @@ class Server:
             items = [validator(i, cons, snap) for i in ids][: max(0, len(ids) - self.c.get("short_multicall", 0))]
             heads, body, at = "", "", 32 * len(items)
             for d in items: item = word(1) + word(64) + word(len(d) // 2) + d; heads += word(at); at += len(item) // 2; body += item
-            return "0x" + word(32) + word(len(items)) + heads + body
+            out = "0x" + word(32) + word(len(items)) + heads + body
+            garble = self.c.get("garble")                            # "digit": one hex digit more at the end; "letter": a letter that is no hex digit
+            return out + "0" if garble == "digit" else out[:-1] + "g" if garble == "letter" else out
         raise ValueError("unknown call " + data[:10])
     def answer(self, q):
         m, p = q["method"], q.get("params", [])

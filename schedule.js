@@ -50,7 +50,8 @@ export class Schedule {
     this.total = t;
   }
   has(id) { return this.list.some((v) => v.id === id); }
-  share(id) { const v = this.list.find((x) => x.id === id); return v ? Number((v.stake * 1000000000n) / this.total) / 1e9 : 0; }
+  /** the part of all stake, a plain ratio: a stake of 1 wei is not 0 */
+  share(id) { const v = this.list.find((x) => x.id === id); return v ? Number(v.stake) / Number(this.total) : 0; }
   /** id of the validator that leads this round */
   leader(round) {
     const x = draw(round) % this.total;

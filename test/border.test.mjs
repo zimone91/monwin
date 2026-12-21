@@ -14,4 +14,5 @@ for (const rate of [1000, 3]) test(`the end of epoch 2646 as mainnet had it, at 
   globalThis.fetch = async (url, { body }) => new Response(JSON.stringify(JSON.parse(body).map((q) => ({ jsonrpc: '2.0', id: q.id, result: answer.get(JSON.stringify([q.method, q.params])) }))));
   const r = await chain.findPauses('mainnet', 109);
   assert.equal(r.round, 132461401); assert.deepEqual(r.starts, [132466301]);
+  assert.equal(r.tip, 132461431);                                    // the round of block 132300129, the newest one here, as rpc2 gave it
 });
