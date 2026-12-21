@@ -238,7 +238,7 @@ test('8.4 an ID after the # that is not a whole number: no request at all', asyn
 });
 
 // ---- the second review of the fixes: О and Н
-const cli = (rpc, args) => JSON.parse(execFileSync('python3', ['-I', new URL('./find.py', import.meta.url).pathname, JSON.stringify({ net: 'mainnet', cli: args, rpc: rpc.urls, by: rpc.by })], { encoding: 'utf8' }).trim().split('\n').at(-1));
+const cli = (rpc, args, more = {}) => JSON.parse(execFileSync('python3', ['-I', new URL('./find.py', import.meta.url).pathname, JSON.stringify({ net: 'mainnet', cli: args, rpc: rpc.urls, by: rpc.by, ...more })], { encoding: 'utf8' }).trim().split('\n').at(-1));
 
 test('О the command line lists the pauses that the page puts into its command', async () => {
   const p = await page(PLAIN);
@@ -782,4 +782,108 @@ test('r4 2.10б a new reading of the same block does not make the list of versio
     p.jump(100); p.tick(); assert.doesNotMatch(p.$('facts').textContent, /Runs 0\.17\.1/, 'a list 1850 s old');
     await p.ask(109); assert.doesNotMatch(p.$('facts').textContent, /Runs 0\.17\.1/, 'the same block, read again 100 s later, made the list 1750 s old again');
   } finally { back(); p.rpc.stop(); }
+});
+
+// ---- 2.6 of the fifth review (Codex, 21 December): the command went stale apart from the rows of the table, and a clock set back
+// made pauses that were over look ahead
+const pairs = (text) => text.match(/PAUSES="([^"]*)"/)?.[1].split(' ').filter(Boolean) ?? [];
+test('r5 2.6 the first pause of the command, not one of the rows of Longest, leaves the command once it begins, with no new drawing', async () => {
+  // PLAIN, 0.6 s a round, the newest block 131410653 in round 131571643: the command begins with 131571663-131572326, 20 rounds or 12 s
+  // on, which is not one of the 12 longest. 210 s later no row of the table has begun, so the table is not drawn again.
+  const p = await page({ ...PLAIN, tip: 131410653, round_seconds: 0.6 });
+  try {
+    await p.ask(109); p.$('longest').dispatch('click');
+    assert.equal(pairs(p.$('code').textContent)[0], '131571663-131572326', p.$('code').textContent);
+    assert.ok(!p.$('rows').querySelectorAll('tr').some((tr) => tr.dataset.from === '131571663'), 'it is one of the rows');
+    p.jump(210); p.tick();
+    assert.ok(pairs(p.$('code').textContent).length > 0, p.$('code').textContent);
+    assert.ok(!pairs(p.$('code').textContent).includes('131571663-131572326'), p.$('code').textContent);
+  } finally { p.rpc.stop(); }
+});
+
+test('r5 2.6 the first round of a pause is now: it is in the table until 4 rounds on, but in no command, and a pick of it gives none', async () => {
+  // PLAIN, 4 s a round, the newest block 131406543 in round 131567533, where the pause 131567533-131568639 of 109 begins: the script
+  // would take it and stop at once, as the pause has begun for it
+  const OVER = '131567533-131568639', p = await page({ ...PLAIN, tip: 131406543, round_seconds: 4 }), sound = audio(true), before = globalThis.AudioContext;
+  globalThis.AudioContext = sound.Context;
+  try {
+    await p.ask(109); const tr = p.$('rows').querySelectorAll('tr').find((x) => Number(x.dataset.from) === 131567533);
+    assert.ok(tr, 'the pause is not in the table'); assert.ok(pairs(p.$('code').textContent).length > 0, p.$('code').textContent);
+    assert.ok(!pairs(p.$('code').textContent).includes(OVER), p.$('code').textContent);
+    const said = cli(p.rpc, ['109']);                                // the command line lists it, and leaves it out of PAUSES
+    assert.match(said.out, /  131567533-131568639\n/, said.out); assert.ok(!pairs(said.out).includes(OVER), said.out);
+    assert.match(said.out, /whose first round is still ahead/, said.out);
+    pickRow(p, tr); await flush(); assert.equal(picked(p), 1, 'the pick did not take');
+    assert.doesNotMatch(p.$('code').textContent, /PAUSES=/, p.$('code').textContent); assert.match(p.$('code').textContent, /has begun by the forecast/);
+    assert.equal(p.$('copy').hidden, true, 'Copy is offered for a pause that has begun');
+  } finally { globalThis.AudioContext = before; p.rpc.stop(); p.$('off').dispatch('click'); }
+});
+
+test('r5 2.6 the clock of the computer set an hour back after a pause has begun: it does not come back, not in the table nor in the command', async () => {
+  const p = await page({ ...PLAIN, tip: 131410653, round_seconds: 0.6 }), has = () => pairs(p.$('code').textContent).includes('131571663-131572326');
+  try {
+    await p.ask(109); assert.ok(has(), p.$('code').textContent);
+    p.pass(20); p.tick(); assert.ok(!has(), 'it began 8 s ago by the forecast');
+    p.jump(-3600); p.tick(); p.$('longest').dispatch('click'); p.$('longest').dispatch('click');          // and the table is drawn again
+    assert.ok(!has(), p.$('code').textContent);
+    assert.ok(!p.$('rows').querySelectorAll('tr').some((tr) => tr.dataset.from === '131571663'), 'it is back in the table');
+  } finally { p.rpc.stop(); }
+});
+
+test('r5 2.6 the clock of the computer set an hour back once the command line has read the height: no pause that is over comes back', async () => {
+  // the newest block 131407650 in round 131568640: the pause 131567533-131568639 of 109 ended a round before it
+  const rpc = await fakeRpc({ ...PLAIN, tip: 131407650 });
+  try {
+    const said = cli(rpc, ['109'], { back: 3600 });
+    assert.equal(pairs(said.out)[0], '131576549-131577465', said.out); assert.doesNotMatch(said.out, /131567533-131568639/, said.out);
+  } finally { rpc.stop(); }
+});
+
+test('r5 2.6 the command is in the order of time also when the table shows the longest pauses, and the same as on the command line', async () => {
+  const p = await page(PLAIN);
+  try {
+    await p.ask(109); const plain = pairs(p.$('code').textContent), from = plain.map((x) => Number(x.split('-')[0]));
+    assert.ok(plain.length > 1, p.$('code').textContent); assert.deepEqual(from, [...from].sort((a, b) => a - b), 'not in the order of time');
+    p.$('longest').dispatch('click'); assert.deepEqual(pairs(p.$('code').textContent), plain, 'Longest changed the command');
+    assert.deepEqual(pairs(cli(p.rpc, ['109', 'mainnet', '240']).out), plain);
+  } finally { p.rpc.stop(); }
+});
+
+test('r5 2.6 a pause of exactly 657 rounds is in the command of both programs, and a short pick gives a message with NEED and TAKES', async () => {
+  // validator 182, 0.6 s a round: 131567953-131568610 has 657 rounds, 6 min 34 s
+  const p = await page({ ...PLAIN, round_seconds: 0.6 }), sound = audio(true), before = globalThis.AudioContext;
+  globalThis.AudioContext = sound.Context;
+  try {
+    await p.ask(182); assert.equal(pairs(p.$('code').textContent)[0], '131567953-131568610', p.$('code').textContent);
+    const said = cli(p.rpc, ['182', 'mainnet', '240']); assert.equal(pairs(said.out)[0], '131567953-131568610', said.out);
+    assert.match(said.out, /PAUSES holds only pauses of 657 rounds or more whose first round is still ahead: with NEED=160 /, said.out);
+    const tr = p.$('rows').querySelectorAll('tr').find((x) => Number(x.dataset.from) === 131568610); assert.ok(tr, 'no row 131568610');   // 444 rounds
+    pickRow(p, tr); await flush(); assert.equal(picked(p), 1, 'the pick did not take');
+    assert.match(p.$('code').textContent, /fewer than the 657 rounds that wait-for-pause\.sh needs with NEED=160/, p.$('code').textContent);
+  } finally { globalThis.AudioContext = before; p.rpc.stop(); p.$('off').dispatch('click'); }
+});
+
+test('r5 2.6 Copy counts the command again: a pause that began since the last second is not copied, and the page asks to copy again', async () => {
+  let clip = null; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { clip = t; } }, configurable: true });
+  const p = await page({ ...PLAIN, tip: 131410653, round_seconds: 0.6 });
+  try {
+    await p.ask(109); const shown = p.$('code').textContent; assert.equal(pairs(shown)[0], '131571663-131572326', shown);
+    p.jump(15); p.$('copy').dispatch('click'); await flush();       // 15 s on, and no second of the page has ticked since
+    assert.equal(clip, null, 'the command was copied as it was'); assert.match(p.$('copy').textContent, /changed/, p.$('copy').textContent);
+    assert.ok(!pairs(p.$('code').textContent).includes('131571663-131572326'), p.$('code').textContent);
+    p.$('copy').dispatch('click'); await flush(); assert.equal(clip, p.$('code').textContent); assert.equal(p.$('copy').textContent, 'Copied');
+  } finally { delete navigator.clipboard; p.rpc.stop(); }
+});
+
+test('r5 2.6 the clock of the computer set an hour back: the chain is still read again after five minutes, and a lost reading still fails after three', async () => {
+  const p = await page(PLAIN), real = globalThis.fetch; let silent = false, asked = 0;
+  globalThis.fetch = (url, o) => { if (!String(url).startsWith('http://127.0.0.1')) return real(url, o); asked++; return silent ? new Promise(() => {}) : real(url, o); };
+  try {
+    await p.ask(109); assert.match(p.$('code').textContent, /PAUSES=/); silent = true; const was = asked;
+    p.pass(301); p.jump(-3600); p.tick(); await settle();           // five minutes on, the clock an hour back: a new reading begins
+    assert.ok(asked > was, 'no new reading five minutes after the last one');
+    p.pass(181); p.jump(-3600); p.tick(); await settle();           // and is lost
+    assert.match(p.$('state').textContent, /did not come back in 3 minutes/, p.$('state').textContent);
+    assert.doesNotMatch(p.$('code').textContent, /PAUSES=/, p.$('code').textContent); assert.equal(p.$('copy').hidden, true);
+  } finally { globalThis.fetch = real; p.rpc.stop(); }
 });

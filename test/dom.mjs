@@ -30,8 +30,8 @@ class Element {
 
 // the clock of node itself, before any test moves it
 const REAL_NOW = Date.now;
-/** Puts back the clock of node: after each test, so that no test starts from where the one before it left the clock. */
-export const restore = () => { Date.now = REAL_NOW; };
+/** Puts back the clocks of node: after each test, so that no test starts from where the one before it left them. */
+export const restore = () => { Date.now = REAL_NOW; delete performance.now; };
 
 /**
  * A fresh document with every element of index.html that has an id, and the globals page.js needs. Returns what the tests drive.
@@ -58,6 +58,9 @@ export function browser(start = REAL_NOW() / 1000) {
   return {
     $, events, start,
     jump: (seconds) => { skew += seconds; },                          // the clock of this computer moves on, the chain does not
+    // time passes for this computer, the chain stands still: both its clock and the one that does not jump (performance.now) move on, as
+    // if the test had waited so long. Timers do not fire sooner for it.
+    pass: (seconds) => { const was = performance.now.bind(performance); Object.defineProperty(performance, 'now', { value: () => was() + seconds * 1000, configurable: true, writable: true }); },
     tick: () => ticks.at(-1)?.(),
     async ask(id, net = 'mainnet') {                                 // types the ID, presses the button and waits for the answer
       $('id').value = String(id); $('net').value = net; $('form').requestSubmit();

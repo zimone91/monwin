@@ -4,7 +4,8 @@
   python3 -I test/find.py '{"net": "mainnet", "cli": ["109"], "rpc": [...], "by": [...]}'   the command line: what it prints, and its exit
   python3 -I test/find.py '{"net": "mainnet", "blocks": [a, b], "full": true, "rpc": [...], "by": [...]}'   Chain.blocks(a, b) alone
   "rate" and "timeout" in the question set the calls a second (1000 if not given) and the seconds for a whole answer; "fixed" keeps the
-  servers in the order given."""
+  servers in the order given; "back" sets the clock of the computer (time.time, not time.monotonic) so many seconds back once the
+  height of the chain is read."""
 import json, os, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(HERE))
 import pauses
@@ -12,6 +13,15 @@ q = json.loads(sys.argv[1])
 pauses.NETWORKS[q["net"]].update(rpc=q["rpc"], by=q["by"], rate=q.get("rate", 1000))
 pauses.TIMEOUT = q.get("timeout", getattr(pauses, "TIMEOUT", 15))
 if q.get("fixed"): pauses.random.shuffle = lambda x: None           # the servers in the order given
+if q.get("back"):
+    import time
+    class Back:                                                     # the time module, with its clock so many seconds back
+        def __getattr__(self, name): return getattr(time, name)
+        def time(self): return time.time() - q["back"]
+    height = pauses.Chain.height
+    def back(self):
+        got = height(self); pauses.time = Back(); return got
+    pauses.Chain.height = back
 if "blocks" in q:
     try: print(json.dumps({"rows": pauses.Chain(q["net"]).blocks(*q["blocks"], full=q.get("full", False))}))
     except pauses.Refused as e: print(json.dumps({"error": str(e)}))

@@ -218,7 +218,7 @@ class Chain:
             get = lambda i: self.one(i, [("eth_getBlockByNumber", ["latest", False])], newest)
             with ThreadPoolExecutor(2) as ex: (a, ta), (c, tc) = ex.map(get, (0, 1))
             if (c - a) * (tc - ta) < 0 or (a == c and ta != tc): raise self.differ("the times of their newest blocks")
-            if abs(a - c) <= LAG and abs(ta - tc) <= SKEW: return min(a, c), time.time()
+            if abs(a - c) <= LAG and abs(ta - tc) <= SKEW: return min(a, c), time.time(), time.monotonic()
             with self.lock: self.drop(0 if a < c else 1, "is %d blocks behind" % abs(a - c) if abs(a - c) > LAG else "is %d s behind" % abs(ta - tc))
     def epoch(self, H):
         """(epoch, next_known) at block H: next_known from the last block of an epoch on, when the stakes of the next one are fixed"""
@@ -344,7 +344,7 @@ def find_pauses(network, vid, say=lambda text: None):
     current round. Refused says why there is no answer."""
     chain = Chain(network); say("Reading the validators")
     for tries in range(3):
-        latest, seen_at = chain.height(); H = latest - BEHIND
+        latest, seen_at, seen_mono = chain.height(); H = latest - BEHIND
         epoch, next_known = chain.epoch(H)
         if H - LOOK + 1 >= (epoch - 1) * EPOCH_BLOCKS + START_DELAY - 1: break      # from that block on, every block belongs to this epoch
         if tries == 2: raise Refused("Epoch %d has only just begun. Try again in a minute." % epoch)
@@ -401,7 +401,7 @@ def find_pauses(network, vid, say=lambda text: None):
         mine += [r for r in range(first, last_start) if now.leader(r) == vid or nxt.leader(r) == vid] + nxt.rounds_of(vid, last_start, end)
     sset = now if now.has(vid) else nxt; me = next(r for r in sset.rows if r[1] == vid)   # as it counts in this epoch, or in the next one
     return {"epoch": epoch, "next_known": next_known, "in_set": True, "head": H, "round": rnd, "pace": pace, "head_time": head_time,
-            "tip": tip, "seen_at": seen_at, "starts": starts, "servers": [s.host for s in chain.pair], "stake": me[2] / 1e18, "commission": me[3] / 1e18,
+            "tip": tip, "seen_at": seen_at, "seen_mono": seen_mono, "starts": starts, "servers": [s.host for s in chain.pair], "stake": me[2] / 1e18, "commission": me[3] / 1e18,
             "known_until": end, "share": sset.share(vid), "share_epoch": epoch if sset is now else epoch + 1, "turns": sum(1 for r in mine if r >= rnd),
             "pauses": [(a, b) for a, b in zip(mine, mine[1:]) if b > rnd]}
 
@@ -415,15 +415,17 @@ def main(args):
         sys.exit("Validator %d is not in the active set of %s that the public RPC gave for epoch %d, so there are no pauses for it. Check the number and the network." % (vid, net, r["epoch"]))
     rnd, tip, pace, t = r["round"], r["tip"], r["pace"], r["head_time"]
     utc = lambda x: dt.datetime.fromtimestamp(t + (x - rnd) * pace, dt.timezone.utc).strftime("%H:%M")
-    now = tip + (time.time() - r["seen_at"]) / pace                 # the round when this is printed, as the page counts it when it shows it
+    # the round when this is printed, as the page counts it when it shows it: by the larger of the two clocks, so that a clock set back
+    # does not make a pause that is over look ahead
+    now = tip + max(time.time() - r["seen_at"], time.monotonic() - r["seen_mono"]) / pace
     ahead = [(a, b) for a, b in r["pauses"] if a + CLEAR > now and (b - a) * pace >= short]   # ahead of that round and long enough, as on the page
     good = ahead[:ROWS]
-    takes = [p for p in ahead if p[1] - p[0] >= TAKES][:ROWS]       # the ones that wait-for-pause.sh takes with NEED, as in the command of the page
+    takes = [p for p in ahead if p[1] - p[0] >= TAKES and p[0] > now][:ROWS]   # the ones that wait-for-pause.sh takes with NEED, as in the command of the page
     print("%s, epoch %d: block %d in round %d at %s UTC; the newest round is about %d. The schedule is known until about %s UTC."
           % (net, r["epoch"], r["head"], rnd, utc(rnd), tip, utc(r["known_until"])))
     print("Validator %d: at most %d of its rounds from block %d until then. %s of %d s and longer ahead by the forecast%s:" % (vid, r["turns"], r["head"], "No pause" if not good else "%d pause%s" % (len(good), "s" * (len(good) > 1)), short, ", the first %d" % ROWS if len(ahead) > ROWS else ""))
     for a, b in good: print("  %s UTC  %2d min %02d s  %d-%d" % (utc(a), (b - a) * pace // 60, (b - a) * pace % 60, a, b))
-    if any(b - a < TAKES for a, b in good): print("PAUSES holds only the pauses of %d rounds or more: with NEED=%d wait-for-pause.sh skips shorter ones." % (TAKES, NEED))
+    if any(p not in takes for p in good): print("PAUSES holds only pauses of %d rounds or more whose first round is still ahead: with NEED=%d wait-for-pause.sh takes no other." % (TAKES, NEED))
     print('PAUSES="%s"' % " ".join("%d-%d" % p for p in takes))
 
 if __name__ == "__main__": main(sys.argv[1:])

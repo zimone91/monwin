@@ -11,6 +11,7 @@ const TITLE = document.title, NOTHING = $('code').textContent;
 // ---- what the page knows: asked is the question, shown the answer, picked the pause with the sound, by its rounds
 // failed: why the last new reading failed, or false; busy: a new reading runs in the background
 let asked = null, shown = null, at = 0, tried = 0, run = 0, timer = 0, longest = false, failed = false, busy = false;
+let atSteady = 0, triedSteady = 0;                                    // at and tried on the clock that does not jump, see ago()
 let picked = null, alarm = null, sound = null, tipped = null, beats = 0, picks = 0;           // run and picks count the loads and the picks: only the last one counts
 let tune = null;                                                      // the two beeps that say a pick took: they go with the pick
 let book = null;                                                      // names and versions of all validators, written by validators.py
@@ -22,8 +23,11 @@ const FAILED = 'The last new reading of the chain failed, so there is no command
 // seconds: a time of the day is drawn only from 2017 to 2100, else the answer is no date (as in chain.js)
 const dated = (r) => [r.headTime, r.headTime + (r.knownUntil - r.round) * r.pace].every((t) => Number.isFinite(t) && t > 1.5e9 && t < 4.1e9);
 
-const now = () => Date.now() / 1000;
-const until = (round) => shown.seenAt + (round - shown.tip) * shown.pace - now();                        // countdown, on the clock of this computer
+const now = () => Date.now() / 1000, steady = () => performance.now() / 1000;      // the clock of this computer, and one that does not jump
+// seconds since a moment taken on both clocks: the larger of the two, so that neither a clock set back nor a sleep of the computer makes
+// the time since look shorter, and a pause that is over look ahead. A clock set forward makes it look longer: pauses look begun earlier.
+const ago = (cal, mono) => Math.max(now() - cal, steady() - mono);
+const until = (round) => (round - shown.tip) * shown.pace - ago(shown.seenAt, shown.seen / 1000);      // countdown, from the moment the chain was read
 const day = (round) => shown.headTime + (round - shown.round) * shown.pace;                              // time of the day, by the blocks
 const lasts = (p) => (p.to - p.from) * shown.pace, same = (p, q) => !!p && !!q && p.from === q.from && p.to === q.to;
 const span = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? `${h} h ${two(m)} min` : m ? `${m} min ${two(s % 60)} s` : `${s} s`; };
@@ -123,19 +127,27 @@ function draw() {
   $('known').textContent = `Epoch ${shown.epoch}${!(shown.share > 0) ? '' : shown.shareEpoch === shown.epoch ? `: ${share}` : `. From epoch ${shown.shareEpoch}, ${share.replace('is yours', 'will be yours')}`}. The schedule is known until about ${utc(day(shown.knownUntil))} UTC.${end < 100 ? ' The hatched part is not known yet.' : ''}`;
   $('fresh').textContent = failed ? `Calculated at ${utc(at)} UTC. The last new reading failed. The page tries again every minute while this tab is visible.`
     : `Calculated at ${utc(at)} UTC. The page reads the chain again every five minutes while this tab is visible or a pause is picked, but not within 45 seconds of the start of a picked pause.`;
-  // The command never holds a pause shorter than the chosen length, not even one of the longest shown for want of others, nor one of
-  // fewer than TAKES rounds, which the script would skip with NEED (a slow chain makes such pauses long enough in seconds), and nothing
-  // that the last reading did not confirm.
-  const fits = (p) => lasts(p) >= Number($('min').value) && p.to - p.from >= TAKES, size = `${$('min').value / 60} minutes`;
-  const code = failed ? [] : picked ? [picked].filter(fits) : fit.filter(fits).slice(0, ROWS);           // the script takes the first one that is still ahead
+  showCommand(fit); card();
+}
+
+/**
+ * The command for the node, counted anew every second and before Copy, not only when the page is drawn: only pauses whose first round is
+ * still ahead by the forecast, as wait-for-pause.sh takes them, in the order of time, of the chosen length (fit is) and of TAKES rounds or
+ * more, which the script needs with NEED (a slow chain makes shorter ones long enough in seconds), the first ROWS of them. A picked pause
+ * on all of these terms. Never one of the longest shown for want of others, and nothing that the last reading did not confirm.
+ */
+function command(fit = view().fit) {
+  const size = `${$('min').value / 60} minutes`, ahead = (p) => until(p.from) > 0, takes = (p) => p.to - p.from >= TAKES;
+  const code = failed ? [] : picked ? [picked].filter((p) => lasts(p) >= Number($('min').value) && takes(p) && ahead(p)) : fit.filter((p) => takes(p) && ahead(p)).slice(0, ROWS);
   // the first line says for which network and validator the list is: a list of another one has rounds of its own in these pauses
   const text = code.length ? `# ${asked.net}, validator ${asked.id}\nPAUSES="${code.map((p) => `${p.from}-${p.to}`).join(' ')}"\nNEED=${NEED} bash wait-for-pause.sh "$PAUSES" && systemctl restart monad-bft monad-execution monad-rpc`
     : failed ? FAILED
+    : picked && !ahead(picked) ? 'The pause you picked has begun by the forecast, and wait-for-pause.sh takes only a pause whose first round is still ahead, so there is no command for it.'
     : picked ? `The pause you picked is shorter than ${size}, or has fewer than the ${TAKES} rounds that wait-for-pause.sh needs with NEED=${NEED}, so there is no command for it.`
-    : fit.length ? `No pause of ${size} or longer has the ${TAKES} rounds that wait-for-pause.sh needs with NEED=${NEED}. The table shows the shorter ones.` : `No pause of ${size} or longer to wait for.`;
-  if ($('code').textContent !== text) { $('code').textContent = text; uncopied(); }
-  $('copy').hidden = !code.length; card();
+    : fit.length ? `No pause of ${size} or longer has both the ${TAKES} rounds that wait-for-pause.sh needs with NEED=${NEED} and a first round still ahead, so there is no command.` : `No pause of ${size} or longer to wait for.`;
+  return { text, any: code.length > 0 };
 }
+function showCommand(fit) { const { text, any } = command(fit); if ($('code').textContent !== text) { $('code').textContent = text; uncopied(); } $('copy').hidden = !any; }
 
 function tip() {                                                      // counted at the moment it is shown, and while it stays
   const bar = tipped && $('strip').querySelector(`[data-rw="bar-${tipped}"]`), p = tipped && (picked?.from === tipped ? picked : shown.pauses.find((x) => x.from === tipped)), t = $('tip');
@@ -146,13 +158,13 @@ function tip() {                                                      // counted
 function tick() {
   if (!shown) return;
   // one new reading at a time: another one only when it has come back, or is lost. A lost one is a failed one: its command goes too.
-  if (busy && now() - tried > STUCK) { run++; asking?.abort(); asking = null; busy = false; fail(`it did not come back in ${STUCK / 60} minutes.`); }
-  if (now() - at > FRESH && now() - tried > (busy ? STUCK : 60) && (picked || !document.hidden) && !(picked && Math.abs(until(picked.from)) < 45)) load(true);
+  if (busy && ago(tried, triedSteady) > STUCK) { run++; asking?.abort(); asking = null; busy = false; fail(`it did not come back in ${STUCK / 60} minutes.`); }
+  if (ago(at, atSteady) > FRESH && ago(tried, triedSteady) > (busy ? STUCK : 60) && (picked || !document.hidden) && !(picked && Math.abs(until(picked.from)) < 45)) load(true);
   if (picked && sound.ctx.state !== 'running') return paused();     // also when the browser said nothing about it
   if (picked && until(picked.to) <= 0 && alarm.state === 'missed') return drop();
   for (const tr of $('rows').children) { const left = until(Number(tr.dataset.from) + CLEAR); if (left <= 0) return draw(); tr.children[2].textContent = span(left); }
   for (const b of $('strip').querySelectorAll('button')) place(b);
-  card(); tip(); who();                                              // the version is shown only while the list is fresh
+  card(); tip(); who(); showCommand();                               // the version is shown only while the list is fresh, the command only while its first pause is ahead
 }
 
 // ---- the sound for one pause
@@ -224,7 +236,7 @@ function forget(always) {
 }
 
 async function load(again) {                                          // again: the same question, only to keep the times right
-  const mine = ++run, q = asked, file = readList(q.net); tried = now(); busy = again;
+  const mine = ++run, q = asked, file = readList(q.net); tried = now(); triedSteady = steady(); busy = again;
   if (!again) { clear(); $('go').disabled = true; book = null; }
   asking?.abort(); const ask = asking = new AbortController();      // one reading at a time: a newer one calls off the one before it
   // Three minutes for the whole reading, the file of names too, the first reading as well, on two clocks: one that does not jump, and
@@ -244,7 +256,7 @@ async function load(again) {                                          // again: 
     if (!r.inSet) { clear(); return say(absent(q, r.epoch)); }
     // a new reading of the chain that no longer holds the picked pause, both ends as they were: the sound for it goes off
     if (again && picked && r.round < picked.to && !r.pauses.some((x) => same(x, picked))) { drop(); say('A new reading of the chain moved the pause you picked, so its sound is off. Pick it again.', true); }
-    const was = failed; shown = r; at = now(); failed = false; if (!again || was) say(''); $('out').hidden = false; draw(); tip();
+    const was = failed; shown = r; at = now(); atSteady = steady(); failed = false; if (!again || was) say(''); $('out').hidden = false; draw(); tip();
     if (!again) { timer = setInterval(tick, 1000); history.replaceState(null, '', `#net=${q.net}&id=${q.id}&min=${$('min').value}`); }   // after the #, so the web server does not see it
   } catch (err) {
     if (mine !== run) return;
@@ -272,7 +284,9 @@ for (const [type, show] of [['pointerover', true], ['focusin', true], ['pointero
 $('off').addEventListener('click', () => drop());
 document.addEventListener('visibilitychange', tick);
 $('copy').addEventListener('click', async () => {
-  const text = $('code').textContent;
+  const before = $('code').textContent; showCommand(); const text = $('code').textContent;     // counted again: a pause may have begun since the last second
+  if ($('copy').hidden) return;
+  if (text !== before) { $('copy').textContent = 'The command changed. Copy it again'; clearTimeout(copied); copied = setTimeout(() => ($('copy').textContent = 'Copy'), 4000); return; }
   try { await navigator.clipboard.writeText(text); $('copy').textContent = $('code').textContent === text ? 'Copied' : 'The command changed meanwhile. Copy it again'; }
   catch { $('copy').textContent = 'The browser does not let the page copy: select the text and copy it by hand'; }
   clearTimeout(copied); copied = setTimeout(() => ($('copy').textContent = 'Copy'), 4000);
