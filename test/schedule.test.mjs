@@ -99,7 +99,7 @@ test('the texts after the fourth review (Codex, 20 December): the conditions of 
   'wait-for-pause.sh': ['shows your last round before the pause four rounds back'], 'test/fixtures/record-border.mjs': ['about a hundred calls'] };
   const kept = { 'README.md': ['round 1061 is too late', 'whether or not your own block is in the log', 'It does not go on to the next pause of the list', 'the page drops the pick and says so',
     'waits and second tries included', 'at least as many rounds more as blocks and no earlier time', 'ends without the three notes', 'block 50,000 × N − 1 of epoch N',
-    'an end may be any round in doubt', 'does not make the list younger', 'five minutes or more apart', 'though one that began before can still end then',
+    'does not make the list younger', 'five minutes or more apart', 'though one that began before can still end then',
     'The start signal goes by the newest blocks of both servers alone', 'may pass', 'do not rely on the start signal', 'bash 5 or later, for `EPOCHREALTIME`',
     'nothing stops the script for more than a second'],
   'index.html': ['when the chain shows that it has started', 'It needs Linux and bash 5 or later', 'when no pause is picked and the length is 4 minutes'],
@@ -116,4 +116,36 @@ test('the texts after the fourth review (Codex, 20 December): the conditions of 
     && readme.includes(`round ${1000 + sh('LATE') + 1} is too late`) && readme.includes(`more than ${sh('FAR').toLocaleString('en')} rounds after the round in the log`),
     `README.md: the script goes by CLEAR ${sh('CLEAR')}, LATE ${sh('LATE')} and FAR ${sh('FAR')}`);
   for (const f of ['README.md', 'index.html']) assert.ok(files[f].includes(`${TAKES} rounds or more`) && files[f].includes(`NEED=${NEED}`), `${f}: the command holds pauses of ${TAKES} rounds or more, for NEED=${NEED}`);
+});
+
+test('the texts after the fifth review (Codex, 21 December): what the code no longer does is gone, its conditions and numbers are said', async () => {
+  // the fourth review held "an end may be any round in doubt": since the fifth, an end in doubt is the validator's by one set at least
+  const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
+  const files = Object.fromEntries(['README.md', 'index.html', 'page.js', 'pauses.py', 'wait-for-pause.sh'].map((f) => [f, read(f)]));
+  const gone = { 'README.md': ['music from other apps stops', 'The pause has started. One last check', 'the last block of the old epoch', 'an end may be any round in doubt',
+    'and when it ends. |', 'the newest round from the newest block when both servers give it'],
+  'index.html': ['to hear a sound a minute before it, when the chain shows that it has started, and when it ends'],
+  'page.js': ['The table shows the shorter ones', 'began without a signal', 'learned too late', 'The pause you picked has started.'],
+  'pauses.py': ['the newest round is about'], 'wait-for-pause.sh': ['The pause has started. One last check', 'only $(( to - now - lag - HANDOFF ))'] };
+  const kept = { 'README.md': ['After that start signal, and as long as the sound keeps running', 'after that start signal, as long as the sound keeps running, two falling notes',
+    'navigator.audioSession', 'whose first round is still ahead', 'has begun by the forecast', 'On a narrow screen the table hides their rounds', 'counted up to the next millisecond',
+    'the whole delay from its last look at the clock to your command has to fit into that second', 'Before it waits for the older round, it checks the round now', 'They sound a moment after that decision',
+    'compared first, before any server is asked again or replaced', 'there are no pauses at all', 'the round of the boundary block', 'known exactly from their data',
+    'an end may be a round in doubt, as long as at least one of the two sets of stakes gives it to the validator', 'on whichever of two clocks says more', 'fails as well',
+    'a question that is called off ends its requests and its waits at once', 'counts a round as at least 0.25 seconds, as the script does',
+    'checked by the two servers against each other, not by the clock of your device', 'the reading fails as a whole and gives no pauses at all', 'A clock of your device set forward after a reading'],
+  'index.html': ['and after that start signal, when it ends', 'whose first round is still ahead', 'has begun by the forecast', 'From that check to your command it allows a second at most',
+    'the last line of <code>python3 pauses.py 109</code>'],
+  'page.js': ['The chain shows that the pause you picked has started. By the forecast it ends in about', 'By the forecast the pause you picked', 'could not confirm in time',
+    'The command takes only those of', 'has both the ${TAKES} rounds that wait-for-pause.sh needs with NEED=${NEED} and a first round still ahead'],
+  'pauses.py': ['whose first round is still ahead', 'the newest block both servers had is in round %d'],
+  'wait-for-pause.sh': ['Checking whether the command may run.', 'rounds of the pause are left after the margins', 'whose first round is still ahead and that holds NEED',
+    'nothing\n# holds the script for more than a second between its last check and your command'] };
+  for (const [name, list] of Object.entries(gone)) for (const g of list) assert.ok(!files[name].includes(g), `${name} still says "${g}"`);
+  for (const [name, list] of Object.entries(kept)) for (const k of list) assert.ok(files[name].includes(k), `${name} lacks "${k}"`);
+  // the numbers of the texts are those of the code: the age of the newest blocks for the start signal, and the limits of the list of versions
+  const { SKEW } = await import('../chain.js'), num = (k) => Number(files['page.js'].match(new RegExp(`\\b${k} = (\\d+)`))?.[1]), readme = files['README.md'];
+  assert.ok(readme.includes(`more than ${SKEW} seconds old`), `README.md: the newest blocks may be ${SKEW} s old (SKEW of chain.js)`);
+  assert.deepEqual([num('OLD'), num('DRIFT')], [1800, 300], 'page.js: the texts say half an hour and five minutes for OLD and DRIFT');
+  assert.ok(readme.includes('half an hour old or older') && readme.includes('five minutes or more in the future') && readme.includes('five minutes or more apart'), 'README.md: the limits of the list of versions');
 });

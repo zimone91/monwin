@@ -45,7 +45,7 @@ function view() {
   const left = shown.pauses.filter((p) => until(p.to) > 0), ahead = left.filter((p) => !isOn(p)), size = `${$('min').value / 60} minutes or longer`, end = `until ${utc(day(shown.knownUntil))} UTC`;
   const fits = (p) => lasts(p) >= Number($('min').value), fit = ahead.filter(fits), on = longest ? null : left.find((p) => isOn(p) && fits(p)), byLength = [...ahead].sort((a, b) => b.to - b.from - (a.to - a.from));
   if (!ahead.length) return { on, rows: [], fit, none: true, size, caption: `No pause is left ${end}` };
-  if (longest) { const n = ahead.length; return { rows: byLength.slice(0, ROWS), fit, size, caption: n === 1 ? `The last pause ${end}` : `${n > ROWS ? `The ${ROWS} longest` : `All ${n}`} pauses ${end}, the longest first` }; }
+  if (longest) { const n = ahead.length; return { rows: byLength.slice(0, ROWS), fit, size, caption: n === 1 ? `The last pause ${end}` : `${n > ROWS ? `The ${ROWS} longest` : `All ${n}`} pauses ${end}, the longest first${byLength.slice(0, ROWS).some((p) => !fits(p)) ? `. The command takes only those of ${size}` : ''}` }; }
   if (fit.length) return { on, rows: fit, fit, size, caption: `${fit.length > ROWS ? `The first ${ROWS} of ` : ''}${fit.length} ${fit.length > 1 ? 'pauses' : 'pause'} of ${size} ${end}` };
   const rows = byLength.slice(0, 3); return { on, rows, fit, none: true, size, caption: `No ${on ? 'other ' : ''}pause of ${size} ${end}. ${['This is the longest', 'These are the two longest', 'These are the three longest'][rows.length - 1]}:` };
 }
@@ -87,9 +87,9 @@ function card() {
   const start = day(p.from), times = `at ${utc(start)} UTC, ${local(start)} your time`, length = span(lasts(p)), end = span(until(p.to));
   if (picked) {
     const before = Math.max(0, until(p.from + CLEAR));
-    if (on) set('The pause you picked has started. It ends in about', end, `at ${utc(day(p.to))} UTC, ${local(day(p.to))} your time`);
+    if (on) set('The chain shows that the pause you picked has started. By the forecast it ends in about', end, `at ${utc(day(p.to))} UTC, ${local(day(p.to))} your time`);
     else if (late) set('The page could not confirm in time that the pause you picked has begun, so there is no start signal. By the forecast it ends in about', end, 'Before a restart, check the next pause and its length.');
-    else set(`The pause you picked, ${length} long, starts in about`, before ? span(before) : 'any moment now', times);
+    else set(`By the forecast the pause you picked, ${length} long, starts in about`, before ? span(before) : 'any moment now', times);
     $('sound').textContent = late ? 'No start signal: the page could not confirm the start in time.' : on ? 'You will hear two falling notes at the end.'
       : sound.ctx.state !== 'running' ? 'The browser has stopped the sound. Pick the pause again.'
       : alarm.state === 'unsure' ? `The page is not sure of the round now: the two RPC servers did not answer within 4 s or do not fit each other, their newest blocks are more than ${SKEW} s old or ahead by the clock of this device, or a new reading of the chain failed. Until their newest blocks fit, there is no start signal. The script on the node does not need the RPC.`

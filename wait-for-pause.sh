@@ -4,10 +4,12 @@
 #   NEED=160 bash wait-for-pause.sh "131601362-131602431 131604765-131605913" && systemctl restart monad-bft monad-execution monad-rpc
 #
 # NEED: the seconds your command needs from the moment this script returns until the node is in sync again, with room to spare.
-# The script returns 0 only when the newest round proposed in the log is 4 to 60 rounds past your last round before the pause, and
-# at least NEED seconds of the pause are still ahead, as long as a round takes at least 0.25 seconds and the clocks of the node and of
-# the blocks differ by less than two seconds. Neither is a rule of the protocol (see Limits in the README). Your own block need not be
-# in the log, and where the start of the next epoch is in doubt, your last round may be one in doubt. Measure your own restart.
+# It takes the first pause of the list whose first round is still ahead and that holds NEED. It returns 0 only when the newest round
+# proposed in the log, read last and checked again to be fresh, is 4 to 60 rounds past your last round before the pause, and at least
+# NEED seconds of the pause are still ahead, as long as a round takes at least 0.25 seconds and the clocks of the node and of the
+# blocks differ by less than two seconds. Neither is a rule of the protocol (see Limits in the README). It also assumes that nothing
+# holds the script for more than a second between its last check and your command. Your own block need not be in the log, and where
+# the start of the next epoch is in doubt, your last round may be one in doubt. Measure your own restart.
 #
 # Run it inside tmux. The wait can take an hour, and a lost connection can end it. What you put after && runs on its own when the
 # pause starts, so it has to bring the node back without you.

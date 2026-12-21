@@ -4,10 +4,11 @@
   python3 pauses.py 109                     mainnet, pauses of 4 minutes and longer
   python3 pauses.py 132 testnet 300         testnet, 5 minutes and longer
 
-It lists the first 12 pauses ahead that are long enough by the forecast. Its last line holds those that wait-for-pause.sh takes with
-NEED=160, 657 rounds or more, as the command of the page does when no pause is picked and the length is the same. Both check the
-pauses against the round at the moment they show them, so the two can differ by a pause that starts within seconds. The last line
-can go straight to wait-for-pause.sh."""
+It lists the first 12 pauses ahead that are long enough in seconds by the forecast. Its last line, PAUSES, picks on its own among all
+the pauses ahead that are long enough: the first 12 that wait-for-pause.sh takes with NEED=160, 657 rounds or more, whose first round
+is still ahead, as the command of the page holds them when no pause is picked and the length is the same. On a slow chain the two lists
+can differ far from any start. Both programs check the pauses against the round at the moment they show them, so their commands can
+differ by a pause that starts within seconds. The last line can go straight to wait-for-pause.sh."""
 import bisect, datetime as dt, json, random, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -421,7 +422,7 @@ def main(args):
     ahead = [(a, b) for a, b in r["pauses"] if a + CLEAR > now and (b - a) * pace >= short]   # ahead of that round and long enough, as on the page
     good = ahead[:ROWS]
     takes = [p for p in ahead if p[1] - p[0] >= TAKES and p[0] > now][:ROWS]   # the ones that wait-for-pause.sh takes with NEED, as in the command of the page
-    print("%s, epoch %d: block %d in round %d at %s UTC; the newest round is about %d. The schedule is known until about %s UTC."
+    print("%s, epoch %d: block %d in round %d at %s UTC; the newest block both servers had is in round %d. The schedule is known until about %s UTC."
           % (net, r["epoch"], r["head"], rnd, utc(rnd), tip, utc(r["known_until"])))
     print("Validator %d: at most %d of its rounds from block %d until then. %s of %d s and longer ahead by the forecast%s:" % (vid, r["turns"], r["head"], "No pause" if not good else "%d pause%s" % (len(good), "s" * (len(good) > 1)), short, ", the first %d" % ROWS if len(ahead) > ROWS else ""))
     for a, b in good: print("  %s UTC  %2d min %02d s  %d-%d" % (utc(a), (b - a) * pace // 60, (b - a) * pace % 60, a, b))
