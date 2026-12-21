@@ -13,7 +13,7 @@
 #
 # Each pair is your last round before a pause and your first round after it. The list comes from the page or from pauses.py.
 # The current round is read from the log of monad-ledger-tail, a service of the monad package. Run as root, or as a user who may read
-# that log. Needs bash, journalctl, timeout and python3, which Ubuntu has.
+# that log. Needs bash 5 or later, journalctl, timeout and python3, which Ubuntu has.
 # Returns 1 if it cannot tell the round, if no pause of the list is long enough, if it missed the start, or if too little of the pause is left.
 set -uo pipefail
 die() { echo "wait-for-pause: $*" >&2; exit 1; }
@@ -33,11 +33,12 @@ last=0; for p in $PAUSES; do
   (( 10#${p%-*} >= last )) || die "the pauses of the list do not follow each other at $p; the pauses of one validator always do. Take a new list"
   last=$((10#${p#*-})); done
 command -v python3 >/dev/null || die "python3 is needed to read the log"
+[[ ${EPOCHREALTIME:-} =~ ^[0-9]+[.,][0-9]{6}$ ]] || die "bash 5 or later is needed: the script reads its clock in microseconds from EPOCHREALTIME"
 need=$(( (NEED * 1000 + FAST_MS - 1) / FAST_MS ))                     # rounds that NEED seconds may take at the fastest
 clocks=$(( (AHEAD_MS + FAST_MS) / FAST_MS ))                          # rounds the answer counts for the clocks even with a block that is new
 
 # The newest proposed block in the log, as "round stamp_ms", or nothing; a failed read gives nothing. The read and the parse together
-# get READ_S seconds, then both are stopped. Its age is counted apart, by age().
+# get READ_S seconds, then both are stopped. Its age is counted apart, by young().
 # No "-n" for journalctl: with --since it gives the first lines of the range on Ubuntu 22.04, not the last ones.
 read -r -d '' NEWEST <<'PY'
 import json, re, sys
@@ -51,15 +52,20 @@ for line in sys.stdin:
         best = (int(r), int(t))
 if best: print(best[0], best[1])
 PY
+# The inner bash does not end on TERM, so timeout waits for it the 2 s of -k and then kills the whole group: a journalctl or python3
+# that does not stop on TERM does not outlive the read, nor keeps the script waiting for the end of its output.
 # The single quotes are meant: the inner bash reads $1 and $2.
 # shellcheck disable=SC2016
-fresh() { timeout -k 2 "$READ_S" bash -o pipefail -c 'journalctl -u "$1" --since=-30s --no-pager -o cat 2>/dev/null | python3 -I -c "$2"' _ "$UNIT" "$NEWEST"; }
-# Milliseconds since a stamp, by the clock of this machine at this moment, or nothing: a block older than STALE_MS, or one more than
-# AHEAD_MS ahead of the clock, does not count. Asked right before every decision, so that the time of reading counts too.
-age() { local now; now=$(date +%s%3N) && [[ $now =~ ^[0-9]{13}$ ]] || return 1; (( now - $1 >= -AHEAD_MS && now - $1 <= STALE_MS )) || return 1; echo $(( now - $1 )); }
+fresh() { timeout -k 2 "$READ_S" bash -o pipefail -c 'trap : TERM; journalctl -u "$1" --since=-30s --no-pager -o cat 2>/dev/null | python3 -I -c "$2"' _ "$UNIT" "$NEWEST"; }
+# True when a stamp in milliseconds is fresh by the clock of this machine at this moment: at most STALE_MS old and at most AHEAD_MS
+# ahead. The clock of bash itself, so that no outside command can hold the check. Asked right before every decision, so that the time
+# of reading counts too. It leaves the age in ms, for the last check.
+young() { local us=${EPOCHREALTIME/[.,]/}; (( ms = us / 1000 - $1, ms >= -AHEAD_MS && ms <= STALE_MS )); }
+# The newest round of the log as "round stamp_ms" when the read worked and its block is fresh, else nothing
+look() { local g; g=$(fresh) && [ -n "$g" ] && young "${g#* }" && echo "$g"; }
 uptime_s() { local u; read -r u _ < /proc/uptime && [[ $u =~ ^[0-9]+ ]] && echo "${BASH_REMATCH[0]}"; }   # seconds since boot: a clock that never jumps
 
-got=""; for _ in 1 2 3 4 5; do got=$(fresh) && [ -n "$got" ] && age "${got#* }" >/dev/null && break; got=""; sleep 1; done
+for _ in 1 2 3 4 5; do got=$(look) && break; sleep 1; done
 [ -n "$got" ] || die "no fresh round in the log of $UNIT. Is the node in sync, and does the service run? To start it: systemctl start $UNIT"
 now=${got% *}
 from=""; for p in $PAUSES; do
@@ -76,7 +82,7 @@ left=$(( (from - now) * 3 / 10 )); end=$(( t0 + left * 4 / 3 + SLACK ))
 echo "Round $now. The next pause starts after round $from, in about $((left / 60)) min $((left % 60)) s, and lasts about $(( (to - from) * 3 / 10 )) s. NEED=$NEED s. Ctrl-C to stop waiting."
 shown=""
 while :; do
-  got=$(fresh) && [ -n "$got" ] && age "${got#* }" >/dev/null || got=""
+  got=$(look)
   t=$(uptime_s) || die "cannot read /proc/uptime"
   (( t < end )) || die "round $from did not come in time"           # also after a read that took long
   if [ -n "$got" ]; then
@@ -87,18 +93,14 @@ while :; do
   sleep 1
 done
 (( now <= from + LATE )) || die "missed the start of the pause: round $now. Run it again"
-ms=$(age "$stamp") || die "round $now of the log is no longer fresh. Run it again"
-lag=$(( (ms + AHEAD_MS + FAST_MS - 1) / FAST_MS ))                  # rounds the network may be ahead of our log
-(( to - now - lag - HANDOFF >= need )) || die "round $now: only $(( to - now - lag - HANDOFF )) rounds of the pause are left, and NEED=$NEED s may take $need. Run it again"
 # Everything that can stop or wait comes before the last check, this line too: a terminal stopped with Ctrl-S holds it, and the time it
-# holds counts in the check below.
-echo "Round $now. The pause has started, at least $(( (to - now - lag - HANDOFF) * FAST_MS / 1000 )) s of it are left now. One last check, then the command after && runs."
-# The last check, with built-in commands only, so nothing outside the script can hold it: the time is not up, the block is still fresh,
-# and NEED fits, counted from this moment, with the clocks as far apart as they may be and a second for the step to the next command.
-# Nothing is written between the check and the exit.
+# holds counts in the check below. So the line promises nothing that the check might not keep.
+echo "Round $now. The pause has started. One last check, then the command after && runs."
+# The last check, and the only one of what is left: with built-in commands only, so nothing outside the script can hold it. The time
+# is not up, the block is still fresh by the same rule as every read, and NEED fits, counted from this moment, with the clocks as far
+# apart as they may be and a second for the step to the next command. Nothing is written between the check and the exit.
 read -r up _ < /proc/uptime || die "cannot read /proc/uptime"
-us=${EPOCHREALTIME/[.,]/}                                           # microseconds; bash writes the point of the locale
-(( ms = us / 1000 - stamp, lag = (ms + AHEAD_MS + FAST_MS - 1) / FAST_MS, ${up%%.*} < end && ms >= -AHEAD_MS && ms <= STALE_MS && to - now - lag - HANDOFF >= need )) && exit 0
 (( ${up%%.*} < end )) || die "round $from did not come in time"
-(( ms >= -AHEAD_MS && ms <= STALE_MS )) || die "round $now of the log is no longer fresh. Run it again"
-die "round $now: only $(( to - now - lag - HANDOFF )) rounds of the pause are left, and NEED=$NEED s may take $need. Run it again"
+young "$stamp" || die "round $now of the log is no longer fresh. Run it again"
+(( lag = (ms + AHEAD_MS + FAST_MS - 1) / FAST_MS, to - now - lag - HANDOFF >= need )) || die "round $now: only $(( to - now - lag - HANDOFF )) rounds of the pause are left, and NEED=$NEED s may take $need. Run it again"
+exit 0

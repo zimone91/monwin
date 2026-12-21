@@ -9,22 +9,23 @@ trap 'rm -rf -- "$T"' EXIT
 mkdir "$T/bin" "$T/d" "$T/p" || exit 1; bad=0
 
 # The pretend journalctl: each call takes the first line of $Q, "round age_ms exit_code sleep_s deaf", and keeps the last line for good.
-# deaf=1: it does not stop on TERM.
+# deaf=1: it does not stop on TERM, and leaves the mark $Q.deaf if it is still alive when its sleep ends.
 # Around the newest proposed block it prints lines that must not count: another message that names proposed_block, one without a round, a finalized block.
 cat > "$T/bin/journalctl" <<'J'
 #!/bin/bash
 read -r r age rc nap deaf < "$Q"; [ "$(wc -l < "$Q")" -gt 1 ] && sed -i 1d "$Q"
 [ "${deaf:-0}" = 1 ] && trap '' TERM
-sleep "${nap:-0}"; now=$(command -p date +%s%3N); ts=$((now - ${age:-0}))
+sleep "${nap:-0}"; [ "${deaf:-0}" = 1 ] && touch "$Q.deaf"; now=$(command -p date +%s%3N); ts=$((now - ${age:-0}))
 line() { printf '{"timestamp":"x","level":"INFO","fields":{"message":"%s","round":"%s","parent_round":"%s","epoch":"2629","block_ts_ms":"%s"}}\n' "$1" "$2" "$(($2 - 1))" "$3"; }
 printf '{"fields":{"message":"other","note":"proposed_block","round":"%s","block_ts_ms":"%s"}}\n' "$((r + 500))" "$ts"
 printf '{"fields":{"message":"proposed_block"}}\n'
 line proposed_block $((r - 2)) $((ts - 600)); line finalized_block $((r - 3)) $((ts - 700)); line proposed_block $((r - 1)) $((ts - 300)); line proposed_block "$r" "$ts"
 exit "${rc:-0}"
 J
-printf '#!/bin/bash\n[ "$1" = "+%%s%%3N" ] && exit 1\nexec /usr/bin/date "$@"\n' > "$T/d/date"      # a date that cannot give milliseconds
-# a python3 that is held back PYNAP seconds from its second call on, as a machine under load may hold a process back
-printf '#!/bin/bash\nn=$(( $(cat "$Q.n" 2>/dev/null || echo 0) + 1 )); echo $n > "$Q.n"\n[ "$n" -ge 2 ] && sleep "${PYNAP:-0}"\nexec /usr/bin/python3 "$@"\n' > "$T/p/python3"
+printf '#!/bin/bash\nsleep 30\nexit 1\n' > "$T/d/date"      # a date that hangs: the script must not need one
+printf 'unset EPOCHREALTIME\n' > "$T/bash4"                       # for BASH_ENV: a bash without the clock of bash 5
+# a python3 that is held back PYNAP seconds from its second call on, as a machine under load may hold a process back; PYDEAF=1: deaf to TERM
+printf '#!/bin/bash\n[ "${PYDEAF:-0}" = 1 ] && trap "" TERM\nn=$(( $(cat "$Q.n" 2>/dev/null || echo 0) + 1 )); echo $n > "$Q.n"\n[ "$n" -ge 2 ] && sleep "${PYNAP:-0}"\nexec /usr/bin/python3 "$@"\n' > "$T/p/python3"
 chmod +x "$T/bin/journalctl" "$T/d/date" "$T/p/python3"
 
 q() { tr '|' '\n' <<<"$1" > "$T/q"; rm -f "$T/q.n"; }              # the log the next run will see
@@ -42,7 +43,7 @@ run() { w timeout 60 bash wait-for-pause.sh "$@"; }
 check stops-without-a-temporary-folder 1 'cannot make a temporary folder' env TMPDIR=/nonexistent/monwin INNER=1 bash test/wait.test.sh
 
 # when it returns 0: four rounds after our last block, with NEED seconds of the pause still ahead (NEED=160 s: 640 rounds at 0.25 s)
-q "999 0|1000 0|1001 0|1002 0|1003 0|1004 0"; check starts-four-rounds-after-our-block 0 '^Round 1004\. The pause has started' run "1000-2000"
+q "999 0|1000 0|1001 0|1002 0|1003 0|1004 0"; check starts-four-rounds-after-our-block 0 '^Round 1004\. The pause has started\. One last check, then the command after && runs\.$' run "1000-2000"
 q "999 0|1003 0"; check not-on-our-block-or-the-three-after 1 'round 1000 did not come in time' w SLACK=1 timeout 60 bash wait-for-pause.sh "1000-2000"
 q "999 0|1004 0"; check takes-the-first-pause-ahead 0 'after round 1000, ;; ^Round 1004\. The pause has started' run "500-900 1000-2000"
 q "999 0|1604 0"; check skips-a-pause-shorter-than-NEED 0 '^Skipping 1000-1500 ;; ^Round 1604\. The pause has started' run "1000-1500 1600-2600"
@@ -60,16 +61,22 @@ q "999 0|1004 0"; check a-reading-held-back-counts-its-time 1 'rounds of the pau
 q "999 0|1004 0"; check refuses-pauses-that-overlap 1 'do not follow each other' run "1000-2000 1050-2050"
 q "999 0|1004 0"; check takes-pauses-that-share-an-end 0 '^Round 1004\. The pause has started' run "500-1000 1000-2000"
 q "999 0"; check refuses-a-list-of-another-network 1 'further than a schedule is ever known' w timeout 10 bash wait-for-pause.sh "131601362-131602431"
-q "999 0|999 0 0 8 1"; check a-read-deaf-to-TERM-is-killed 1 'round 1000 did not come in time' w READ_S=1 SLACK=1 timeout 60 bash wait-for-pause.sh "1000-2000"
+q "999 0|999 0 0 7 1"; rm -f "$T/q.deaf"; check a-read-deaf-to-TERM-is-killed 1 'round 1000 did not come in time' w READ_S=1 SLACK=1 timeout 60 bash wait-for-pause.sh "1000-2000"
 [ "$took" -lt 6 ] || { echo "FAIL a-read-deaf-to-TERM-is-killed: took $took s"; bad=$((bad + 1)); }
+(( took < 9 )) && sleep $(( 9 - took )); [ ! -e "$T/q.deaf" ] || { echo "FAIL a-read-deaf-to-TERM-is-killed: the journalctl lived on after the script"; bad=$((bad + 1)); }
 for v in READ_S=0 STALE_MS=0 SLACK=x SLACK=08 SLACK=010; do q "999 0|1004 0"; check "refuses-$v" 1 'small whole numbers' w env "$v" timeout 60 bash wait-for-pause.sh "1000-2000"; done
 
 # № 1 and № 6 of the third review (Codex, 20 December): the last check after everything that can wait, one argument, both ends of the pair
 q "999 0|1004 0"; check a-parse-that-hangs-is-cut-off 1 'round 1000 did not come in time' env Q="$T/q" PATH="$T/p:$T/bin:$PATH" TMUX=x PYNAP=30 READ_S=2 SLACK=1 timeout 60 bash wait-for-pause.sh "1000-2000"
 [ "$took" -lt 20 ] || { echo "FAIL a-parse-that-hangs-is-cut-off: took $took s"; bad=$((bad + 1)); }
+# 2.6 of the fourth review: a python3 deaf to TERM keeps the output of the read open; the kill after -k ends it
+q "999 0|1004 0"; check a-parse-deaf-to-TERM-is-killed 1 'round 1000 did not come in time' env Q="$T/q" PATH="$T/p:$T/bin:$PATH" TMUX=x PYNAP=30 PYDEAF=1 READ_S=1 SLACK=1 timeout 60 bash wait-for-pause.sh "1000-2000"
+[ "$took" -lt 6 ] || { echo "FAIL a-parse-deaf-to-TERM-is-killed: took $took s"; bad=$((bad + 1)); }
 q "999 3000|1004 0"; check takes-a-first-reading-three-seconds-old 0 'after round 1000, ;; ^Round 1004\. The pause has started' run "1000-2000"
 check refuses-two-arguments 1 'as one argument, in quotes' run "1000-2000" "1050-2050"
 q "999 0"; check refuses-a-pair-that-ends-too-far 1 'further than a schedule is ever known' run "1000-131601362"
+q "999 0"; check takes-a-pair-that-ends-60000-rounds-ahead 1 'round 1000 did not come in time' w SLACK=1 timeout 60 bash wait-for-pause.sh "1000-60999"
+q "999 0"; check refuses-a-pair-that-ends-60001-rounds-ahead 1 'further than a schedule is ever known' run "1000-61000"
 # the edge of the choice: 640 rounds for NEED, 4 after our block, 9 for the clocks and 4 for the step (Codex tried 652, 653 and 654 before the step)
 q "999 0|1704 0"; check skips-a-pause-one-round-too-short 0 '^Skipping 1000-1656 ;; ^Round 1704\. The pause has started' run "1000-1656 1700-2600"
 q "999 0|1004 0"; check takes-a-pause-just-long-enough 0 '^Round 1004\. The pause has started' run "1000-1657"
@@ -97,6 +104,14 @@ q "999 0|1004 0 0 1"; rm -f "$T/mark"; check a-terminal-held-7-s-gives-no-start 
 [ ! -e "$T/mark" ] || { echo "FAIL a-terminal-held-7-s: the command after && ran"; bad=$((bad + 1)); }
 q "999 0|1004 0 0 1"; rm -f "$T/mark"; check a-terminal-held-half-a-second-still-starts 0 'The pause has started' w timeout 60 python3 -I "$T/tty.py" 0.5 1000-1700 "$T/mark"
 [ -e "$T/mark" ] || { echo "FAIL a-terminal-held-half-a-second: the command after && did not run"; bad=$((bad + 1)); }
+# 2.6 of the fourth review: held while the block is still fresh, the last check alone stops it. The time runs out (SLACK=3, held 5 s);
+# what is left of the pause runs out (1000-1660 fits with a block younger than a second, held 3 s it is two seconds old)
+q "999 0|1004 0 0 1"; rm -f "$T/mark"; check a-terminal-held-past-the-time-gives-no-start 1 'round 1000 did not come in time' w SLACK=3 STALE_MS=8000 timeout 60 python3 -I "$T/tty.py" 5 1000-2000 "$T/mark"
+[ ! -e "$T/mark" ] || { echo "FAIL a-terminal-held-past-the-time: the command after && ran"; bad=$((bad + 1)); }
+q "999 0|1004 0 0 1"; rm -f "$T/mark"; check a-terminal-held-3-s-leaves-too-little-of-the-pause 1 'rounds of the pause are left' w timeout 60 python3 -I "$T/tty.py" 3 1000-1660 "$T/mark"
+[ ! -e "$T/mark" ] || { echo "FAIL a-terminal-held-3-s-leaves-too-little: the command after && ran"; bad=$((bad + 1)); }
+q "999 0|1004 0 0 1"; rm -f "$T/mark"; check a-terminal-held-half-a-second-takes-1000-1660 0 'The pause has started' w timeout 60 python3 -I "$T/tty.py" 0.5 1000-1660 "$T/mark"
+[ -e "$T/mark" ] || { echo "FAIL a-terminal-held-half-a-second-takes-1000-1660: the command after && did not run"; bad=$((bad + 1)); }
 
 # what it refuses to read
 check refuses-a-pair-the-wrong-way-round 1 'first round is not before the second' run "1000-999"
@@ -113,7 +128,9 @@ q "999 -60000"; check a-block-from-the-future-is-not-fresh 1 'no fresh round in 
 q "999 -1000|1004 -1000"; check a-clock-a-second-behind-is-fine 0 '^Round 1004\. The pause has started' run "1000-2000"
 q "999 60000"; check an-old-block-is-not-fresh 1 'no fresh round in the log' run "1000-2000"
 q "999 0 1|1004 0 1"; check a-failed-read-is-no-reading 1 'no fresh round in the log' run "1000-2000"
-q "999 0|1004 0"; check a-date-without-milliseconds-is-no-reading 1 'no fresh round in the log' env Q="$T/q" PATH="$T/d:$T/bin:$PATH" TMUX=x timeout 60 bash wait-for-pause.sh "1000-2000"
+q "999 0|1004 0"; check needs-no-date-command 0 '^Round 1004\. The pause has started' env Q="$T/q" PATH="$T/d:$T/bin:$PATH" TMUX=x timeout 60 bash wait-for-pause.sh "1000-2000"
+[ "$took" -lt 10 ] || { echo "FAIL needs-no-date-command: took $took s"; bad=$((bad + 1)); }
+q "999 0|1004 0"; check refuses-a-bash-without-its-clock 1 'bash 5 or later is needed' w BASH_ENV="$T/bash4" timeout 60 bash wait-for-pause.sh "1000-2000"
 q "999 0|999 0 0 30"; check a-read-that-hangs-is-cut-off 1 'round 1000 did not come in time' w READ_S=2 SLACK=1 timeout 60 bash wait-for-pause.sh "1000-2000"
 [ "$took" -lt 20 ] || { echo "FAIL a-read-that-hangs-is-cut-off: took $took s"; bad=$((bad + 1)); }
 q "999 0|1004 0 0 4"; check no-start-after-the-time-is-up 1 'round 1000 did not come in time' w SLACK=1 timeout 60 bash wait-for-pause.sh "1000-2000"
