@@ -177,7 +177,8 @@ export class Chain {
   read(data, block) { return ['eth_call', [{ to: STAKING, data }, hexOf(block)]]; }
 
   /**
-   * the newest block, as the slower of the two servers has it, and when it was seen. Each server gives its newest block with the time
+   * the newest block, as the slower of the two servers has it, and when it was seen: seenAt by the clock of this computer, seen by one that
+   * does not jump (performance.now()), to put answers in the order in which they saw the chain. Each server gives its newest block with the time
    * written in it. One further behind the other than LAG blocks, or than SKEW seconds by those two times, gives its place: its newest
    * round would already be an old one. A higher block with an earlier time, or one block with two times, is refused.
    */
@@ -191,7 +192,7 @@ export class Chain {
       });
       const [x, y] = await Promise.all([get(0), get(1)]), blocks = Math.abs(x.b - y.b), seconds = Math.abs(x.t - y.t);
       if (Math.sign(x.b - y.b) * Math.sign(x.t - y.t) < 0 || (x.b === y.b && x.t !== y.t)) throw this.differ('the times of their newest blocks');
-      if (blocks <= LAG && seconds <= SKEW) return { latest: Math.min(x.b, y.b), seenAt: clock() };
+      if (blocks <= LAG && seconds <= SKEW) return { latest: Math.min(x.b, y.b), seenAt: clock(), seen: performance.now() };
       this.drop(x.b < y.b ? 0 : 1, blocks > LAG ? `is ${blocks} blocks behind` : `is ${seconds} s behind`);
     }
   }
@@ -367,9 +368,9 @@ async function tipOf(chain, latest, head, round, headTime) {
 export async function findPauses(network, id, say = () => {}, limit = {}) {
   const chain = new Chain(network); chain.limit = limit;           // signal: the page calls the reading off; until: the latest Date.now()
   say('Reading the validators');
-  let latest, seenAt, H, epoch, nextKnown;
+  let latest, seenAt, seen, H, epoch, nextKnown;
   for (let tries = 0; ; tries++) {
-    ({ latest, seenAt } = await chain.height()); H = latest - BEHIND;
+    ({ latest, seenAt, seen } = await chain.height()); H = latest - BEHIND;
     ({ epoch, nextKnown } = await chain.epoch(H));
     if (H - LOOK + 1 >= (epoch - 1) * EPOCH_BLOCKS + START_DELAY - 1) break;      // from that block on, every block belongs to this epoch
     if (tries === 2) throw new Error(`Epoch ${epoch} has only just begun. Try again in a minute.`);
@@ -381,7 +382,7 @@ export async function findPauses(network, id, say = () => {}, limit = {}) {
   for (const s of [now, next]) if (s && s.list.length < chain.net.least) {
     throw new Error(`The public RPC gave only ${s.list.length} validators in the active set of ${network}, fewer than the ${chain.net.least} that MONwin expects. That is suspiciously small, so there are no pauses from it.`);
   }
-  if (!now.has(id) && !next?.has(id)) return { epoch, nextKnown, inSet: false };
+  if (!now.has(id) && !next?.has(id)) return { epoch, nextKnown, inSet: false, head: H, latest, seenAt, seen };     // when it saw the chain, as below
 
   say('Finding the current round');
   const head = await chain.blocks(H - LOOK + 1, H, { full: true });  // these ten need their rounds: a server without them gives its place
@@ -424,7 +425,7 @@ export async function findPauses(network, id, say = () => {}, limit = {}) {
   const set = now.has(id) ? now : next, self = set.list.find((v) => v.id === id);
   chain.limit = {};                                                  // the limits were for this reading; readAgain and roundNow ask later
   return {
-    chain, fits, epoch, nextKnown, inSet: true, head: H, round, pace, headTime, tip, seenAt, starts, servers: chain.pair.map((s) => s.host),
+    chain, fits, epoch, nextKnown, inSet: true, head: H, latest, round, pace, headTime, tip, seenAt, seen, starts, servers: chain.pair.map((s) => s.host),
     win: head.map(({ b, t, slot }) => ({ b, t, slot })),            // the blocks that gave the round: readAgain holds the chain to them
     stake: Number(self.stake) / 1e18, commission: Number(self.commission) / 1e18,                // in MON, and as a part of 1
     knownUntil: end, share: set.share(id), shareEpoch: set === now ? epoch : epoch + 1, pauses: pauses(mine, 1).filter((p) => p.to > round),
@@ -432,22 +433,36 @@ export async function findPauses(network, id, say = () => {}, limit = {}) {
 }
 
 /**
- * Reads the round again for an answer of findPauses, from both servers as findPauses does, and gives the new times: { head, round,
- * headTime, tip, seenAt, win }. It writes nothing; the page puts them into its answer only while the pick that asked is still on. The
- * pauses stay as they are. null for a reading that is not the latest of these, one older than what the answer holds, and one that took
- * longer than `seconds`. The blocks read before (win) keep their rounds and times, and the first block after them has at least as many
- * rounds more as it is blocks on, and no earlier time: an answer that does not throws.
+ * Reads the round again for an answer of findPauses, from both servers as findPauses does, and gives the new times: { head, latest,
+ * round, headTime, tip, seenAt, seen, win }. The pauses stay as they are. It writes nothing and holds nothing against the answer: the
+ * page puts the times into it only while the pick that asked is still on, and only when follows() says so. null for a reading that took
+ * longer than `seconds`.
  */
 export async function readAgain(r, seconds = 10, limit = {}) {
-  const mine = r.reads = (r.reads ?? 0) + 1, t0 = performance.now(), chain = r.chain.view(limit);     // limit: the signal and time of this question
-  const { latest, seenAt } = await chain.height(), head = latest - BEHIND, win = await chain.blocks(head - LOOK + 1, head, { full: true });
+  const t0 = performance.now(), chain = r.chain.view(limit);     // limit: the signal and time of this question
+  const { latest, seenAt, seen } = await chain.height(), head = latest - BEHIND, win = await chain.blocks(head - LOOK + 1, head, { full: true });
   check(win, r.fits);
   const tip = await tipOf(chain, latest, head, win.at(-1).slot, win.at(-1).t);
-  if (mine !== r.reads || head < r.head || performance.now() - t0 > seconds * 1000) return null;
-  const before = new Map(r.win.map((x) => [x.b, x])), last = r.win.at(-1), next = win.find((x) => x.b > last.b);
-  if (win.some((x) => before.has(x.b) && (before.get(x.b).slot !== x.slot || before.get(x.b).t !== x.t))
-    || (next && (next.slot - last.slot < next.b - last.b || next.t < last.t))) throw new Error('The public RPC moves the round of a block that was read before. There is no start signal from it.');
-  return { head, round: win.at(-1).slot, headTime: win.at(-1).t, tip, seenAt, win: win.map(({ b, t, slot }) => ({ b, t, slot })) };
+  if (performance.now() - t0 > seconds * 1000) return null;
+  return { head, latest, round: win.at(-1).slot, headTime: win.at(-1).t, tip, seenAt, seen, win: win.map(({ b, t, slot }) => ({ b, t, slot })) };
+}
+/**
+ * Whether answer s may take the place of answer r on the page, from a full reading or a new reading of the watch. Only one that saw the
+ * chain later (seen, on the clock that does not jump) at a newest block no lower (latest) may: false for an older one, which is not
+ * written, whichever began first. One that contradicts r throws, and the page then fails as with any reading that failed: a block that
+ * both read with another round or time, the first block after those of r with fewer rounds more than blocks more or with an earlier
+ * time, or a newest round that grew less than the newest block did. The round of the newest block itself may still grow: a block that
+ * is not final yet can be proposed again in a later round. An answer without the validator holds no blocks to compare.
+ */
+export function follows(r, s) {
+  if (!(s.seen > r.seen) || s.latest < r.latest) return false;
+  if (s.inSet === false) return true;
+  const before = new Map(r.win.map((x) => [x.b, x])), last = r.win.at(-1), next = s.win.find((x) => x.b > last.b);
+  if (s.win.some((x) => before.has(x.b) && (before.get(x.b).slot !== x.slot || before.get(x.b).t !== x.t))
+    || (next && (next.slot - last.slot < next.b - last.b || next.t < last.t)) || s.tip - r.tip < s.latest - r.latest) {
+    throw new Error('The public RPC moves the round of a block that was read before. MONwin gives no pauses from it. Ask again with Show pauses.');
+  }
+  return true;
 }
 /**
  * The round that the network has reached, from the newest block of each of the two servers: { low, high }. The round is at least the

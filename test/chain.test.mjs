@@ -387,6 +387,38 @@ test('r5 2.10 blocks() itself refuses a time from before 2017 that both servers 
   } finally { rpc.stop(); }
 });
 
+// ---- 2.2 of the fifth review (Codex, 21 December): an answer takes the place of the one on the page only when it saw the chain later
+// at a newest block no lower, and agrees with it. H is 30 blocks below the newest block; its window holds H-9..H.
+test('r5 2.2 follows(): a later answer at a newest block no lower is written, an older one is not, one that contradicts throws', async () => {
+  const { follows } = await import('../chain.js');
+  const win = (H, s, t) => Array.from({ length: 10 }, (_, i) => ({ b: H - 9 + i, slot: s - 9 + i, t: t - 9 + i }));
+  const r = { seen: 100, latest: 1030, tip: 5030, inSet: true, win: win(1000, 5000, 9000) }, on = { seen: 101, latest: 1031, tip: 5031, win: win(1001, 5001, 9001) };
+  assert.equal(follows(r, { ...r, seen: 101 }), true, 'a later look at the same chain');
+  assert.equal(follows(r, on), true, 'one block on');
+  assert.equal(follows(r, { ...on, seen: 100 }), false, 'seen at the same moment');
+  assert.equal(follows(r, { ...on, seen: 99 }), false, 'seen before, though at a higher block');
+  assert.equal(follows(r, { ...r, seen: 101, latest: 1029, tip: 5029, win: win(999, 4999, 8999) }), false, 'seen later from servers further behind');
+  const moved = (f) => assert.throws(() => follows(r, f), /moves the round of a block that was read before/);
+  moved({ ...r, seen: 101, win: r.win.map((x) => (x.b === 995 ? { ...x, slot: x.slot + 1 } : x)) });
+  moved({ ...r, seen: 101, win: r.win.map((x) => (x.b === 995 ? { ...x, t: x.t + 1 } : x)) });
+  moved({ ...on, win: [...on.win.slice(0, 9), { b: 1001, slot: 5000, t: 9001 }] });           // the new block in no later round
+  moved({ ...on, win: [...on.win.slice(0, 9), { b: 1001, slot: 5001, t: 8999 }] });           // the new block earlier
+  moved({ ...on, tip: 5030 });                                     // a block more, and no round more: as the 1999 rounds back of Codex
+  assert.equal(follows(r, { ...r, seen: 101, tip: 5031 }), true, 'the newest block proposed again in a later round');
+  assert.equal(follows(r, { seen: 101, latest: 1030, inSet: false }), true, 'no validator, later and no lower');
+  assert.equal(follows(r, { seen: 101, latest: 1000, inSet: false }), false, 'no validator, from servers further behind');
+});
+test('r5 2.2 the watch reads again one block on, a server without the round of the new newest block: the newest round does not go back', async () => {
+  const { findPauses, readAgain, follows, NETWORKS } = await import('../chain.js');
+  const rpc = await fakeRpc({ ...PLAIN, tip: 131406000, offsets: [[0, 160990], [131405972, 162990]], servers: [{ by: MF, bad_slots: { 131406001: null } }, { by: GS }, { by: MF }] }), random = Math.random;
+  try {
+    Math.random = () => 0.9999;                                    // the pool keeps its order: the server with the fault is in the pair
+    rpc.use(NETWORKS); const r = await findPauses('mainnet', 109); assert.equal(r.tip, await rpc.round(131406000)); assert.equal(r.servers[0], new URL(rpc.urls[0]).host);
+    await rpc.settip(131406001); const s = await readAgain(r, 60);
+    assert.equal(s.tip, await rpc.round(131406001), 'the round of the new newest block'); assert.equal(follows(r, s), true);
+  } finally { Math.random = random; rpc.stop(); }
+});
+
 // ---- 1.2 of the fourth review: a start of the next epoch before the round after the newest one, with every author right. 5001 rounds
 // without a block right after the last block of the epoch: by the chain the next epoch has begun, but the epoch still says it has not.
 test('r4 1.2 a start of the next epoch before the round after the newest one, the authors all right: both programs refuse', () =>

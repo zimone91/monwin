@@ -22,6 +22,7 @@ status for every request that asks for the header of a block by its number), bad
 it names as the author), fail_authors (an HTTP status for every request that asks for an author). Default: two good servers. A trap
 server is not given to the programs.
 
+GET /offsets?o= sets the offsets anew: the chain then gives other rounds for blocks read before, as a server that changes its mind would.
 GET /truth?id=&a=&b= on any port gives the own rounds in [a, b) of the true chain, GET /round?b= the true round of block b, GET /time the
 time written in the newest block of the true chain, GET /hits how many requests a server got, how many batches it refused, the blocks its
 reads of the epoch, the lists and the stakes asked for, and times: [[seconds, calls, User-Agent]] for every request."""
@@ -162,6 +163,7 @@ def handler(srv):
             global TIP
             u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
             if u.path == "/settip": TIP = int(q["b"][0]); return self.reply({"tip": TIP})      # the chain grows: every server sees the new newest block
+            if u.path == "/offsets": SEG[:] = sorted(json.loads(q["o"][0])); return self.reply({"offsets": SEG})
             if u.path == "/hits": return self.reply({"hits": srv.hits, "rejected": srv.rejected, "tags": sorted(srv.tags), "times": srv.times, "cut": srv.cut})
             if u.path == "/round": return self.reply({"round": round_of(int(q["b"][0]))})
             if u.path == "/time": return self.reply({"time": time_of(TIP)})

@@ -569,6 +569,65 @@ test('r4 2.3 an older full reading that comes after a newer one of the watch is 
   } finally { h.restore(); globalThis.AudioContext = before; p.rpc.stop(); p.$('off').dispatch('click'); }
 });
 
+// 2.2 of the fifth review (Codex, 21 December): a full reading that saw the chain before the watch did, at the same newest block, came
+// later and put the times back: the countdown went from 24 to 17 s, or from 25 to 35 s with a server of it without the round of the
+// newest block. Now it is not written. 60 rounds without a block at T1.
+for (const gap of [false, true]) {
+  test(`r5 2.2 a full reading that saw the chain before the watch did, at the same newest block${gap ? ', a server of it without the round of that block at first' : ''}: not written`, async () => {
+    const T0 = 131405365, T1 = 131406392, servers = gap ? [{ by: 'Foundation', flaky_slots: { [T1]: 1 } }, { by: 'other' }] : undefined;
+    const p = await page({ ...PLAIN, tip: T0, offsets: [[0, 160990], [T1, 161050]], ...(servers && { servers }) }), sound = audio(true), before = globalThis.AudioContext, h = hands();
+    globalThis.AudioContext = sound.Context;
+    try {
+      await p.ask(109); const tr = p.$('rows').querySelectorAll('tr').find((x) => Number(x.dataset.from) === 131567533); assert.ok(tr, 'no row 131567533');
+      pickRow(p, tr); await flush(); assert.equal(picked(p), 1, 'the pick did not take');
+      const heights = h.hold((cs) => cs.some((c) => c.method === 'eth_getBlockByNumber' && c.params?.[0] === 'latest')), old = h.hold((cs) => cs.some((c) => blockOf(c) !== null && blockOf(c) < T0 + 500));
+      await new Promise((ok) => setTimeout(ok, 1300));             // the window of the rate of each server is empty again: A asks at once
+      await p.rpc.settip(T1); p.jump(300); p.tick();               // five minutes on: the full reading A begins, and the watch sees the jump
+      assert.equal(heights.count, 2, 'reading A did not ask for the height at once'); heights.release(2);
+      await until(() => heights.answered >= 2, 'the heights of reading A');                // A has read the newest block T1
+      const at = seconds(p.$('clock').textContent);
+      await until(() => heights.count >= 2, 'the heights of the watch'); heights.done(); heights.release();   // the watch reads T1 too, later
+      await until(() => seconds(p.$('clock').textContent) < at - 10, 'the newer reading of the watch to be written');
+      await until(() => old.count >= 1, 'A to ask for the old blocks of the length of a round');            // A waits there meanwhile
+      const fresh = p.$('fresh').textContent, newer = seconds(p.$('clock').textContent);
+      old.done(); old.release(); await until(() => old.answered >= 1 && h.open === 0, 'A to come back');
+      for (let i = 0; i < 20; i++) await settle();
+      assert.ok(Math.abs(seconds(p.$('clock').textContent) - newer) <= 2, `the countdown went from ${newer} s to ${p.$('clock').textContent}`);
+      assert.equal(p.$('fresh').textContent, fresh, 'the older reading was written');
+    } finally { h.restore(); globalThis.AudioContext = before; p.rpc.stop(); p.$('off').dispatch('click'); }
+  });
+}
+
+test('r5 2.2 a new reading from servers further behind, which does not find the validator in the set: the answer on the page stays', async () => {
+  // 109 is only in the next set here. The first reading is after the last block of epoch 2629, when the next set is known; the next one
+  // comes from servers back before it, when it is not known yet, so 109 is in neither set they give.
+  const F = JSON.parse(readFileSync(new URL('./fixtures.json', import.meta.url))).epochs[0], stake = String(F.validators.find((v) => v[0] === 109)[2]);
+  const p = await page({ epoch: 2629, tip: 131450080, offsets: [[0, 162127], [131449999, 162128]], next: { 160: '20000000000000000000' }, now: { 109: '-' + stake } });
+  try {
+    await p.ask(109); assert.match(p.$('known').textContent, /From epoch 2630/, p.$('known').textContent); const code = p.$('code').textContent, h = hands();
+    try {
+      await p.rpc.settip(131450020); p.jump(301); p.tick();        // a new reading, from servers that are 60 blocks back now
+      await until(() => h.seen > 0, 'the new reading to ask'); await h.quiet();
+    } finally { h.restore(); }
+    assert.doesNotMatch(p.$('state').textContent, /not in the active set/, p.$('state').textContent);
+    assert.equal(p.$('out').hidden, false, 'the answer went'); assert.equal(p.$('code').textContent, code, 'the command changed');
+  } finally { p.rpc.stop(); }
+});
+
+test('r5 2.2 the watch reads a block read before with another round: the reading fails, and the pick and the command go', async () => {
+  const T = 131405365, p = await page({ ...PLAIN, tip: T }), sound = audio(true), before = globalThis.AudioContext;
+  globalThis.AudioContext = sound.Context;
+  try {
+    await p.ask(109); const tr = p.$('rows').querySelectorAll('tr').find((x) => Number(x.dataset.from) === 131567533); assert.ok(tr, 'no row 131567533');
+    pickRow(p, tr); await flush(); assert.equal(picked(p), 1, 'the pick did not take');
+    await p.rpc.offsets([[0, 160991]]);                           // every block a round later than the page read it
+    p.jump(30); p.tick();                                           // the watch sees the clock jump, and reads the chain again
+    await until(() => picked(p) === 0, 'the pick to go');
+    assert.match(p.$('state').textContent, /moves the round of a block that was read before/, p.$('state').textContent);
+    assert.doesNotMatch(p.$('code').textContent, /PAUSES=/, p.$('code').textContent); assert.equal(p.$('copy').hidden, true);
+  } finally { globalThis.AudioContext = before; p.rpc.stop(); p.$('off').dispatch('click'); }
+});
+
 test('r4 2.3 a watch turned off while the last answer of its reading is on the way: what it read is not written', async () => {
   // Off calls the requests of the watch off (2.5в), so only an answer that has come already, here the last request of the reading, the
   // newest block, can still end it: the check before the page writes it is all that stands in the way then

@@ -27,7 +27,7 @@ function world({ first, length = 1000, stall = [], down = [], sleep = [], lag = 
   const answer = async (f) => { const dead = isDown(); asked.push(t); if (dead && silent) return new Promise(() => {}); await later(0.4); if (dead) throw new Error('down'); return f(); };
   // every round has its block here, OFF rounds behind
   const chain = { view() { return this; },                          // the pretend chain is one view for every question
-    height: () => answer(() => ({ latest: round(t - stale) - OFF + ahead - behind, seenAt: t })),   // the first server, which readAgain asks
+    height: () => answer(() => ({ latest: round(t - stale) - OFF + ahead - behind, seenAt: t, seen: t })),   // the first server, which readAgain asks
     blocks: (a, b) => answer(() => Array.from({ length: b - a + 1 }, (_, i) => ({ b: a + i, t: timeOf(a + i), slot: a + i + OFF + shift, author: 1 }))),
     newest: () => {
       const x = t - stale, made = BASE + x - still(x), since = t;
@@ -36,12 +36,16 @@ function world({ first, length = 1000, stall = [], down = [], sleep = [], lag = 
     },
   };
   // the answer of findPauses: block head is 30 behind the newest one, round is the round of head, tip the round of the newest block
-  const r0 = at0 + Math.round(lag / PACE), r = { round: r0 - 30, head: r0 - OFF - 30, tip: r0, seenAt: 0, chain, fits: () => true };
+  const r0 = at0 + Math.round(lag / PACE), r = { round: r0 - 30, head: r0 - OFF - 30, latest: r0 - OFF, tip: r0, seenAt: 0, seen: -1, chain, fits: () => true };
   r.win = held(r.head, (x) => x + OFF, timeOf);                      // the window that gave the round of the first reading
   const pause = { from: at0 + Math.round(first / PACE), to: at0 + Math.round(first / PACE) + length };
   const io = {
     until: (q) => r.seenAt + (q - r.tip) * PACE - t, after: later, time: audio, tell: (s) => { told.push([s, t]); if (s === 'over') alarm.stop(); },     // as the page does
-    readAgain: async () => { const s = await reading.readAgain(r); if (!s || !alarm.alive) return false; Object.assign(r, s); return true; },     // as the page does
+    readAgain: async () => {                                         // as the page does: a reading that contradicts the answer ends the pick
+      const s = await reading.readAgain(r); if (!s || !alarm.alive) return false;
+      let ok; try { ok = reading.follows(r, s); } catch { told.push(['failed', t]); alarm.stop(); return false; }
+      if (ok) Object.assign(r, s); return ok;
+    },
     roundNow: () => reading.roundNow(r),
     // a tune lasts a second, and one that is cut short does not count as heard
     play: (name, s) => { const tone = { name, at: audio() + s, live: true, round: round(t), cancel() { if (audio() < tone.at + 1) tone.live = false; } }; played.push(tone); return tone; },
@@ -206,13 +210,14 @@ test('6.3 turned off while the chain is asked at the start: no start signal afte
   assert.ok(!played.includes('start'), JSON.stringify(played));
 });
 test('6.1 a reading that comes back late, or older than the one held, is not written', async () => {
-  const gate = []; let latest = 1000;
-  const chain = { view() { return this; }, height: () => { const at = latest; return new Promise((ok) => gate.push(() => ok({ latest: at, seenAt: at }))); }, blocks: async (a, b) => Array.from({ length: b - a + 1 }, (_, i) => ({ b: a + i, t: 1, slot: a + i + 20, author: 1 })) };
-  const r = { round: 1000, head: 980, chain, fits: () => true, win: held(980) };
+  const gate = []; let latest = 1000, seen = 0;                       // seen: the order in which the heights come back
+  const chain = { view() { return this; }, height: () => { const at = latest; return new Promise((ok) => gate.push(() => ok({ latest: at, seenAt: at, seen: ++seen }))); }, blocks: async (a, b) => Array.from({ length: b - a + 1 }, (_, i) => ({ b: a + i, t: 1, slot: a + i + 20, author: 1 })) };
+  const r = { round: 1000, head: 980, latest: 1010, tip: 1030, seen: 0, chain, fits: () => true, win: held(980) };
   const first = reading.readAgain(r); latest = 1100; const second = reading.readAgain(r);
-  gate[1](); const b = await second; assert.equal(r.head, 980, 'readAgain wrote into the answer itself'); Object.assign(r, b); assert.equal(r.head, 1070);   // the page puts it in
-  gate[0](); const a = await first; assert.equal(a, null, 'the late reading gave new times');
-  latest = 900; const third = reading.readAgain(r); gate[2](); const c = await third; assert.equal(c, null, 'an older block gave new times');
+  gate[1](); const b = await second; assert.equal(r.head, 980, 'readAgain wrote into the answer itself');
+  assert.equal(reading.follows(r, b), true); Object.assign(r, b); assert.equal(r.head, 1070);   // the page puts it in, since follows() lets it
+  gate[0](); const a = await first; assert.equal(reading.follows(r, a), false, 'the late reading would be written');
+  latest = 900; const third = reading.readAgain(r); gate[2](); const c = await third; assert.equal(reading.follows(r, c), false, 'an older block would be written');
 });
 test('6.3 a short pause that the chain has already passed: no start signal', async () => {
   const played = [], io = { until: (x) => (x - 1104) * 0.3, readAgain: async () => true, roundNow: async () => ({ low: 1112, high: 1112 }), after: () => new Promise((ok) => setTimeout(ok, 1)),
@@ -266,26 +271,27 @@ test('№ 5 turned off while the chain is read again: the reading counts for not
   assert.equal(await got, false); assert.deepEqual(told, []); assert.equal(asks, 1);
 });
 test('№ 5 a block read before keeps its round: an answer that moves it, or gives later blocks fewer rounds than blocks, is refused', async () => {
-  const chain = (latest, shift = 0) => ({ view() { return this; }, height: async () => ({ latest, seenAt: 1 }), blocks: async (a, b) => Array.from({ length: b - a + 1 }, (_, i) => ({ b: a + i, t: 1, slot: a + i + 20 + shift, author: 1 })) });
-  const r = (c) => ({ round: 1000, head: 980, chain: c, fits: () => true, win: held(980) });
-  assert.equal((await reading.readAgain(r(chain(1015))))?.round, 1005, 'the same round for block 980: a new reading');
-  await assert.rejects(reading.readAgain(r(chain(1015, 1))), /moves the round/, 'block 980 in round 1001 now');
-  await assert.rejects(reading.readAgain(r(chain(1100, -10))), /moves the round/, '90 blocks later and 80 rounds later');
+  const chain = (latest, shift = 0) => ({ view() { return this; }, height: async () => ({ latest, seenAt: 1, seen: 2 }), blocks: async (a, b) => Array.from({ length: b - a + 1 }, (_, i) => ({ b: a + i, t: 1, slot: a + i + 20 + shift, author: 1 })) });
+  const r = (c) => ({ round: 1000, head: 980, latest: 1010, tip: 1030, seen: 1, chain: c, fits: () => true, win: held(980) }), again = async (c) => { const x = r(c); return reading.follows(x, await reading.readAgain(x)); };
+  assert.equal(await again(chain(1015)), true, 'the same round for block 980: a new reading');
+  await assert.rejects(again(chain(1015, 1)), /moves the round/, 'block 980 in round 1001 now');
+  await assert.rejects(again(chain(1100, -10)), /moves the round/, '90 blocks later and 80 rounds later');
 });
 
 // ---- 2.5 (b) and 1.1 of the fourth review (Codex, 20 December)
 test('r4 2.5б the blocks read before keep their rounds and times, and the first block after them comes no earlier and no lower', async () => {
   // rounds 997 and 999 have no block: block 979 (H−1) could move from 998 to 997 and the window would still look right by itself
   const old = held(980, (b) => (b <= 978 ? b + 18 : b === 979 ? 998 : 1000), (b) => b - 871);
-  const chain = (head, change = {}) => ({ view() { return this; }, height: async () => ({ latest: head + 30, seenAt: 1 }),
+  const chain = (head, change = {}) => ({ view() { return this; }, height: async () => ({ latest: head + 30, seenAt: 1, seen: 2 }),
     blocks: async (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i).map((x) => ({ b: x, t: x - 871, slot: old.find((o) => o.b === x)?.slot ?? x + 20, author: 1, ...change[x] })) });
-  const r = (c) => ({ round: 1000, head: 980, chain: c, fits: () => true, win: old });
-  assert.equal((await reading.readAgain(r(chain(981))))?.round, 1001, 'a block on, the blocks before it as they were');
-  assert.equal((await reading.readAgain(r(chain(990))))?.round, 1010, 'ten blocks on');
-  await assert.rejects(reading.readAgain(r(chain(981, { 979: { slot: 997 } }))), /moves the round/, 'block 979 (H−1) from round 998 to 997');
-  await assert.rejects(reading.readAgain(r(chain(981, { 978: { t: 108 } }))), /moves the round/, 'block 978 a second later than before');
-  await assert.rejects(reading.readAgain(r(chain(990, { 981: { slot: 999 } }))), /moves the round/, 'block 981 (H+1) in round 999, below the 1000 of block 980');
-  await assert.rejects(reading.readAgain(r(chain(990, { 981: { t: 108 } }))), /moves the round/, 'block 981 (H+1) a second earlier than block 980');
+  const r = (c) => ({ round: 1000, head: 980, latest: 1010, tip: 1030, seen: 1, chain: c, fits: () => true, win: old });
+  const again = async (c) => { const x = r(c), s = await reading.readAgain(x); assert.equal(reading.follows(x, s), true); return s; };   // the page writes it only so
+  assert.equal((await again(chain(981))).round, 1001, 'a block on, the blocks before it as they were');
+  assert.equal((await again(chain(990))).round, 1010, 'ten blocks on');
+  await assert.rejects(again(chain(981, { 979: { slot: 997 } })), /moves the round/, 'block 979 (H−1) from round 998 to 997');
+  await assert.rejects(again(chain(981, { 978: { t: 108 } })), /moves the round/, 'block 978 a second later than before');
+  await assert.rejects(again(chain(990, { 981: { slot: 999 } })), /moves the round/, 'block 981 (H+1) in round 999, below the 1000 of block 980');
+  await assert.rejects(again(chain(990, { 981: { t: 108 } })), /moves the round/, 'block 981 (H+1) a second earlier than block 980');
 });
 test('r4 1.1 LEFT and LATE go by the higher of the two rounds: 1004-1030 in a pause of 50, 1040-1061 in a long one, bring no start', async () => {
   for (const [to, low, high, starts] of [[1050, 1004, 1030, false], [1050, 1004, 1029, true], [2000, 1040, 1061, false], [2000, 1040, 1060, true]]) {
