@@ -48,7 +48,8 @@ class List(unittest.TestCase):
                            ("192.0.2.11:9000 (Host City)", ""), ("node at 192.0.2.11", ""), ("node.example.com:8000", ""), ("2001:db8::1", ""),
                            ("[2001:db8::7]:30303", ""), ("::1", ""), ("Node 2.0", "Node 2.0"), ("v0.17.1", "v0.17.1"), ("12:30 club", "12:30 club"),
                            ("Node 192.0.2.11.", ""), ("host:8000", ""), ("node.example.com.:8000", ""),
-                           ("Node:1", ""), ("192.0.2.4.5", ""), ("Node.192.0.2.11", ""), ("foo.example.org:9", ""), ("v1.192.0.2.11-x", "")]:   # Н, and 2.10 (a) of the fourth review
+                           ("Node:1", ""), ("192.0.2.4.5", ""), ("Node.192.0.2.11", ""), ("foo.example.org:9", ""), ("v1.192.0.2.11-x", ""),   # Н, and 2.10 (a) of the fourth review
+                           ("Node_2001:db8::1", ""), ("Node_::1", ""), ("node.example.org:9_admin", ""), ("Team:1st", ""), ("snake_case:name", "snake_case:name")]:   # 2.9 of the fifth
             self.assertEqual(v.clean(text), want, ascii(text))
 
     def test_strange_answers(self):

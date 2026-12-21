@@ -954,3 +954,25 @@ test('r5 2.8 the three minutes of a first reading run out while its file of name
     await q; assert.equal(p.$('out').hidden, true, 'the answer was written'); assert.match(p.$('state').textContent, /took too long/, p.$('state').textContent);
   } finally { globalThis.setTimeout = realTimeout; globalThis.fetch = inner; h.restore(); p.rpc.stop(); }
 });
+
+// ---- 2.9 of the fifth review (Codex, 21 December): the greatest age of a list of names, by network and stamp, and the clock set back
+test('r5 2.9 a file of names that does not come, then the same file again: no version, the list is as old as it was', async () => {
+  const p = await page(PLAIN), real = globalThis.fetch; let missing = false;
+  const file = () => new Response(JSON.stringify({ at: p.start - 10 - 1750, expected: '0.17.1', validators: { 109: ['Example node', true] } }));
+  globalThis.fetch = (url, o) => (String(url).endsWith('validators-mainnet.json') ? Promise.resolve(missing ? new Response('', { status: 404 }) : file()) : real(url, o));
+  try {
+    p.jump(-200); await p.ask(109); assert.match(p.$('facts').textContent, /Runs 0\.17\.1/, 'a list 1750 s old');   // the clock 200 s behind: the blocks say how old it is
+    p.jump(100); p.tick(); assert.doesNotMatch(p.$('facts').textContent, /Runs 0\.17\.1/, 'a list 1850 s old');
+    missing = true; await p.ask(109); assert.doesNotMatch(p.$('facts').textContent, /Runs 0\.17\.1/, 'a version without a file');
+    missing = false; await p.ask(109);
+    assert.doesNotMatch(p.$('facts').textContent, /Runs 0\.17\.1/, 'after a file that did not come, the same file made the list 1750 s old again');
+  } finally { globalThis.fetch = real; p.rpc.stop(); }
+});
+
+test('r5 2.9 the clock of this computer set 610 s back after a reading with a version, and no new reading: the version goes', async () => {
+  const p = await page(PLAIN), back = versions(() => p.start - 10 - 600);   // 600 s old
+  try {
+    await p.ask(109); assert.match(p.$('facts').textContent, /Runs 0\.17\.1/, 'a list 600 s old');
+    p.jump(-610); p.tick(); assert.doesNotMatch(p.$('facts').textContent, /Runs 0\.17\.1/, p.$('facts').textContent);
+  } finally { back(); p.rpc.stop(); }
+});

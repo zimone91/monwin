@@ -15,7 +15,7 @@ let atSteady = 0, triedSteady = 0;                                    // at and 
 let picked = null, alarm = null, sound = null, tipped = null, beats = 0, picks = 0;           // run and picks count the loads and the picks: only the last one counts
 let tune = null;                                                      // the two beeps that say a pick took: they go with the pick
 let book = null;                                                      // names and versions of all validators, written by validators.py
-let aged = null;                                                      // { at, age }: the greatest age that this list of names has had
+const aged = new Map();                                               // the greatest age that a list of names has had, by network and stamp: a file that does not come forgets nothing
 const DRIFT = 300;                                                    // seconds: a list ahead of the clock by less still counts; two clocks further apart show no version
 let copied = 0;                                                       // the timer that puts "Copy" back on the button
 let asking = null;                                                    // the AbortController of the reading on its way, to call it off
@@ -63,11 +63,12 @@ const entry = (id) => { const e = book?.validators?.[id]; return Array.isArray(e
 function who() {                                                      // a name is text from a stranger: textContent, nothing else
   const [name, current] = entry(asked.id), share = shown.share * 100, stake = new Intl.NumberFormat('en', { notation: 'compact', maximumSignificantDigits: 3 }).format(shown.stake);
   // by the blocks and by this computer, whichever says older: a stuck chain or a wrong clock alone does not make a list look new, and a
-  // new reading of the same block does not make it younger than it was. Where the two clocks are DRIFT apart, neither is believed.
-  const byBlocks = shown.headTime + now() - shown.seenAt, sure = Math.abs(byBlocks - now()) < DRIFT;
+  // new reading of the same block does not make it younger than it was. By the blocks is the time of block H and the time since the
+  // reading (see ago), so a clock set back after it does not make the list younger: the two then are as far apart as the clock moved.
+  // Where they are DRIFT apart, neither is believed.
+  const byBlocks = shown.headTime + ago(shown.seenAt, shown.seen / 1000), sure = Math.abs(byBlocks - now()) < DRIFT, key = book && `${asked.net} ${book.at}`;
   let age = Math.max(byBlocks, now()) - book?.at;
-  if (aged && aged.at === book?.at) age = Math.max(age, aged.age);
-  aged = book ? { at: book.at, age } : null;
+  if (key) { age = Math.max(age, aged.get(key) ?? -Infinity); aged.set(key, age); }
   $('name').textContent = name || `Validator ${asked.id}`;
   $('facts').textContent = `${name ? `Validator ${asked.id}. ` : ''}Stake ${stake} MON, ${share < 0.01 ? 'under 0.01' : share.toFixed(2)} % of the total. Commission ${Number((shown.commission * 100).toFixed(2))} %.`
     + (typeof current === 'boolean' && sure && age > -DRIFT && age < OLD ? ` ${current ? 'Runs' : 'Not on'} ${book.expected}, the version the Foundation expects (seen at ${utc(book.at)} UTC).` : '');

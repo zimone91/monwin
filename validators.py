@@ -17,10 +17,11 @@ ELSE = {"no_info", "out_of_sync", "proposing_timeout", "decommissioned"}        
 SINCE = 1735689600                                                                  # 1 January 2025: a list cannot be older
 WAIT = 30                                                                           # seconds for a whole answer of the Foundation's server
 VERSION = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}(-[0-9A-Za-z][0-9A-Za-z.-]{0,15})?(\+[0-9A-Za-z][0-9A-Za-z.-]{0,15})?")   # semver: 0.17.1, 0.17.1-rc.2
-# an address in a name: four numbers with dots anywhere, also right after a dot or before one, so also in a longer row of them; IPv6;
-# a host with a letter in it and a port of any length, Node:1 too. Such a name is written empty: it may say where a node is, and a
-# name that only looks like that loses little. The version may not hold one either.
-ADDRESS = re.compile(r"(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)|(?<![\w:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![\w:])|(?=[\w.-]*[A-Za-z])[\w-]+(?:\.[\w-]+)*\.?:\d{1,5}\b")
+# an address in a name: four numbers with dots anywhere, also right after a dot or before one, so also in a longer row of them; IPv6,
+# also right after or before an underscore (Node_2001:db8::1, Node_::1); a host with a letter in it and a port of any length, Node:1
+# too, also with a letter or an underscore right after the port (node.example.org:9_admin). Such a name is written empty: it may say
+# where a node is, and a name that only looks like that loses little. The version may not hold one either.
+ADDRESS = re.compile(r"(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)|(?<![0-9A-Za-z:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![0-9A-Za-z:])|(?=[\w.-]*[A-Za-z])[\w-]+(?:\.[\w-]+)*\.?:\d{1,5}(?!\d)")
 
 
 def clean(text):
