@@ -44,19 +44,19 @@ export function browser(start = REAL_NOW() / 1000) {
   opt('rw-min', ['180', '240', '300', '420', '600'], '240'); opt('rw-net', ['mainnet', 'testnet'], 'mainnet');
   byId.get('rw-code').textContent = html.match(/<pre id="rw-code">([^<]*)<\/pre>/)[1];
   byId.get('rw-source').append(new Element('a'));
-  for (const id of ['rw-out', 'rw-sound', 'rw-off', 'rw-tip', 'rw-copy', 'rw-source']) byId.get(id).hidden = true;
-  const events = [], ticks = [], listeners = {};                   // listeners hear the events of page.js at once, as in a browser
+  for (const id of ['rw-out', 'rw-tip', 'rw-copy', 'rw-source']) byId.get(id).hidden = true;
+  const ticks = [], listeners = {};                                // listeners hear the events of the document at once, as in a browser
   globalThis.document = {
     title: 'MONwin: when to restart a Monad validator', hidden: false, activeElement: null,
     getElementById: (id) => byId.get(id) ?? null, createElement: (tag) => new Element(tag), querySelector: () => null,
-    addEventListener: (type, f) => { (listeners[type] ??= []).push(f); }, dispatchEvent: (e) => { events.push(e.detail); for (const f of listeners[e.type] ?? []) f(e); },
+    addEventListener: (type, f) => { (listeners[type] ??= []).push(f); }, dispatchEvent: (e) => { for (const f of listeners[e.type] ?? []) f(e); },
   };
   globalThis.history = { replaceState() {} }; globalThis.location = { hash: '' };
   globalThis.setInterval = (f) => { ticks.push(f); return ticks.length; }; globalThis.clearInterval = () => {};
   const zero = performance.now(); let skew = 0; Date.now = () => Math.floor((start + skew) * 1000 + performance.now() - zero);   // this page's own clock
   const $ = (id) => byId.get('rw-' + id);
   return {
-    $, events, start,
+    $, start,
     jump: (seconds) => { skew += seconds; },                          // the clock of this computer moves on, the chain does not
     // time passes for this computer, the chain stands still: both its clock and the one that does not jump (performance.now) move on, as
     // if the test had waited so long. Timers do not fire sooner for it.

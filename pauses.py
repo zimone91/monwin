@@ -6,9 +6,9 @@
 
 It lists the first 12 pauses ahead that are long enough in seconds by the forecast. Its last line, PAUSES, picks on its own among all
 the pauses ahead that are long enough: the first 12 that wait-for-pause.sh takes with NEED=160, 657 rounds or more, whose first round
-is still ahead, as the command of the page holds them when no pause is picked and the length is the same. On a slow chain the two lists
-can differ far from any start. Both programs check the pauses against the round at the moment they show them, so their commands can
-differ by a pause that starts within seconds. The last line can go straight to wait-for-pause.sh."""
+is still ahead, as the command of the page holds them when the length is the same. On a slow chain the two lists can differ far
+from any start. Both programs check the pauses against the round at the moment they show them, so their commands can differ by a
+pause that starts within seconds. The last line can go straight to wait-for-pause.sh."""
 import bisect, datetime as dt, json, random, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 

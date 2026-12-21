@@ -25,27 +25,25 @@ const BATCH = 10, PAGES = 10;                     // calls in one request (two o
 const BAD = Symbol('BAD');                        // a field that a server gives but that cannot be read: it differs from any that can
 const BACK = [1000, 400, 150];                    // blocks back for the length of a round: most servers give rounds only for the newest ~1000 blocks
 const TIMES = [1.5e9, 4.1e9];                     // seconds: the time of a block is from 2017 to 2100, else it is no date
-// seconds: the newest block of a server may be this old, or this far ahead, by the clock of this computer. On 20 December the five public
-// servers of mainnet gave it at most 1.8 s old, and a clock that is set from the network is within a second; FAST: a round never takes less
+// seconds: the newest blocks of the two servers may be this far apart by the times written in them (see height()). On 20 December the
+// five public servers of mainnet gave theirs at most 1.8 s old; FAST: a round never takes less
 export const SKEW = 5, FAST = 0.25;
-// NEED: seconds a restart needs, as the command gives it to wait-for-pause.sh. TAKES: rounds a pause needs before the script takes it
-// with that NEED, counted as the script counts them: NEED at 0.25 s a round, 4 after the last own round, 9 for the clocks and 4 for the
-// step to the next command, 657 in all. The command of the page and PAUSES of pauses.py hold no shorter pause.
-export const NEED = 160, TAKES = Math.ceil(NEED / FAST) + 4 + 9 + 4;
+// NEED: seconds a restart needs, as the command gives it to wait-for-pause.sh. CLEAR: rounds after the last own round from which a pause
+// has begun for the script, and for the countdown of the page. TAKES: rounds a pause needs before the script takes it with that NEED,
+// counted as the script counts them: NEED at 0.25 s a round, CLEAR after the last own round, 9 for the clocks and 4 for the step to the
+// next command, 657 in all. The command of the page and PAUSES of pauses.py hold no shorter pause.
+export const NEED = 160, CLEAR = 4, TAKES = Math.ceil(NEED / FAST) + CLEAR + 9 + 4;
 
 const word = (n) => BigInt(n).toString(16).padStart(64, '0'), hexOf = (n) => '0x' + n.toString(16);
 const words = (hex) => { const out = []; for (let i = 2; i + 64 <= hex.length; i += 64) out.push(BigInt('0x' + hex.slice(i, i + 64))); return out; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), clock = () => Date.now() / 1000, same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-let wait = sleep;
-/** A hidden tab holds timers back, up to a minute. While the page has to be on time it gives another way to wait here. */
-export const setWait = (f) => { wait = f ?? sleep; };
-/** waits ms, and stops at once, with the reason, when the signal of the question that waits is called off: also when the clock of wait() stands still */
+/** waits ms, and stops at once, with the reason, when the signal of the question that waits is called off */
 function pause(ms, signal) {
-  if (!signal) return wait(ms);
+  if (!signal) return sleep(ms);
   signal.throwIfAborted();
   let off;
   const called = new Promise((_, no) => { off = () => no(signal.reason); signal.addEventListener('abort', off, { once: true }); });
-  return Promise.race([wait(ms), called]).finally(() => signal.removeEventListener('abort', off));
+  return Promise.race([sleep(ms), called]).finally(() => signal.removeEventListener('abort', off));
 }
 
 /** a whole number from a hex string of the RPC, or an error that says what it was */
@@ -162,12 +160,6 @@ export class Chain {
     this.limit.signal?.throwIfAborted();
     if (this.limit.until && Date.now() > this.limit.until) throw new Error('The public RPC took too long to answer. Try again in a few minutes.');
   }
-  /**
-   * One question of the watch, with its own signal and time (see findPauses), on the same servers and their limits of calls a second. It
-   * begins with the pair as the reading left it and has its own misses, replacements and reason: a server that failed in one question is
-   * asked again in the next one, and the message of a question names what went wrong in it.
-   */
-  view(limit = {}) { const v = Object.create(this); v.limit = limit; v.pair = [...this.pair]; v.out = new Set(); v.misses = new Map(); v.why = ''; return v; }
   /** a server that is not in use and has not failed in this question, of another provider than `other` if there is one */
   pick(other) { const free = this.pool.filter((s) => !this.out.has(s) && !this.pair.includes(s)); return free.find((s) => s.by !== other?.by) ?? free[0] ?? null; }
   drop(i, why) { const s = this.pair[i]; this.out.add(s); this.why = `${s.host} ${why}`; this.pair[i] = this.pick(this.pair[1 - i]); }
@@ -194,7 +186,7 @@ export class Chain {
 
   /**
    * the newest block, as the slower of the two servers has it, and when it was seen: seenAt by the clock of this computer, seen by one that
-   * does not jump (performance.now()), to put answers in the order in which they saw the chain. Each server gives its newest block with the time
+   * does not jump (performance.now()); the countdown goes on from there. Each server gives its newest block with the time
    * written in it. One further behind the other than LAG blocks, or than SKEW seconds by those two times, gives its place: its newest
    * round would already be an old one. A higher block with an earlier time, or one block with two times, is refused.
    */
@@ -249,20 +241,6 @@ export class Chain {
     }, `the stakes at block ${H}`);
     if (new Set(rows.map((v) => v.key)).size !== rows.length) throw new Error('Two validators from the RPC have the same key. MONwin gives no pauses from it.');
     return new Schedule(rows.map((v) => ({ ...v, stake: BigInt(v.stake), commission: BigInt(v.commission) })));
-  }
-  /**
-   * the newest block of each of the two servers: [{ b, slot, t, took }], its round, the time written in it, and the ms its answer took
-   * (performance.now()). A server that gives no round for it is not used for the rest of this reading, as in blocks() with full.
-   */
-  async newest() {
-    const read = ([h]) => {
-      if (!h || typeof h !== 'object') throw new Error('gives no newest block');
-      const b = num(h.number, 'a block number'), t = num(h.timestamp, 'a time');
-      if (t < TIMES[0] || t > TIMES[1]) throw new Error(`gives a time of block ${b} that cannot be right`);
-      if (h.slotNumber == null) throw new Error(`gives no round (slotNumber) for block ${b}`);
-      return { b, slot: num(h.slotNumber, 'a round'), t };
-    };
-    return Promise.all([0, 1].map(async (i) => { const sent = performance.now(), x = await this.one(i, [['eth_getBlockByNumber', ['latest', false]]], read); return { ...x, took: performance.now() - sent }; }));
   }
   /**
    * blocks from..to: { b, t, slot, author }; slot is the round (slotNumber) when both servers give it, else null: one server alone is not
@@ -436,65 +414,11 @@ export async function findPauses(network, id, say = () => {}, limit = {}) {
     for (let r = first; r < lastStart; r++) if (now.leader(r) === id || next.leader(r) === id) mine.push(r);
     mine.push(...next.roundsOf(id, lastStart, end));
   }
-  const fits = (r, who) => (r < first || !next ? now.leader(r) === who : r >= lastStart ? next.leader(r) === who : now.leader(r) === who || next.leader(r) === who);
   // stake, commission and share as they count in this epoch, or in the next one for a validator that only joins there
   const set = now.has(id) ? now : next, self = set.list.find((v) => v.id === id);
-  chain.limit = {};                                                  // the limits were for this reading; readAgain and roundNow ask later
   return {
-    chain, fits, epoch, nextKnown, inSet: true, head: H, latest, round, pace, headTime, tip, seenAt, seen, starts, servers: chain.pair.map((s) => s.host),
-    win: head.map(({ b, t, slot }) => ({ b, t, slot })),            // the blocks that gave the round: readAgain holds the chain to them
+    epoch, nextKnown, inSet: true, head: H, latest, round, pace, headTime, tip, seenAt, seen, starts, servers: chain.pair.map((s) => s.host),
     stake: Number(self.stake) / 1e18, commission: Number(self.commission) / 1e18,                // in MON, and as a part of 1
     knownUntil: end, share: set.share(id), shareEpoch: set === now ? epoch : epoch + 1, pauses: pauses(mine, 1).filter((p) => p.to > round),
   };
-}
-
-/**
- * Reads the round again for an answer of findPauses, from both servers as findPauses does, and gives the new times: { head, latest,
- * round, headTime, tip, seenAt, seen, win }. The pauses stay as they are. It writes nothing and holds nothing against the answer: the
- * page puts the times into it only while the pick that asked is still on, and only when follows() says so. null for a reading that took
- * longer than `seconds`.
- */
-export async function readAgain(r, seconds = 10, limit = {}) {
-  const t0 = performance.now(), chain = r.chain.view(limit);     // limit: the signal and time of this question
-  const { latest, seenAt, seen } = await chain.height(), head = latest - BEHIND, win = await chain.blocks(head - LOOK + 1, head, { full: true });
-  check(win, r.fits);
-  const tip = await tipOf(chain, latest, head, win.at(-1).slot, win.at(-1).t);
-  if (performance.now() - t0 > seconds * 1000) return null;
-  return { head, latest, round: win.at(-1).slot, headTime: win.at(-1).t, tip, seenAt, seen, win: win.map(({ b, t, slot }) => ({ b, t, slot })) };
-}
-/**
- * Whether answer s may take the place of answer r on the page, from a full reading or a new reading of the watch. Only one that saw the
- * chain later (seen, on the clock that does not jump) at a newest block no lower (latest) may: false for an older one, which is not
- * written, whichever began first. One that contradicts r throws, and the page then fails as with any reading that failed: a block that
- * both read with another round or time, the first block after those of r with fewer rounds more than blocks more or with an earlier
- * time, or a newest round that grew less than the newest block did. The round of the newest block itself may still grow: a block that
- * is not final yet can be proposed again in a later round. An answer without the validator holds no blocks to compare.
- */
-export function follows(r, s) {
-  if (!(s.seen > r.seen) || s.latest < r.latest) return false;
-  if (s.inSet === false) return true;
-  const before = new Map(r.win.map((x) => [x.b, x])), last = r.win.at(-1), next = s.win.find((x) => x.b > last.b);
-  if (s.win.some((x) => before.has(x.b) && (before.get(x.b).slot !== x.slot || before.get(x.b).t !== x.t))
-    || (next && (next.slot - last.slot < next.b - last.b || next.t < last.t)) || s.tip - r.tip < s.latest - r.latest) {
-    throw new Error('The public RPC moves the round of a block that was read before. MONwin gives no pauses from it. Ask again with Show pauses.');
-  }
-  return true;
-}
-/**
- * The round that the network has reached, from the newest block of each of the two servers: { low, high }. The round is at least the
- * lower of the two rounds, whatever the age of the blocks: that one says whether our block is out. It is at most the higher one plus
- * the rounds that may have passed since its block was made, counted from its time by the clock of this computer, with SKEW for that
- * clock and a second for the whole seconds of the block: that one says whether it is too late. One server alone decides neither.
- * null, and so no start signal, when the two do not fit each other (more than LAG blocks apart, a higher block without a higher round or
- * a higher round without a higher block, fewer rounds between them than blocks, a higher block with an earlier time or one block with
- * two times, a round below the number of its block, or no round), when an answer took longer than 4 s, or when a block is more than
- * SKEW seconds old or ahead by this clock: a stale pair, or a computer that slept while it asked. The same two answers give the same
- * result in either order.
- */
-export async function roundNow(r, limit = {}) {
-  const tops = await r.chain.view(limit).newest(), now = Date.now() / 1000, [x, y] = tops;
-  if (tops.some((z) => z.slot == null || z.slot < z.b) || Math.abs(x.b - y.b) > LAG || Math.sign(x.b - y.b) !== Math.sign(x.slot - y.slot)
-    || Math.abs(x.slot - y.slot) < Math.abs(x.b - y.b) || Math.sign(x.b - y.b) * Math.sign(x.t - y.t) < 0 || (x.b === y.b && x.t !== y.t)) return null;
-  if (tops.some((z) => !(z.took <= 4000) || !(Math.abs(now - z.t) <= SKEW))) return null;
-  return { low: Math.min(x.slot, y.slot), high: Math.max(...tops.map((z) => z.slot + Math.ceil((now - z.t + SKEW + 1) / FAST))) };
 }

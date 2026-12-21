@@ -246,22 +246,6 @@ test('№ 13 the reserve is of another provider than the server that stays, wher
     assert.ok((await rpc.hits(3)) > 0, 'other 2 was not asked'); assert.equal(await rpc.hits(2), 0, 'a second server of the Foundation was asked');
   }));
 
-test('№ 4, № 7 the real Chain.newest(): one request to each of the two servers; a server without the round of its newest block gives its place', async () => {
-  const { Chain, NETWORKS } = await import('../chain.js'), random = Math.random;
-  let rpc = await fakeRpc(PLAIN); rpc.use(NETWORKS);
-  try {
-    const tops = await new Chain('mainnet').newest(), round = await rpc.round(PLAIN.tip);
-    assert.deepEqual([await rpc.hits(0), await rpc.hits(1)], [1, 1]);
-    for (const x of tops) { assert.equal(x.b, PLAIN.tip); assert.equal(x.slot, round); assert.ok(Number.isInteger(x.t) && x.took >= 0, JSON.stringify(x)); }
-  } finally { rpc.stop(); }
-  rpc = await fakeRpc({ ...PLAIN, servers: [{ by: MF, bad_slots: { [PLAIN.tip]: null } }, { by: GS }, { by: MF }] }); rpc.use(NETWORKS);
-  try {
-    Math.random = () => 0.999999; const chain = new Chain('mainnet'); Math.random = random;          // the servers in the order given
-    const tops = await chain.newest(), round = await rpc.round(PLAIN.tip);
-    assert.ok((await rpc.hits(2)) > 0, 'the reserve was not asked'); for (const x of tops) assert.equal(x.slot, round);
-  } finally { Math.random = random; rpc.stop(); }
-});
-
 // ---- № 8, № 10 and № 12 of the third review (Codex, 20 December)
 test('№ 10 the clock of the computer jumps: the calls still keep to their rate, and no wait is an hour long', { timeout: 30000 }, async () => {
   const { Chain, NETWORKS } = await import('../chain.js'), rpc = await fakeRpc(PLAIN), real = Date.now;
@@ -391,38 +375,6 @@ test('r5 2.10 blocks() itself refuses a time from before 2017 that both servers 
   } finally { rpc.stop(); }
 });
 
-// ---- 2.2 of the fifth review (Codex, 21 December): an answer takes the place of the one on the page only when it saw the chain later
-// at a newest block no lower, and agrees with it. H is 30 blocks below the newest block; its window holds H-9..H.
-test('r5 2.2 follows(): a later answer at a newest block no lower is written, an older one is not, one that contradicts throws', async () => {
-  const { follows } = await import('../chain.js');
-  const win = (H, s, t) => Array.from({ length: 10 }, (_, i) => ({ b: H - 9 + i, slot: s - 9 + i, t: t - 9 + i }));
-  const r = { seen: 100, latest: 1030, tip: 5030, inSet: true, win: win(1000, 5000, 9000) }, on = { seen: 101, latest: 1031, tip: 5031, win: win(1001, 5001, 9001) };
-  assert.equal(follows(r, { ...r, seen: 101 }), true, 'a later look at the same chain');
-  assert.equal(follows(r, on), true, 'one block on');
-  assert.equal(follows(r, { ...on, seen: 100 }), false, 'seen at the same moment');
-  assert.equal(follows(r, { ...on, seen: 99 }), false, 'seen before, though at a higher block');
-  assert.equal(follows(r, { ...r, seen: 101, latest: 1029, tip: 5029, win: win(999, 4999, 8999) }), false, 'seen later from servers further behind');
-  const moved = (f) => assert.throws(() => follows(r, f), /moves the round of a block that was read before/);
-  moved({ ...r, seen: 101, win: r.win.map((x) => (x.b === 995 ? { ...x, slot: x.slot + 1 } : x)) });
-  moved({ ...r, seen: 101, win: r.win.map((x) => (x.b === 995 ? { ...x, t: x.t + 1 } : x)) });
-  moved({ ...on, win: [...on.win.slice(0, 9), { b: 1001, slot: 5000, t: 9001 }] });           // the new block in no later round
-  moved({ ...on, win: [...on.win.slice(0, 9), { b: 1001, slot: 5001, t: 8999 }] });           // the new block earlier
-  moved({ ...on, tip: 5030 });                                     // a block more, and no round more: as the 1999 rounds back of Codex
-  assert.equal(follows(r, { ...r, seen: 101, tip: 5031 }), true, 'the newest block proposed again in a later round');
-  assert.equal(follows(r, { seen: 101, latest: 1030, inSet: false }), true, 'no validator, later and no lower');
-  assert.equal(follows(r, { seen: 101, latest: 1000, inSet: false }), false, 'no validator, from servers further behind');
-});
-test('r5 2.2 the watch reads again one block on, a server without the round of the new newest block: the newest round does not go back', async () => {
-  const { findPauses, readAgain, follows, NETWORKS } = await import('../chain.js');
-  const rpc = await fakeRpc({ ...PLAIN, tip: 131406000, offsets: [[0, 160990], [131405972, 162990]], servers: [{ by: MF, bad_slots: { 131406001: null } }, { by: GS }, { by: MF }] }), random = Math.random;
-  try {
-    Math.random = () => 0.9999;                                    // the pool keeps its order: the server with the fault is in the pair
-    rpc.use(NETWORKS); const r = await findPauses('mainnet', 109); assert.equal(r.tip, await rpc.round(131406000)); assert.equal(r.servers[0], new URL(rpc.urls[0]).host);
-    await rpc.settip(131406001); const s = await readAgain(r, 60);
-    assert.equal(s.tip, await rpc.round(131406001), 'the round of the new newest block'); assert.equal(follows(r, s), true);
-  } finally { Math.random = random; rpc.stop(); }
-});
-
 // ---- 1.2 of the fourth review: a start of the next epoch before the round after the newest one, with every author right. 5001 rounds
 // without a block right after the last block of the epoch: by the chain the next epoch has begun, but the epoch still says it has not.
 test('r4 1.2 a start of the next epoch before the round after the newest one, the authors all right: both programs refuse', () =>
@@ -438,34 +390,6 @@ test('r4 2.4 a round that cannot be read from one server and none from the other
       assert.match(r.error ?? '', /disagree/, `${who}: ${JSON.stringify(r).slice(0, 300)}`); assert.equal(await rpc.hits(2), 0, `${who}: the reserve was asked`);
     } finally { rpc.stop(); }
   }
-});
-
-// ---- 1.1 of the fourth review: what the real Chain does for the watch
-test('r4 1.1 the real newest(): took is the time the answer really took', async () => {
-  const { Chain, NETWORKS } = await import('../chain.js'), rpc = await fakeRpc({ ...PLAIN, servers: [{ by: MF, slow: 0.3 }, { by: GS }] }); rpc.use(NETWORKS);
-  try {
-    const tops = await new Chain('mainnet').newest(), took = tops.map((x) => x.took).sort((a, b) => a - b);
-    assert.ok(took[1] >= 290 && took[1] < 4000, `the slow server: ${took[1]} ms`); assert.ok(took[0] >= 0 && took[0] < 290, `the other one: ${took[0]} ms`);
-  } finally { rpc.stop(); }
-});
-test('r4 1.1 the real readAgain asks both servers for the height and the blocks, and a server that leaves a round out there gives its place', async () => {
-  const { findPauses, readAgain, NETWORKS } = await import('../chain.js'), random = Math.random;
-  let rpc = await fakeRpc(PLAIN); rpc.use(NETWORKS);
-  try {
-    const r = await findPauses('mainnet', 109), was = [await rpc.hits(0), await rpc.hits(1)];
-    await rpc.settip(PLAIN.tip + 10); const s = await readAgain(r);
-    assert.equal(s?.head, r.head + 10); assert.equal(s.round, await rpc.round(r.head + 10));
-    const asked = [(await rpc.hits(0)) - was[0], (await rpc.hits(1)) - was[1]];
-    assert.ok(asked[0] > 0 && asked[0] === asked[1], `requests of readAgain to the two servers: ${asked}`);
-  } finally { rpc.stop(); }
-  // block H + 7 is read first by readAgain: the server without its round has a second try, then the reserve reads in its place
-  rpc = await fakeRpc({ ...PLAIN, servers: [{ by: MF, bad_slots: { [PLAIN.tip - 30 + 7]: null } }, { by: GS }, { by: MF }] }); rpc.use(NETWORKS);
-  try {
-    Math.random = () => 0.999999; const r = await findPauses('mainnet', 109); Math.random = random;       // the servers in the order given
-    assert.equal(await rpc.hits(2), 0, 'the reserve was asked before readAgain');
-    await rpc.settip(PLAIN.tip + 10); const s = await readAgain(r);
-    assert.equal(s?.round, await rpc.round(r.head + 10)); assert.ok((await rpc.hits(2)) > 0, 'the reserve was not asked');
-  } finally { Math.random = random; rpc.stop(); }
 });
 
 // ---- 2.8 of the fourth review: the limit of an answer is 4 000 000 bytes however the answer comes, and the rest of a longer one is not read
@@ -531,12 +455,6 @@ test('r4 2.10в a stake of 1 wei in the running set: a share above zero, of this
     }
   });
 });
-test('r4 2.9 rounds without a block after H: a new reading of the watch also counts from the round of the newest block', () =>
-  scene({ ...PLAIN, tip: 131406000, offsets: [[0, 160990], [131405971, 162990]] }, async (rpc) => {
-    const { findPauses, readAgain, NETWORKS } = await import('../chain.js'); rpc.use(NETWORKS);
-    const r = await findPauses('mainnet', 109), s = await readAgain(r);
-    assert.equal(s?.tip, await rpc.round(131406000)); assert.equal(s.round, r.round);
-  }));
 test('r4 the answer of Multicall about the stakes is checked as a string first: a digit more, or a letter that is no hex digit, is refused as such', async () => {
   for (const garble of ['digit', 'letter']) {
     await scene({ ...PLAIN, servers: [{ by: MF, garble }, { by: GS, garble }] }, async (rpc) => refuse(rpc, 109, await run(rpc, 109), /gives the stakes that cannot be read/));
@@ -587,51 +505,36 @@ for (const first of [true, false]) {
   });
 }
 
-// ---- 2.8 of the fifth review (Codex, 21 December): each question of the watch has its own misses, replacements and reason, and a wait
-// before a second try or for the limit of calls a second ends when its question is called off
-/** the clock of this computer set to the chain of rpc, a second after its newest block, so that the newest blocks are new; gives it back */
-const chainClock = async (rpc) => { const real = Date.now, t0 = await rpc.time(), z = performance.now(); Date.now = () => Math.floor((t0 + 1) * 1000 + performance.now() - z); return () => { Date.now = real; }; };
-test('r5 2.8 two questions of the watch in a row fail on one server, then it answers again: each failure names the server, and the next question has two tries again', () =>
+// ---- 2.8 of the fifth review (Codex, 21 December): a wait before a second try, or for the limit of calls a second, ends as soon as its
+// reading is called off. Called off 300 ms into a wait of a second, a reading that waited its time out would end 700 ms later.
+const ends = (q) => Promise.race([q.then(() => 'answered', (e) => e.name), new Promise((ok) => setTimeout(() => ok('still waiting'), 300))]);
+test('r5 2.8 a reading that waits before its second try, or for its limit of calls a second, ends at once when it is called off', () =>
   scene({ ...PLAIN, servers: [{ by: MF }, { by: GS }] }, async (rpc) => {
-    const { findPauses, roundNow, NETWORKS } = await import('../chain.js'); rpc.use(NETWORKS);
-    const r = await findPauses('mainnet', 109), real = globalThis.fetch, A = rpc.urls[0], host = new URL(A).host, back = await chainClock(rpc); let fails = Infinity;
+    const { findPauses, NETWORKS } = await import('../chain.js'); rpc.use(NETWORKS);
+    const real = globalThis.fetch, A = rpc.urls[0]; let fails = 1;
     globalThis.fetch = (url, o) => (String(url) === A && fails-- > 0 ? Promise.resolve(new Response('{}', { status: 502 })) : real(url, o));
     try {
-      for (const k of [1, 2]) await assert.rejects(roundNow(r), (e) => e.message.includes(`${host} answers HTTP 502`), `question ${k} does not name ${host}`);
-      fails = 1; const got = await roundNow(r);                       // it fails once more, then answers: the second try of this question
-      assert.ok(got && got.low > 0 && got.high >= got.low, `the third question: ${JSON.stringify(got)}`);
-    } finally { globalThis.fetch = real; back(); }
-  }));
-test('r5 2.8 a question that waits before its second try, or for its limit of calls a second, ends at once when it is called off, even if the clock of its waits stands still', () =>
-  scene({ ...PLAIN, servers: [{ by: MF }, { by: GS }] }, async (rpc) => {
-    const { findPauses, roundNow, setWait, NETWORKS } = await import('../chain.js'); rpc.use(NETWORKS);
-    const r = await findPauses('mainnet', 109), real = globalThis.fetch, A = rpc.urls[0], back = await chainClock(rpc); let fails = 1;
-    globalThis.fetch = (url, o) => (String(url) === A && fails-- > 0 ? Promise.resolve(new Response('{}', { status: 502 })) : real(url, o));
-    setWait(() => new Promise(() => {}));                           // a clock of waits that stands still, as the one of a sound the browser stopped
-    const ends = (q) => Promise.race([q.then(() => 'answered', (e) => e.name), new Promise((ok) => setTimeout(() => ok('still waiting'), 3000))]);
-    try {
-      let stop = new AbortController(), q = roundNow(r, { signal: stop.signal });
-      await new Promise((ok) => setTimeout(ok, 300)); stop.abort();   // A has failed once, and the question waits before it asks A again
+      let stop = new AbortController(), q = findPauses('mainnet', 109, () => {}, { signal: stop.signal });
+      await new Promise((ok) => setTimeout(ok, 300)); stop.abort();   // A has failed once, and the reading waits a second before it asks A again
       assert.equal(await ends(q), 'AbortError', 'the wait before the second try');
-      for (const s of r.chain.pool) s.rate = 1;                      // one call a second: the servers were asked just now, so a new question waits
-      stop = new AbortController(); q = roundNow(r, { signal: stop.signal });
+      NETWORKS.mainnet.rate = 1;                                       // one call a second: the servers were asked just now, so the reading waits
+      stop = new AbortController(); q = findPauses('mainnet', 109, () => {}, { signal: stop.signal });
       await new Promise((ok) => setTimeout(ok, 300)); stop.abort();
       assert.equal(await ends(q), 'AbortError', 'the wait for the limit of calls a second');
-    } finally { setWait(null); globalThis.fetch = real; back(); for (const s of r.chain.pool) s.rate = 1000; }
+    } finally { globalThis.fetch = real; NETWORKS.mainnet.rate = 1000; }
   }));
-test('r5 2.8 a new reading of the watch that waits before it reads the blocks again ends at once when it is called off, even if the clock of its waits stands still', () =>
-  // block H + 15 is the new block H once the chain is 15 blocks on: the first server gives no round for it in its first answer about it
-  scene({ ...PLAIN, servers: [{ by: MF, flaky_slots: { [PLAIN.tip - 15]: 1 } }, { by: GS }] }, async (rpc) => {
-    const { findPauses, readAgain, setWait, NETWORKS } = await import('../chain.js'); rpc.use(NETWORKS);
-    const r = await findPauses('mainnet', 109), real = globalThis.fetch, A = rpc.urls[0], H = '0x' + (PLAIN.tip - 15).toString(16); let short = false;
+test('r5 2.8 a reading that waits before it reads the blocks again ends at once when it is called off', () =>
+  // the first server gives no round for block H in its first answer about it: the blocks of H-9..H are read again after a second
+  scene({ ...PLAIN, servers: [{ by: MF, flaky_slots: { [PLAIN.tip - 30]: 1 } }, { by: GS }] }, async (rpc) => {
+    const { findPauses, NETWORKS } = await import('../chain.js'), random = Math.random; rpc.use(NETWORKS);
+    const real = globalThis.fetch, A = rpc.urls[0], H = `"params":["0x${(PLAIN.tip - 30).toString(16)}",false]`; let short = false;
     globalThis.fetch = async (url, o) => { const res = await real(url, o); if (String(url) === A && String(o?.body).includes(H)) short = true; return res; };
-    await rpc.settip(PLAIN.tip + 15); setWait(() => new Promise(() => {}));
     try {
-      const stop = new AbortController(), q = readAgain(r, 10, { signal: stop.signal });
+      Math.random = () => 0.999999; const stop = new AbortController(), q = findPauses('mainnet', 109, () => {}, { signal: stop.signal }); Math.random = random;
       for (let i = 0; i < 100 && !short; i++) await new Promise((ok) => setTimeout(ok, 50));
-      assert.ok(short, 'the first server was not asked about the new block H'); await new Promise((ok) => setTimeout(ok, 300)); stop.abort();
-      assert.equal(await Promise.race([q.then(() => 'answered', (e) => e.name), new Promise((ok) => setTimeout(() => ok('still waiting'), 3000))]), 'AbortError');
-    } finally { setWait(null); globalThis.fetch = real; }
+      assert.ok(short, 'the first server was not asked about block H'); await new Promise((ok) => setTimeout(ok, 300)); stop.abort();
+      assert.equal(await ends(q), 'AbortError');
+    } finally { Math.random = random; globalThis.fetch = real; }
   }));
 
 // ---- 2.10 of the fifth review (Codex, 21 December): code that does not change, held by tests with mutants instead of a red run
