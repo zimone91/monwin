@@ -332,6 +332,7 @@ export async function findPauses(network, id, say = () => {}, limit = {}) {
   chain.limit = {};                                                  // the limits were for this reading; readAgain and roundNow ask later
   return {
     chain, fits, epoch, nextKnown, inSet: true, head: H, round, pace, headTime, tip: round + (latest - H), seenAt, starts, servers: chain.pair.map((s) => s.host),
+    win: head.map(({ b, t, slot }) => ({ b, t, slot })),            // the blocks that gave the round: readAgain holds the chain to them
     stake: Number(self.stake) / 1e18, commission: Number(self.commission) / 1e18,                // in MON, and as a part of 1
     knownUntil: end, share: now.share(id) || next?.share(id) || 0, shareEpoch: now.share(id) ? epoch : epoch + 1, pauses: pauses(mine, 1).filter((p) => p.to > round),
   };
@@ -339,19 +340,21 @@ export async function findPauses(network, id, say = () => {}, limit = {}) {
 
 /**
  * Reads the round again for an answer of findPauses, from both servers as findPauses does, and gives the new times: { head, round,
- * headTime, tip, seenAt }. It writes nothing; the page puts them into its answer only while the pick that asked is still on. The pauses
- * stay as they are. null for a reading that is not the latest of these, one older than what the answer holds, and one that took longer
- * than `seconds`. A block that was read before keeps its round: an answer that moves it, or that gives a later block fewer rounds than
- * blocks, throws.
+ * headTime, tip, seenAt, win }. It writes nothing; the page puts them into its answer only while the pick that asked is still on. The
+ * pauses stay as they are. null for a reading that is not the latest of these, one older than what the answer holds, and one that took
+ * longer than `seconds`. The blocks read before (win) keep their rounds and times, and the first block after them has at least as many
+ * rounds more as it is blocks on, and no earlier time: an answer that does not throws.
  */
 export async function readAgain(r, seconds = 10, limit = {}) {
   const mine = r.reads = (r.reads ?? 0) + 1, t0 = performance.now(), chain = r.chain.view(limit);     // limit: the signal and time of this question
   const { latest, seenAt } = await chain.height(), head = latest - BEHIND, win = await chain.blocks(head - LOOK + 1, head, { full: true });
   check(win, r.fits);
   if (mine !== r.reads || head < r.head || performance.now() - t0 > seconds * 1000) return null;
-  const was = win.find((x) => x.b === r.head), round = win.at(-1).slot;
-  if (was ? was.slot !== r.round : round - r.round < head - r.head) throw new Error('The public RPC moves the round of a block that was read before. There is no start signal from it.');
-  return { head, round, headTime: win.at(-1).t, tip: round + (latest - head), seenAt };
+  const before = new Map(r.win.map((x) => [x.b, x])), last = r.win.at(-1), next = win.find((x) => x.b > last.b);
+  if (win.some((x) => before.has(x.b) && (before.get(x.b).slot !== x.slot || before.get(x.b).t !== x.t))
+    || (next && (next.slot - last.slot < next.b - last.b || next.t < last.t))) throw new Error('The public RPC moves the round of a block that was read before. There is no start signal from it.');
+  const round = win.at(-1).slot;
+  return { head, round, headTime: win.at(-1).t, tip: round + (latest - head), seenAt, win: win.map(({ b, t, slot }) => ({ b, t, slot })) };
 }
 /**
  * The round that the network has reached, from the newest block of each of the two servers: { low, high }. The round is at least the
@@ -359,13 +362,15 @@ export async function readAgain(r, seconds = 10, limit = {}) {
  * the rounds that may have passed since its block was made, counted from its time by the clock of this computer, with SKEW for that
  * clock and a second for the whole seconds of the block: that one says whether it is too late. One server alone decides neither.
  * null, and so no start signal, when the two do not fit each other (more than LAG blocks apart, a higher block without a higher round or
- * a higher round without a higher block, a round below the number of its block, or no round), when an answer took longer than 4 s, or
- * when a block is more than SKEW seconds old or ahead by this clock: a stale pair, or a computer that slept while it asked. The same
- * two answers give the same result in either order.
+ * a higher round without a higher block, fewer rounds between them than blocks, a higher block with an earlier time or one block with
+ * two times, a round below the number of its block, or no round), when an answer took longer than 4 s, or when a block is more than
+ * SKEW seconds old or ahead by this clock: a stale pair, or a computer that slept while it asked. The same two answers give the same
+ * result in either order.
  */
 export async function roundNow(r, limit = {}) {
   const tops = await r.chain.view(limit).newest(), now = Date.now() / 1000, [x, y] = tops;
-  if (tops.some((z) => z.slot == null || z.slot < z.b) || Math.abs(x.b - y.b) > LAG || Math.sign(x.b - y.b) !== Math.sign(x.slot - y.slot)) return null;
+  if (tops.some((z) => z.slot == null || z.slot < z.b) || Math.abs(x.b - y.b) > LAG || Math.sign(x.b - y.b) !== Math.sign(x.slot - y.slot)
+    || Math.abs(x.slot - y.slot) < Math.abs(x.b - y.b) || Math.sign(x.b - y.b) * Math.sign(x.t - y.t) < 0 || (x.b === y.b && x.t !== y.t)) return null;
   if (tops.some((z) => !(z.took <= 4000) || !(Math.abs(now - z.t) <= SKEW))) return null;
   return { low: Math.min(x.slot, y.slot), high: Math.max(...tops.map((z) => z.slot + Math.ceil((now - z.t + SKEW + 1) / FAST))) };
 }

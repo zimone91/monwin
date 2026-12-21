@@ -620,3 +620,11 @@ test('r4 № 3 a reading lost after three minutes asks the servers nothing more'
     assert.equal(h.seen - seen, 0, `${h.seen - seen} requests went out after the reading was lost`);
   } finally { h.restore(); p.rpc.stop(); }
 });
+
+// ---- 1.1 of the fourth review: the clock of node after a page test. These two run in this order, one after the other.
+test('r4 1.1 the clock of node after a page test, 1 of 2: a page whose clock is in 2030', () => {
+  browser(1_900_000_000); assert.ok(Math.abs(Date.now() - 1_900_000_000_000) < 5000, new Date(Date.now()).toISOString());
+});
+test('r4 1.1 the clock of node after a page test, 2 of 2: it is the clock of node again', () => {
+  assert.ok(Math.abs(Date.now() - (performance.timeOrigin + performance.now())) < 2000, new Date(Date.now()).toISOString());
+});

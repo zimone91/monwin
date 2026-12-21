@@ -14,7 +14,7 @@ stuck_cursor, stale_consensus (its list of the next epoch is the one from before
 order), dead (HTTP 500), drip (sends its answers one byte a second), bad_slots ({block: round} it gives instead of the true one, null: no slotNumber at all), far (k: for the ten blocks around the last one of
 the epoch it gives rounds from k rounds after the true ones on, each led by the true author of its block), no_jsonrpc (answers without
 "jsonrpc": "2.0"), time_shift (seconds added to the time of every block), pad (spaces after every answer), bad_times ({block: seconds added to
-its time}), flaky_slots ({block: n}: no slotNumber in the first n answers about that block). Default: two good servers. A trap server is not given to the programs.
+its time}), flaky_slots ({block: n}: no slotNumber in the first n answers about that block), slow (seconds before every answer). Default: two good servers. A trap server is not given to the programs.
 
 GET /truth?id=&a=&b= on any port gives the own rounds in [a, b) of the true chain, GET /round?b= the true round of block b, GET /time the
 time written in the newest block of the true chain, GET /hits how many requests a server got, how many batches it refused, the blocks its
@@ -123,6 +123,7 @@ def handler(srv):
         def do_POST(self):
             srv.hits += 1; qs = json.loads(self.rfile.read(int(self.headers["Content-Length"]))); one = not isinstance(qs, list); qs = [qs] if one else qs
             srv.times.append([time.monotonic(), len(qs), self.headers.get("User-Agent", "")])
+            if srv.c.get("slow"): time.sleep(srv.c["slow"])
             if srv.c.get("dead"): return self.reply({"error": "down"}, 500)
             if srv.c.get("redirect"): return self.reply({}, 307, [("Location", TRAP)])
             if len(qs) > srv.c.get("batch_limit", 1000): srv.rejected += 1; return self.reply({"error": "batch too large"}, 413)

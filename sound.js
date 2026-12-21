@@ -64,7 +64,7 @@ export class Alarm {
   }
   async run() {
     const { io, pause: { from, to } } = this;
-    for (let left; this.alive && (left = io.until(from + CLEAR)) > 30;) { this.plan('ready', left - 60); if (await this.nap(Math.min(left - 30, 5)) && this.alive) await this.read(); }
+    for (let left; this.alive && (left = io.until(from + CLEAR)) > 30;) { this.plan('ready', left - 60); if (await this.nap(Math.min(left - 30, 5))) await this.read(); }   // read() looks first whether the watch is on
     this.plan('ready', -1);                                           // still waiting? then the computer has slept, and it is too late for the beeps
     let sure = await this.read();
     for (let left; this.alive && io.until(to) > 0;) {

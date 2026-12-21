@@ -336,3 +336,31 @@ test('r4 2.4 a round that cannot be read from one server and none from the other
     } finally { rpc.stop(); }
   }
 });
+
+// ---- 1.1 of the fourth review: what the real Chain does for the watch
+test('r4 1.1 the real newest(): took is the time the answer really took', async () => {
+  const { Chain, NETWORKS } = await import('../chain.js'), rpc = await fakeRpc({ ...PLAIN, servers: [{ by: MF, slow: 0.3 }, { by: GS }] }); rpc.use(NETWORKS);
+  try {
+    const tops = await new Chain('mainnet').newest(), took = tops.map((x) => x.took).sort((a, b) => a - b);
+    assert.ok(took[1] >= 290 && took[1] < 4000, `the slow server: ${took[1]} ms`); assert.ok(took[0] >= 0 && took[0] < 290, `the other one: ${took[0]} ms`);
+  } finally { rpc.stop(); }
+});
+test('r4 1.1 the real readAgain asks both servers for the height and the blocks, and a server that leaves a round out there gives its place', async () => {
+  const { findPauses, readAgain, NETWORKS } = await import('../chain.js'), random = Math.random;
+  let rpc = await fakeRpc(PLAIN); rpc.use(NETWORKS);
+  try {
+    const r = await findPauses('mainnet', 109), was = [await rpc.hits(0), await rpc.hits(1)];
+    await rpc.settip(PLAIN.tip + 10); const s = await readAgain(r);
+    assert.equal(s?.head, r.head + 10); assert.equal(s.round, await rpc.round(r.head + 10));
+    const asked = [(await rpc.hits(0)) - was[0], (await rpc.hits(1)) - was[1]];
+    assert.ok(asked[0] > 0 && asked[0] === asked[1], `requests of readAgain to the two servers: ${asked}`);
+  } finally { rpc.stop(); }
+  // block H + 7 is read first by readAgain: the server without its round has a second try, then the reserve reads in its place
+  rpc = await fakeRpc({ ...PLAIN, servers: [{ by: MF, bad_slots: { [PLAIN.tip - 30 + 7]: null } }, { by: GS }, { by: MF }] }); rpc.use(NETWORKS);
+  try {
+    Math.random = () => 0.999999; const r = await findPauses('mainnet', 109); Math.random = random;       // the servers in the order given
+    assert.equal(await rpc.hits(2), 0, 'the reserve was asked before readAgain');
+    await rpc.settip(PLAIN.tip + 10); const s = await readAgain(r);
+    assert.equal(s?.round, await rpc.round(r.head + 10)); assert.ok((await rpc.hits(2)) > 0, 'the reserve was not asked');
+  } finally { Math.random = random; rpc.stop(); }
+});
