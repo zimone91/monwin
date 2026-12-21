@@ -123,9 +123,10 @@ function draw() {
   if (held) document.querySelector(`.rw [data-rw="${held}"]`)?.focus({ preventScroll: true });
   $('longest').setAttribute('aria-pressed', longest);
   who();
-  // the share is that of the running epoch, or of the next one for a validator that joins the set there; without one, no interval
+  // the share is that of the running epoch, or of the next one for a validator that joins the set there: more than 0 for any validator
+  // in the set, which is the only one that gets this far
   const share = `one round in ${Math.round(1 / shown.share)} is yours, on average one every ${span(shown.pace / shown.share)}`;
-  $('known').textContent = `Epoch ${shown.epoch}${!(shown.share > 0) ? '' : shown.shareEpoch === shown.epoch ? `: ${share}` : `. From epoch ${shown.shareEpoch}, ${share.replace('is yours', 'will be yours')}`}. The schedule is known until about ${utc(day(shown.knownUntil))} UTC.${end < 100 ? ' The hatched part is not known yet.' : ''}`;
+  $('known').textContent = `Epoch ${shown.epoch}${shown.shareEpoch === shown.epoch ? `: ${share}` : `. From epoch ${shown.shareEpoch}, ${share.replace('is yours', 'will be yours')}`}. The schedule is known until about ${utc(day(shown.knownUntil))} UTC.${end < 100 ? ' The hatched part is not known yet.' : ''}`;
   $('fresh').textContent = failed ? `Calculated at ${utc(at)} UTC. The last new reading failed. The page tries again every minute while this tab is visible.`
     : `Calculated at ${utc(at)} UTC. The page reads the chain again every five minutes while this tab is visible or a pause is picked, but not within 45 seconds of the start of a picked pause.`;
   showCommand(fit); card();

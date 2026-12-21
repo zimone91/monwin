@@ -44,6 +44,17 @@ class Pauses(unittest.TestCase):
             while [t for t in set(threading.enumerate()) - before if t.is_alive()] and time.monotonic() - t0 < 5: time.sleep(0.05)
             self.assertEqual([t for t in set(threading.enumerate()) - before if t.is_alive()], [], "the read lives on")
         finally: srv.stop()
+    # ---- the fifth review (Codex, 21 December): 2.10, a program whose request is late ends soon after its time
+    def test_a_late_request_does_not_hold_the_program(self):   # the thread of the request is a daemon: nobody waits for it at the end
+        from slowserver import SlowHeaders
+        srv = SlowHeaders()
+        try:
+            code = "import sys; sys.path.insert(0, %r); import pauses; pauses.TIMEOUT = 1; pauses.Server(%r, 'x', 15).post([('eth_blockNumber', [])])" % (os.path.dirname(HERE), srv.url)
+            t0 = time.monotonic(); p = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=30); took = time.monotonic() - t0
+            self.assertNotEqual(p.returncode, 0); self.assertIn("no whole answer in 1 s", p.stderr)
+            self.assertLess(took, 2.5, "the program waited for the thread of its late request: the headers take 3.1 s")
+        finally: srv.stop()
+
     def test_the_rate_does_not_follow_the_clock_of_the_computer(self):   # a clock put back an hour makes no wait of an hour
         n, real_time, real_whole = [0], pauses.time, pauses.whole
         def jumped(): n[0] += 1; return time.time() - (3600 if n[0] > 2 else 0)

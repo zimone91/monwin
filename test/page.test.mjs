@@ -976,3 +976,15 @@ test('r5 2.9 the clock of this computer set 610 s back after a reading with a ve
     p.jump(-610); p.tick(); assert.doesNotMatch(p.$('facts').textContent, /Runs 0\.17\.1/, p.$('facts').textContent);
   } finally { back(); p.rpc.stop(); }
 });
+
+test('r5 2.6 a pause left out of PAUSES only because it has begun: the command line says why, with every printed pause of 657 rounds or more', async () => {
+  // the lead's mutant q16: the old condition, a printed pause of fewer than 657 rounds, says nothing here. 4 s a round, the newest block
+  // in round 131567533, where 131567533-131568639 begins; with pauses of 45 minutes or longer, every printed one has 675 rounds or more
+  const rpc = await fakeRpc({ ...PLAIN, tip: 131406543, round_seconds: 4 });
+  try {
+    const said = cli(rpc, ['109', 'mainnet', '2700']);
+    assert.match(said.out, /  131567533-131568639\n/, said.out); assert.ok(!pairs(said.out).includes('131567533-131568639'), said.out);
+    for (const m of said.out.matchAll(/  (\d+)-(\d+)\n/g)) assert.ok(m[2] - m[1] >= 657, `${m[1]}-${m[2]} is printed with fewer than 657 rounds`);
+    assert.match(said.out, /PAUSES holds only pauses of 657 rounds or more whose first round is still ahead/, said.out);
+  } finally { rpc.stop(); }
+});

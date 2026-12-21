@@ -23,7 +23,8 @@ it names as the author), fail_authors (an HTTP status for every request that ask
 server is not given to the programs.
 
 GET /offsets?o= sets the offsets anew: the chain then gives other rounds for blocks read before, as a server that changes its mind would.
-GET /truth?id=&a=&b= on any port gives the own rounds in [a, b) of the true chain, GET /round?b= the true round of block b, GET /time the
+GET /truth?id=&a=&b= on any port gives the own rounds in [a, b) of the true chain, GET /either?id=&a=&b= those that are own by the set of
+this epoch or by that of the next one, either of them, GET /round?b= the true round of block b, GET /time the
 time written in the newest block of the true chain, GET /hits how many requests a server got, how many batches it refused, the blocks its
 reads of the epoch, the lists and the stakes asked for, and times: [[seconds, calls, User-Agent]] for every request."""
 import bisect, functools, http.server, json, os, re, sys, threading, time, urllib.parse
@@ -168,6 +169,7 @@ def handler(srv):
             if u.path == "/round": return self.reply({"round": round_of(int(q["b"][0]))})
             if u.path == "/time": return self.reply({"time": time_of(TIP)})
             i, a, b = int(q["id"][0]), int(q["a"][0]), int(q["b"][0])
+            if u.path == "/either": return self.reply({"own": [r for r in range(a, b) if i in (NOW.leader(r), NEXT.leader(r))]})
             self.reply({"own": [r for r in range(a, b) if true_leader(r) == i], "start": START, "border_round": round_of(BORDER)})
     return H
 

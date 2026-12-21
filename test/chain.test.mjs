@@ -23,13 +23,17 @@ async function js(rpc, id, { rate = 1000, twice = false, fixed = false } = {}) {
 // fixed: the servers in the order of the scenario, the first two as the pair, so that a test knows which ones are asked
 const run = async (rpc, id, fixed = false) => { const [a, b] = await Promise.all([js(rpc, id, { fixed }), python({ net: 'mainnet', id, rpc: rpc.urls, by: rpc.by, fixed })]); return { js: a, py: b }; };
 
-/** No pause may hold a round in which the validator truly leads; a pause begins and ends with such a round, or with a round in doubt about the start of the next epoch. */
+/**
+ * No pause may hold a round in which the validator truly leads; a pause begins and ends with such a round, or with a round in doubt about
+ * the start of the next epoch that is the validator's by one of the two sets at least (C26-36 of the fifth review).
+ */
 async function truthful(rpc, id, r, who) {
   assert.ok(!r.hang, `${who}: the search did not end`); assert.ok(!r.error, `${who}: ${r.error}`); assert.equal(r.inSet, true, `${who}: not in the set`);
   assert.equal(r.round, await rpc.round(r.head), `${who}: the round of block ${r.head}`);
   assert.ok(r.pauses.length > 0, `${who}: no pauses at all`);
   const lo = Math.min(...r.pauses.map((p) => p.from)), hi = Math.max(...r.pauses.map((p) => p.to)) + 1, own = await rpc.truth(id, lo, hi), mine = new Set(own);
-  const doubt = (x) => r.starts && x >= r.starts[0] && x < r.starts.at(-1);
+  const [d0, d1] = r.starts ? [Math.max(lo, r.starts[0]), Math.min(hi, r.starts.at(-1))] : [0, 0];   // the rounds in doubt that the pauses reach
+  const either = new Set(d0 < d1 ? await rpc.either(id, d0, d1) : []), doubt = (x) => x >= d0 && x < d1 && either.has(x);
   assert.deepEqual(r.pauses.filter((p) => own.some((x) => x > p.from && x < p.to)).map((p) => `${p.from}-${p.to}`), [], `${who}: pauses with an own round inside`);
   assert.deepEqual(r.pauses.filter((p) => !(mine.has(p.from) || doubt(p.from)) || !(mine.has(p.to) || doubt(p.to))).map((p) => `${p.from}-${p.to}`), [], `${who}: pauses that do not begin and end with an own round`);
 }
@@ -629,3 +633,19 @@ test('r5 2.8 a new reading of the watch that waits before it reads the blocks ag
       assert.equal(await Promise.race([q.then(() => 'answered', (e) => e.name), new Promise((ok) => setTimeout(() => ok('still waiting'), 3000))]), 'AbortError');
     } finally { setWait(null); globalThis.fetch = real; }
   }));
+
+// ---- 2.10 of the fifth review (Codex, 21 December): code that does not change, held by tests with mutants instead of a red run
+test('r5 2.10 an answer whose Content-Length is over 4 MB: its body is not read, and each such request is called off', async () => {
+  // a fetch of its own, so that no server and no race of seconds is in it (the third remainder of the fourth review)
+  const { Chain, NETWORKS } = await import('../chain.js'), real = globalThis.fetch, before = { ...NETWORKS.mainnet }, signals = []; let pulled = 0;
+  Object.assign(NETWORKS.mainnet, { rpc: ['http://127.0.0.1:9/a', 'http://127.0.0.1:9/b'], by: ['A', 'B'], rate: 1000 });
+  globalThis.fetch = async (url, o) => {
+    signals.push(o?.signal);
+    return new Response(new ReadableStream({ pull(c) { pulled++; c.enqueue(new Uint8Array(1000)); } }, { highWaterMark: 0 }), { headers: { 'content-length': '5000000' } });
+  };
+  try {
+    await assert.rejects(new Chain('mainnet').height(), /gives an answer of more than 4000000 bytes/);
+    for (let i = 0; i < 60 && signals.length < 4; i++) await new Promise((ok) => setTimeout(ok, 50));   // the other server's second try too
+    assert.equal(pulled, 0, 'the body was read'); assert.ok(signals.length >= 4 && signals.every((x) => x?.aborted), `${signals.filter((x) => !x?.aborted).length} requests left open`);
+  } finally { globalThis.fetch = real; Object.assign(NETWORKS.mainnet, before); }
+});

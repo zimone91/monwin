@@ -168,6 +168,17 @@ class List(unittest.TestCase):
             self.assertLess(time.monotonic() - t0, 2, "the headers held the run, and the lock")
         finally: srv.stop()
 
+    # ---- the fifth review (Codex, 21 December): 2.10, the thread of a read whose time is up stops at its next part
+    def test_a_late_read_ends_soon(self):
+        from slowserver import SlowBody
+        srv = SlowBody(); before = set(threading.enumerate())
+        try:
+            with self.assertRaisesRegex(TimeoutError, "no whole answer in 1 s"): v.fetch(srv.url, 1)
+            t0 = time.monotonic()
+            while [t for t in set(threading.enumerate()) - before if t.is_alive()] and time.monotonic() - t0 < 5: time.sleep(0.05)
+            self.assertEqual([t.name for t in set(threading.enumerate()) - before if t.is_alive()], [], "the read lives on")
+        finally: srv.stop()
+
     def test_a_long_name_is_none_before_any_search(self):
         t0 = time.monotonic(); self.assertEqual(v.clean("N" * 8000), ""); self.assertLess(time.monotonic() - t0, 0.05)
         self.assertEqual(v.clean("N" * 200), "N" * 39 + "…")
