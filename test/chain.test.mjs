@@ -322,6 +322,32 @@ test('the share of a validator that is only in the next set is said to be of the
   }
 }
 
+// ---- 2.3 of the fifth review (Codex, 21 December): what a server gave is compared before any of it is lost, before a field that
+// cannot be read or a request that failed makes that server short. Servers A (the one with the faults), B and C (the reserve), in both
+// orders of A and B; each program alone.
+{
+  const H = PLAIN.tip - 30, R = (b) => b + PLAIN.offsets[0][1];
+  const cases = [
+    ['a wrong round of H−2 and a time of H that cannot be right', { bad_slots: { [H - 2]: R(H - 1) }, bad_times: { [H]: 3000000000 } }],
+    ['a wrong round of H−2, no round of H−1 and a time of H that cannot be right', { bad_slots: { [H - 2]: R(H - 1), [H - 1]: null }, bad_times: { [H]: 3000000000 } }],
+    ['a wrong round of H−2 and HTTP 502 for every request of authors', { bad_slots: { [H - 2]: R(H - 1) }, fail_authors: 502 }],
+    ['another author of H−2 with the same time and round, and no round of H−1', { bad_authors: { [H - 2]: 99999 }, bad_slots: { [H - 1]: null } }],
+  ];
+  for (const [what, fault] of cases) for (const first of [true, false]) {
+    test(`r5 2.3 ${what}, the server with it ${first ? 'first' : 'second'}: both programs refuse, and no reserve is asked`, async () => {
+      const A = { by: MF, ...fault }, B = { by: GS }, C = { by: MF };
+      for (const who of ['JS', 'Python']) {
+        const rpc = await fakeRpc({ ...PLAIN, servers: first ? [A, B, C] : [B, A, C] });
+        try {
+          const r = who === 'JS' ? await js(rpc, 109, { fixed: true }) : await python({ net: 'mainnet', id: 109, rpc: rpc.urls, by: rpc.by, fixed: true });
+          assert.match(r.error ?? '', /disagree/, `${who}: ${JSON.stringify(r).slice(0, 300)}`);
+          assert.equal(await rpc.hits(2), 0, `${who}: the reserve was asked`);
+        } finally { rpc.stop(); }
+      }
+    });
+  }
+}
+
 // ---- 2.1 of the fifth review (Codex, 21 December): the round of the newest block comes from both servers and from no estimate, and a
 // server whose newest block is behind the other's by more than SKEW seconds gives its place. 2000 rounds without a block right after H:
 // counted from H, the pause 131567533-131568639 still looks ahead, but it ended 351 rounds before the newest block.
@@ -348,6 +374,18 @@ test('the share of a validator that is only in the next set is said to be of the
     scene({ ...PLAIN, servers: [{ by: MF, lag: 1 }, { by: GS, bad_times: { [PLAIN.tip]: -100 } }] }, async (rpc) =>
       refuse(rpc, 109, await run(rpc, 109, true), /disagree about the times of their newest blocks/)));
 }
+
+// 2.10 of the fifth review: the newest block is read with its time now, so a chain whose times are all from before 2017 is refused there;
+// blocks() keeps its own check, for a block of the window alone. Both servers give the same wrong time, so nothing differs.
+test('r5 2.10 blocks() itself refuses a time from before 2017 that both servers give for a block of the window, in both programs', async () => {
+  const { Chain, NETWORKS } = await import('../chain.js'), H = PLAIN.tip - 30, bad = { bad_times: { [H - 3]: -300000000 } };
+  const rpc = await fakeRpc({ ...PLAIN, servers: [{ by: MF, ...bad }, { by: GS, ...bad }] });
+  try {
+    rpc.use(NETWORKS); await assert.rejects(new Chain('mainnet').blocks(H - 9, H, { full: true }), /time of block \d+ that cannot be right/);
+    const py = await python({ net: 'mainnet', blocks: [H - 9, H], full: true, rpc: rpc.urls, by: rpc.by });
+    assert.match(py.error ?? JSON.stringify(py).slice(0, 200), /time of block \d+ that cannot be right/);
+  } finally { rpc.stop(); }
+});
 
 // ---- 1.2 of the fourth review: a start of the next epoch before the round after the newest one, with every author right. 5001 rounds
 // without a block right after the last block of the epoch: by the chain the next epoch has begun, but the epoch still says it has not.
@@ -496,3 +534,19 @@ test('r5 2.1 a server 40 blocks behind the other, 12 s by the times of the two b
 test('r5 2.1 the two servers give two rounds for the same newest block: both programs say that they disagree, not that there is no round', () =>
   scene({ ...PLAIN, servers: [{ by: MF, bad_slots: { [PLAIN.tip]: PLAIN.tip + 160991 } }, { by: GS }] }, async (rpc) =>
     refuse(rpc, 109, await run(rpc, 109, true), /^Two public RPC servers, .* disagree about /)));
+
+// ---- 2.3 of the fifth review, the requests of one side (the lead's mutants, 21 December): a request of headers that fails takes nothing
+// away from the request of authors after it, so another author of H−2 is still compared
+for (const first of [true, false]) {
+  test(`r5 2.3 another author of H−2 and HTTP 502 for every request of headers, the server with it ${first ? 'first' : 'second'}: both programs refuse, and no reserve is asked`, async () => {
+    const H = PLAIN.tip - 30, A = { by: MF, bad_authors: { [H - 2]: 99999 }, fail_headers: 502 }, B = { by: GS }, C = { by: MF };
+    for (const who of ['JS', 'Python']) {
+      const rpc = await fakeRpc({ ...PLAIN, servers: first ? [A, B, C] : [B, A, C] });
+      try {
+        const r = who === 'JS' ? await js(rpc, 109, { fixed: true }) : await python({ net: 'mainnet', id: 109, rpc: rpc.urls, by: rpc.by, fixed: true });
+        assert.match(r.error ?? '', /disagree/, `${who}: ${JSON.stringify(r).slice(0, 300)}`);
+        assert.equal(await rpc.hits(2), 0, `${who}: the reserve was asked`);
+      } finally { rpc.stop(); }
+    }
+  });
+}

@@ -2,6 +2,7 @@
 
   python3 -I test/find.py '{"net": "mainnet", "id": 109, "rpc": [...], "by": [...]}'     find_pauses against the pretend RPC
   python3 -I test/find.py '{"net": "mainnet", "cli": ["109"], "rpc": [...], "by": [...]}'   the command line: what it prints, and its exit
+  python3 -I test/find.py '{"net": "mainnet", "blocks": [a, b], "full": true, "rpc": [...], "by": [...]}'   Chain.blocks(a, b) alone
   "rate" and "timeout" in the question set the calls a second (1000 if not given) and the seconds for a whole answer; "fixed" keeps the
   servers in the order given."""
 import json, os, sys
@@ -11,6 +12,10 @@ q = json.loads(sys.argv[1])
 pauses.NETWORKS[q["net"]].update(rpc=q["rpc"], by=q["by"], rate=q.get("rate", 1000))
 pauses.TIMEOUT = q.get("timeout", getattr(pauses, "TIMEOUT", 15))
 if q.get("fixed"): pauses.random.shuffle = lambda x: None           # the servers in the order given
+if "blocks" in q:
+    try: print(json.dumps({"rows": pauses.Chain(q["net"]).blocks(*q["blocks"], full=q.get("full", False))}))
+    except pauses.Refused as e: print(json.dumps({"error": str(e)}))
+    sys.exit()
 if "cli" in q:
     import contextlib, io
     out, code = io.StringIO(), 0

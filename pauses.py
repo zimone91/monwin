@@ -24,7 +24,7 @@ EPOCH_BLOCKS, START_DELAY = 50000, 5000              # blocks in an epoch; round
 LOOK = 10                                            # blocks whose authors are read together
 BEHIND, LAG = 30, 60                                 # blocks between the newest one and the one that is read; a server further behind is not used
 BATCH, PAGES = 10, 10                                # calls in one request (two of the public servers take no more); pages of the list of validators
-BROKEN = -1                                          # a round that a server gives but that cannot be read: it differs from any
+BAD = object()                                       # a field that a server gives but that cannot be read: it differs from any that can
 BACK = (1000, 400, 150)                              # blocks back for the length of a round: most servers give rounds only for the newest ~1000 blocks
 TIMES = (1_500_000_000, 4_100_000_000)               # seconds: the time of a block is from 2017 to 2100, else it is no date
 SKEW = 5                                             # seconds that the newest block of one server may be behind that of the other (see chain.js)
@@ -195,12 +195,11 @@ class Chain:
                 else:
                     with self.lock:
                         if self.pair[i] is s: self.drop(i, str(e))
-    def both(self, calls, read, what, join=lambda a, b: a if a == b else None):
-        """the same calls on both servers; join() puts the two answers together or says that they differ"""
+    def both(self, calls, read, what):
+        """the same calls on both servers: one answer, the same from both, or Refused that says that they differ"""
         with ThreadPoolExecutor(2) as ex: a, b = ex.map(lambda i: self.one(i, calls, read), (0, 1))
-        out = join(a, b)
-        if out is None: raise self.differ(what)
-        return out
+        if a != b: raise self.differ(what)
+        return a
     def differ(self, what):
         return Refused("Two public RPC servers, %s and %s, disagree about %s. MONwin gives no pauses from such answers. Try again in a few minutes."
                        % (self.pair[0] and self.pair[0].host, self.pair[1] and self.pair[1].host, what))
@@ -259,46 +258,78 @@ class Chain:
         return Schedule(rows)
     def blocks(self, a, b, full=False):
         """blocks a..b: [(block, time, slot, author)]; slot is the round (slotNumber) when both servers give it, else None: one server alone is not
-        believed. Whatever both servers give is compared first, times, authors and rounds, and anything that differs is refused, a round that
-        cannot be read too. full: every block needs its round. A server that only leaves rounds out gets a second try, then gives its place
-        to a server from the pool, of another provider than the one that stays if there is one, and both read the same blocks again."""
+        believed. As blocks() in chain.js: whatever comes from a server is kept field by field, request by request, and everything that both
+        servers gave is compared before anything is asked again or a server is replaced: a value that
+        differs is refused, and so is a field that cannot be read against one that can, or against a missing round. Only then does a server
+        that came back short (an answer that did not come, a field that cannot be read, or no round where full needs every round) get a second
+        try; at the second miss it gives its place to a server from the pool, of another provider than the one that stays if there is one.
+        Both read the same blocks again."""
         bs = list(range(a, b + 1))
-        calls = [("eth_getBlockByNumber", [hex(x), False]) for x in bs] + [self.read(GET["proposer"], x) for x in bs]
-        def read(out):
-            rows = []
-            for i, x in enumerate(bs):
-                h, w = out[i], words_of(out[len(bs) + i], "an author")
-                if not isinstance(h, dict) or num(h.get("number"), "a block number") != x: raise ValueError("gives another block for block %d" % x)
-                if len(w) != 1 or not 1 <= w[0] < 1 << 32: raise ValueError("gives an author of block %d that cannot be read" % x)
-                t = num(h.get("timestamp"), "a time")
-                if not TIMES[0] <= t <= TIMES[1]: raise ValueError("gives a time of block %d that cannot be right" % x)
-                slot = None
-                if h.get("slotNumber") is not None:
-                    try: slot = num(h["slotNumber"], "a round")
-                    except ValueError: slot = BROKEN
-                rows.append((x, t, slot, w[0]))
-            return rows
-        def join(p, q):
-            if any(x[1] != y[1] or x[3] != y[3] or BROKEN in (x[2], y[2]) or (x[2] is not None and y[2] is not None and x[2] != y[2]) for x, y in zip(p, q)): return None
-            return [(x[0], x[1], None if y[2] is None else x[2], x[3]) for x, y in zip(p, q)]
-        gaps = {}                                                    # how often a server left a round of these blocks out
+        parts = [([("eth_getBlockByNumber", [hex(x), False]) for x in bs], header), ([self.read(GET["proposer"], x) for x in bs], author)]
+        misses = {}                                                  # how often a server, itself and not its place, came back short
         while True:
-            with ThreadPoolExecutor(2) as ex: p, q = ex.map(lambda i: self.one(i, calls, read), (0, 1))
-            out = join(p, q)
-            if out is None: raise self.differ("blocks %d-%d" % (a, b))
-            holes = [next((x for x in side if x[2] is None), None) for side in (p, q)] if full else [None, None]
-            if holes == [None, None]:
+            with ThreadPoolExecutor(2) as ex: (s0, p, w0), (s1, q, w1) = list(ex.map(lambda i: self.side(i, bs, parts), (0, 1)))
+            if any(differs(x, y) for x, y in zip(p, q)): raise self.differ("blocks %d-%d" % (a, b))
+            short = [short_of(p, w0, full), short_of(q, w1, full)]
+            if not short[0] and not short[1]:
+                out = [(x["b"], x["t"], None if y["slot"] is None else x["slot"], x["author"]) for x, y in zip(p, q)]
                 if any(out[i][1] < out[i - 1][1] for i in range(1, len(out))): raise Refused("The times of blocks %d-%d from the RPC go back. MONwin gives no pauses from it." % (a, b))
                 return out
             again = False
-            for i in (0, 1):
-                if holes[i] is None: continue
-                s = self.pair[i]; gaps[s] = gaps.get(s, 0) + 1
-                if gaps[s] < 2: again = True
+            for i, s in ((0, s0), (1, s1)):
+                if not short[i]: continue
+                misses[s] = misses.get(s, 0) + 1
+                if misses[s] < 2: again = True
                 else:
                     with self.lock:
-                        if self.pair[i] is s: self.drop(i, "gives no round (slotNumber) for block %d" % holes[i][0])
+                        if self.pair[i] is s: self.drop(i, short[i])
             if again: time.sleep(1)
+    def side(self, i, bs, parts):
+        """what the server in place i gives about blocks bs, as side() in chain.js: (server, rows, why). The calls go in requests of BATCH as
+        before, the headers first: a request that fails takes nothing away from one that came. A row keeps what came for its block, BAD for a
+        field that cannot be read, and no field when its request failed; nothing is raised before blocks() has compared both sides."""
+        s = self.pair[i]
+        if s is None: raise Refused("The public RPC does not answer: %s. Try again in a few minutes." % self.why)
+        calls = [c for cs, _ in parts for c in cs]; puts = [(put, k) for cs, put in parts for k in range(len(cs))]
+        rows, why, n = [{"b": x} for x in bs], "", min(BATCH, s.rate)
+        for k in range(0, len(calls), n):
+            try: out = s.post(calls[k:k + n])
+            except Exception as e: why = why or str(e); continue
+            for j, x in enumerate(out):
+                put, at = puts[k + j]; f = put(x, bs[at]); w = f.pop("why"); row = rows[at]; row.update(f); row["why"] = row.get("why") or w
+        return s, rows, why
+
+def field(f):
+    """a field of an answer, or BAD when it cannot be read"""
+    try: return f()
+    except (ValueError, TypeError, KeyError, AttributeError): return BAD
+
+def header(h, b):
+    """the header of block b, field by field: a header about another block cannot be read at all, a time from before 2017 or after 2100 neither"""
+    if not isinstance(h, dict) or field(lambda: num(h.get("number"), "a block number")) != b: return {"t": BAD, "slot": BAD, "why": "gives another block for block %d" % b}
+    t = field(lambda: num(h.get("timestamp"), "a time")); slot = None if h.get("slotNumber") is None else field(lambda: num(h["slotNumber"], "a round"))
+    if t is not BAD and not TIMES[0] <= t <= TIMES[1]: t = BAD
+    return {"t": t, "slot": slot, "why": "gives a time of block %d that cannot be right" % b if t is BAD else "gives a round of block %d that cannot be read" % b if slot is BAD else ""}
+
+def author(x, b):
+    """the author of block b, from the staking precompile: an ID from 1 to 2^32 - 1, or BAD"""
+    w = field(lambda: words_of(x, "an author"))
+    if w is BAD or len(w) != 1 or not 1 <= w[0] < 1 << 32: return {"author": BAD, "why": "gives an author of block %d that cannot be read" % b}
+    return {"author": w[0], "why": ""}
+
+def differs(x, y):
+    """whether two answers about one block differ in what both gave, as differs() in chain.js; two fields that cannot be read do not differ"""
+    for k in ("t", "author", "slot"):
+        if k not in x or k not in y: continue                    # a request of one side failed: nothing to compare
+        u, v = x[k], y[k]
+        if (u is BAD) != (v is BAD): return True                 # one cannot be read, the other can, or is a missing round
+        if u is not BAD and u is not None and v is not None and u != v: return True
+    return False
+
+def short_of(rows, why, full):
+    """why a side came back short, or "" when it gave everything: every field, and with full a round for every block"""
+    bad = next((x["why"] for x in rows if x.get("why")), ""); gap = next((x["b"] for x in rows if x.get("slot", 0) is None), None) if full else None
+    return why or bad or ("gives no round (slotNumber) for block %d" % gap if gap is not None else "")
 
 def check(blocks, fits):
     """refuses unless every block has its round, the rounds grow, and the author of each block leads its round by fits(round, author)"""

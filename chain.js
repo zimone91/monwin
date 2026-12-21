@@ -22,7 +22,7 @@ const EPOCH_BLOCKS = 50000, START_DELAY = 5000;   // blocks in an epoch; rounds 
 const LOOK = 10;                                  // blocks whose authors are read together
 const BEHIND = 30, LAG = 60;                      // blocks between the newest one and the one that is read; a server further behind is not used
 const BATCH = 10, PAGES = 10;                     // calls in one request (two of the public servers take no more); pages of the list of validators
-const BROKEN = -1;                                // a round that a server gives but that cannot be read: it differs from any
+const BAD = Symbol('BAD');                        // a field that a server gives but that cannot be read: it differs from any that can
 const BACK = [1000, 400, 150];                    // blocks back for the length of a round: most servers give rounds only for the newest ~1000 blocks
 const TIMES = [1.5e9, 4.1e9];                     // seconds: the time of a block is from 2017 to 2100, else it is no date
 // seconds: the newest block of a server may be this old, or this far ahead, by the clock of this computer. On 20 December the five public
@@ -167,11 +167,11 @@ export class Chain {
       catch (e) { this.stopped(); if (++s.misses < 2) await wait(1000); else if (this.pair[i] === s) this.drop(i, e.message); }
     }
   }
-  /** the same calls on both servers; join() puts the two answers together or says that they differ */
-  async both(calls, read, what, join = (a, b) => (same(a, b) ? a : null)) {
-    const [a, b] = await Promise.all([this.one(0, calls, read), this.one(1, calls, read)]), out = join(a, b);
-    if (out === null) throw this.differ(what);
-    return out;
+  /** the same calls on both servers: one answer, the same from both, or an error that says that they differ */
+  async both(calls, read, what) {
+    const [a, b] = await Promise.all([this.one(0, calls, read), this.one(1, calls, read)]);
+    if (!same(a, b)) throw this.differ(what);
+    return a;
   }
   differ(what) { return new Error(`Two public RPC servers, ${this.pair[0]?.host} and ${this.pair[1]?.host}, disagree about ${what}. MONwin gives no pauses from such answers. Try again in a few minutes.`); }
   read(data, block) { return ['eth_call', [{ to: STAKING, data }, hexOf(block)]]; }
@@ -249,40 +249,85 @@ export class Chain {
   }
   /**
    * blocks from..to: { b, t, slot, author }; slot is the round (slotNumber) when both servers give it, else null: one server alone is not
-   * believed. Whatever both servers give is compared first, times, authors and rounds, and anything that differs is refused, a round
-   * that cannot be read too. full: every block needs its round. A server that only leaves rounds out gets a second try, then gives its
-   * place to a server from the pool, of another provider than the one that stays if there is one, and both read the same blocks again.
+   * believed. Whatever comes from a server is kept field by field, request by request (see side). Everything that both servers gave is
+   * compared first, before anything is asked again or a server is replaced: a value that
+   * differs is refused, and so is a field that cannot be read against one that can, or against a missing round. Only then does a server
+   * that came back short (an answer that did not come, a field that cannot be read, or no round where full needs every round) get a
+   * second try; at the second miss it gives its place to a server from the pool, of another provider than the one that stays if there
+   * is one. Both read the same blocks again.
    */
   async blocks(from, to, { full = false } = {}) {
     const bs = []; for (let b = from; b <= to; b++) bs.push(b);
-    const calls = [...bs.map((b) => ['eth_getBlockByNumber', [hexOf(b), false]]), ...bs.map((b) => this.read(GET.proposer, b))];
-    const read = (out) => bs.map((b, i) => {
-      const h = out[i], w = wordsOf(out[bs.length + i], 'an author');
-      if (!h || typeof h !== 'object' || num(h.number, 'a block number') !== b) throw new Error(`gives another block for block ${b}`);
-      if (w.length !== 1 || w[0] < 1n || w[0] >= 1n << 32n) throw new Error(`gives an author of block ${b} that cannot be read`);
-      const t = num(h.timestamp, 'a time'); if (t < TIMES[0] || t > TIMES[1]) throw new Error(`gives a time of block ${b} that cannot be right`);
-      let slot = null; if (h.slotNumber != null) { try { slot = num(h.slotNumber, 'a round'); } catch { slot = BROKEN; } }
-      return { b, t, slot, author: Number(w[0]) };
-    });
-    const join = (a, c) => (a.every((x, i) => x.t === c[i].t && x.author === c[i].author && x.slot !== BROKEN && c[i].slot !== BROKEN && (x.slot === null || c[i].slot === null || x.slot === c[i].slot))
-      ? a.map((x, i) => ({ ...x, slot: c[i].slot === null ? null : x.slot })) : null);
-    for (const gaps = new Map(); ;) {                                  // gaps: how often a server left a round of these blocks out
-      const [a, c] = await Promise.all([this.one(0, calls, read), this.one(1, calls, read)]), out = join(a, c);
-      if (out === null) throw this.differ(`blocks ${from}-${to}`);
-      const holes = full ? [a, c].map((side) => side.find((x) => x.slot === null)) : [];
-      if (!holes[0] && !holes[1]) {
+    const parts = [[bs.map((b) => ['eth_getBlockByNumber', [hexOf(b), false]]), header], [bs.map((b) => this.read(GET.proposer, b)), author]];
+    for (const misses = new Map(); ;) {                               // misses: how often a server, itself and not its place, came back short
+      this.stopped();
+      const [p, q] = await Promise.all([this.side(0, bs, parts), this.side(1, bs, parts)]);
+      if (p.rows.some((x, k) => differs(x, q.rows[k]))) throw this.differ(`blocks ${from}-${to}`);
+      const short = [p, q].map((side) => shortOf(side, full));
+      if (!short[0] && !short[1]) {
+        const out = p.rows.map((x, k) => ({ b: x.b, t: x.t, slot: q.rows[k].slot === null ? null : x.slot, author: x.author }));
         for (let i = 1; i < out.length; i++) if (out[i].t < out[i - 1].t) throw new Error(`The times of blocks ${from}-${to} from the RPC go back. MONwin gives no pauses from it.`);
         return out;
       }
       let again = false;
-      for (const i of [0, 1]) {
-        if (!holes[i]) continue;
-        const s = this.pair[i], n = (gaps.get(s) ?? 0) + 1; gaps.set(s, n);
-        if (n < 2) again = true; else this.drop(i, `gives no round (slotNumber) for block ${holes[i].b}`);
+      for (const [i, { s }] of [p, q].entries()) {
+        if (!short[i]) continue;
+        const n = (misses.get(s) ?? 0) + 1; misses.set(s, n);
+        if (n < 2) again = true; else if (this.pair[i] === s) this.drop(i, short[i]);
       }
       this.stopped(); if (again) await wait(1000);
     }
   }
+  /**
+   * What the server in place i gives about blocks bs: { s, rows, why }. The calls go in requests of BATCH as before, the headers first: a
+   * request that fails takes nothing away from one that came. A row keeps what came for its block: a value, BAD for a field that cannot
+   * be read (with why), slot null for a header without a round, or no field when its request failed (why of the side says what failed).
+   * Nothing is thrown before blocks() has compared the two sides, unless the reading is over.
+   */
+  async side(i, bs, parts) {
+    const s = this.pair[i]; if (!s) throw new Error(`The public RPC does not answer: ${this.why}. Try again in a few minutes.`);
+    const calls = parts.flatMap(([c]) => c), puts = parts.flatMap(([c, put]) => c.map((_, k) => [put, k]));
+    const rows = bs.map((b) => ({ b })), n = Math.min(BATCH, s.rate); let why = '';
+    for (let k = 0; k < calls.length; k += n) {
+      let out; try { out = await s.post(calls.slice(k, k + n), this.limit.signal); } catch (e) { this.stopped(); why ||= e.message; continue; }
+      out.forEach((x, j) => { const [put, at] = puts[k + j], { why: w, ...f } = put(x, bs[at]), row = rows[at]; Object.assign(row, f); row.why ||= w; });
+    }
+    return { s, rows, why };
+  }
+}
+
+/** a field of an answer, or BAD when it cannot be read */
+const field = (f) => { try { return f(); } catch { return BAD; } };
+/** the header of block b, field by field: a header about another block cannot be read at all, a time from before 2017 or after 2100 neither */
+function header(h, b) {
+  if (!h || typeof h !== 'object' || field(() => num(h.number, 'a block number')) !== b) return { t: BAD, slot: BAD, why: `gives another block for block ${b}` };
+  const t = field(() => num(h.timestamp, 'a time')), slot = h.slotNumber == null ? null : field(() => num(h.slotNumber, 'a round'));
+  const time = t === BAD || t < TIMES[0] || t > TIMES[1] ? BAD : t;
+  return { t: time, slot, why: time === BAD ? `gives a time of block ${b} that cannot be right` : slot === BAD ? `gives a round of block ${b} that cannot be read` : '' };
+}
+/** the author of block b, from the staking precompile: an ID from 1 to 2^32 - 1, or BAD */
+function author(x, b) {
+  const w = field(() => wordsOf(x, 'an author'));
+  return w === BAD || w.length !== 1 || w[0] < 1n || w[0] >= 1n << 32n ? { author: BAD, why: `gives an author of block ${b} that cannot be read` } : { author: Number(w[0]), why: '' };
+}
+/**
+ * whether two answers about one block differ in what both of them gave: a value against another, or a field that cannot be read against
+ * one that can (a round that cannot be read also against a missing one). Two fields that cannot be read do not differ: neither side gave
+ * anything, and both count as short.
+ */
+function differs(x, y) {
+  for (const k of ['t', 'author', 'slot']) {
+    if (!(k in x) || !(k in y)) continue;                             // a request of one side failed: nothing to compare
+    const a = x[k], c = y[k];
+    if ((a === BAD) !== (c === BAD)) return true;                     // one cannot be read, the other can, or is a missing round
+    if (a !== BAD && a !== null && c !== null && a !== c) return true;
+  }
+  return false;
+}
+/** why a side came back short, or '' when it gave everything: every field, and with full a round for every block */
+function shortOf({ rows, why }, full) {
+  const bad = rows.find((x) => x.why), gap = full && rows.find((x) => x.slot === null);
+  return why || bad?.why || (gap ? `gives no round (slotNumber) for block ${gap.b}` : '');
 }
 
 /** Throws unless every block has its round, the rounds grow, and the author of each block leads its round by fits(round, author). */

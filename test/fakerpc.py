@@ -17,7 +17,10 @@ the epoch it gives rounds from k rounds after the true ones on, each led by the 
 its time}), flaky_slots ({block: n}: no slotNumber in the first n answers about that block), slow (seconds before every answer),
 huge ({bytes, char, header, status}: every answer is that many bytes, the right results with a field filled up with char, "x" by
 default; header: with Content-Length; status: 200 by default; an answer that the client breaks off counts in cut of /hits), garble
-("digit" or "letter": its answer of Multicall has one hex digit more, or a last character that is no hex digit). Default: two good servers. A trap server is not given to the programs.
+("digit" or "letter": its answer of Multicall has one hex digit more, or a last character that is no hex digit), fail_headers (an HTTP
+status for every request that asks for the header of a block by its number), bad_authors ({block: id}
+it names as the author), fail_authors (an HTTP status for every request that asks for an author). Default: two good servers. A trap
+server is not given to the programs.
 
 GET /truth?id=&a=&b= on any port gives the own rounds in [a, b) of the true chain, GET /round?b= the true round of block b, GET /time the
 time written in the newest block of the true chain, GET /hits how many requests a server got, how many batches it refused, the blocks its
@@ -70,7 +73,7 @@ class Server:
                 if self.c.get("stuck_cursor"): return "0x" + word(0) + word(0) + word(96) + word(1) + word(ids[0] if ids else 1)
                 part = ids[start:start + PAGE]; done = start + PAGE >= len(ids)
                 return "0x" + word(1 if done else 0) + word(start + PAGE) + word(96) + word(len(part)) + "".join(word(x) for x in part)
-            if sel == "fbacb0be": return "0x" + word(STRANGER.get(b, true_leader(round_of(b))))
+            if sel == "fbacb0be": return "0x" + word(int(self.c.get("bad_authors", {}).get(str(b), STRANGER.get(b, true_leader(round_of(b))))))
         if to == "0xca11bde05977b3631167028862be2a173976ca11":
             ids = [int(x, 16) for x in re.findall(r"2b6d639a([0-9a-f]{64})", data)]
             cons, snap = {r[1]: r for r in self.rows("consensus", b)}, {r[1]: r for r in self.rows("snapshot", b)}
@@ -133,6 +136,10 @@ def handler(srv):
             if srv.c.get("dead"): return self.reply({"error": "down"}, 500)
             if srv.c.get("redirect"): return self.reply({}, 307, [("Location", TRAP)])
             if len(qs) > srv.c.get("batch_limit", 1000): srv.rejected += 1; return self.reply({"error": "batch too large"}, 413)
+            if srv.c.get("fail_authors") and any(str(q.get("params", [{}])[0].get("data", "")).lower().startswith("0xfbacb0be") for q in qs if q.get("method") == "eth_call"):
+                return self.reply({"error": "down"}, srv.c["fail_authors"])
+            if srv.c.get("fail_headers") and any(q.get("method") == "eth_getBlockByNumber" and q.get("params", ["latest"])[0] != "latest" for q in qs):
+                return self.reply({"error": "down"}, srv.c["fail_headers"])
             out = []
             for q in qs:
                 try: out.append({"jsonrpc": "2.0", "id": q["id"], "result": srv.answer(q)})
