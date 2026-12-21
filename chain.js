@@ -39,6 +39,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), clock = () => Date.
 let wait = sleep;
 /** A hidden tab holds timers back, up to a minute. While the page has to be on time it gives another way to wait here. */
 export const setWait = (f) => { wait = f ?? sleep; };
+/** waits ms, and stops at once, with the reason, when the signal of the question that waits is called off: also when the clock of wait() stands still */
+function pause(ms, signal) {
+  if (!signal) return wait(ms);
+  signal.throwIfAborted();
+  let off;
+  const called = new Promise((_, no) => { off = () => no(signal.reason); signal.addEventListener('abort', off, { once: true }); });
+  return Promise.race([wait(ms), called]).finally(() => signal.removeEventListener('abort', off));
+}
 
 /** a whole number from a hex string of the RPC, or an error that says what it was */
 function num(x, what) {
@@ -103,7 +111,7 @@ async function textOf(res) {
 class Server {
   constructor(url, by, rate) {
     if (!Number.isInteger(rate) || rate < 1) throw new Error(`The rate of ${url} has to be a whole number of calls a second, from 1.`);
-    this.url = url; this.by = by; this.host = new URL(url).host; this.rate = rate; this.misses = 0; if (!sent.has(url)) sent.set(url, { calls: [], posts: [] });
+    this.url = url; this.by = by; this.host = new URL(url).host; this.rate = rate; if (!sent.has(url)) sent.set(url, { calls: [], posts: [] });
   }
   async post(calls, signal) {
     for (const { calls: log, posts } = sent.get(this.url); ;) {      // counted when they are sent, over all readings at once
@@ -111,7 +119,7 @@ class Server {
       const now = performance.now(); for (const l of [log, posts]) while (l.length && l[0] <= now - WINDOW) l.shift();
       if (log.length + calls.length <= this.rate && posts.length < POSTS) { for (let i = 0; i < calls.length; i++) log.push(now); posts.push(now); break; }
       const free = Math.max(log.length + calls.length > this.rate ? log[log.length + calls.length - this.rate - 1] : -Infinity, posts.length >= POSTS ? posts[posts.length - POSTS] : -Infinity);
-      await wait(free + WINDOW + 1 - now);
+      await pause(free + WINDOW + 1 - now, signal);
     }
     let res, out;
     const body = JSON.stringify(calls.map(([method, params], id) => ({ jsonrpc: '2.0', id, method, params })));
@@ -145,6 +153,7 @@ export class Chain {
     this.net = net; this.network = network; this.why = '';
     this.pool = net.rpc.map((url, i) => new Server(url, net.by?.[i] ?? url, net.rate ?? 15));
     for (let i = this.pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [this.pool[i], this.pool[j]] = [this.pool[j], this.pool[i]]; }  // none gets all the requests
+    this.out = new Set(); this.misses = new Map();                     // servers that failed, and misses of a server, in this reading
     this.pair = [this.pool[0], null]; this.pair[1] = this.pick(this.pair[0]);
     this.limit = {};                                                   // { signal, until } of the reading that runs now, see findPauses
   }
@@ -153,18 +162,25 @@ export class Chain {
     this.limit.signal?.throwIfAborted();
     if (this.limit.until && Date.now() > this.limit.until) throw new Error('The public RPC took too long to answer. Try again in a few minutes.');
   }
-  /** the same servers, pair and limits of each server, asked with the signal and time of one reading or one watch (see findPauses) */
-  view(limit = {}) { const v = Object.create(this); v.limit = limit; return v; }
-  /** a server that is not in use and has not failed, of another provider than `other` if there is one */
-  pick(other) { const free = this.pool.filter((s) => !s.out && !this.pair.includes(s)); return free.find((s) => s.by !== other?.by) ?? free[0] ?? null; }
-  drop(i, why) { const s = this.pair[i]; s.out = true; this.why = `${s.host} ${why}`; this.pair[i] = this.pick(this.pair[1 - i]); }
+  /**
+   * One question of the watch, with its own signal and time (see findPauses), on the same servers and their limits of calls a second. It
+   * begins with the pair as the reading left it and has its own misses, replacements and reason: a server that failed in one question is
+   * asked again in the next one, and the message of a question names what went wrong in it.
+   */
+  view(limit = {}) { const v = Object.create(this); v.limit = limit; v.pair = [...this.pair]; v.out = new Set(); v.misses = new Map(); v.why = ''; return v; }
+  /** a server that is not in use and has not failed in this question, of another provider than `other` if there is one */
+  pick(other) { const free = this.pool.filter((s) => !this.out.has(s) && !this.pair.includes(s)); return free.find((s) => s.by !== other?.by) ?? free[0] ?? null; }
+  drop(i, why) { const s = this.pair[i]; this.out.add(s); this.why = `${s.host} ${why}`; this.pair[i] = this.pick(this.pair[1 - i]); }
   /** the calls on the server in place i, its answer through read(); a server gets two tries */
   async one(i, calls, read = (x) => x) {
     for (;;) {
       this.stopped();
       const s = this.pair[i]; if (!s) throw new Error(`The public RPC does not answer: ${this.why}. Try again in a few minutes.`);
-      try { const out = read(await s.ask(calls, this.limit.signal)); s.misses = 0; return out; }
-      catch (e) { this.stopped(); if (++s.misses < 2) await wait(1000); else if (this.pair[i] === s) this.drop(i, e.message); }
+      try { const out = read(await s.ask(calls, this.limit.signal)); this.misses.delete(s); return out; }
+      catch (e) {
+        this.stopped(); const n = (this.misses.get(s) ?? 0) + 1; this.misses.set(s, n);
+        if (n < 2) await pause(1000, this.limit.signal); else if (this.pair[i] === s) this.drop(i, e.message);
+      }
     }
   }
   /** the same calls on both servers: one answer, the same from both, or an error that says that they differ */
@@ -276,7 +292,7 @@ export class Chain {
         const n = (misses.get(s) ?? 0) + 1; misses.set(s, n);
         if (n < 2) again = true; else if (this.pair[i] === s) this.drop(i, short[i]);
       }
-      this.stopped(); if (again) await wait(1000);
+      this.stopped(); if (again) await pause(1000, this.limit.signal);
     }
   }
   /**
@@ -374,7 +390,7 @@ export async function findPauses(network, id, say = () => {}, limit = {}) {
     ({ epoch, nextKnown } = await chain.epoch(H));
     if (H - LOOK + 1 >= (epoch - 1) * EPOCH_BLOCKS + START_DELAY - 1) break;      // from that block on, every block belongs to this epoch
     if (tries === 2) throw new Error(`Epoch ${epoch} has only just begun. Try again in a minute.`);
-    await wait(10000);
+    await pause(10000, limit.signal);
   }
   const border = epoch * EPOCH_BLOCKS - 1;                                   // the last block of this epoch
   if (nextKnown !== H >= border) throw new Error(`The epoch that the RPC gives does not fit block ${H}. MONwin gives no pauses from it.`);

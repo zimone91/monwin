@@ -887,3 +887,70 @@ test('r5 2.6 the clock of the computer set an hour back: the chain is still read
     assert.doesNotMatch(p.$('code').textContent, /PAUSES=/, p.$('code').textContent); assert.equal(p.$('copy').hidden, true);
   } finally { globalThis.fetch = real; p.rpc.stop(); }
 });
+
+// ---- 2.8 of the fifth review (Codex, 21 December): the order of a second of the page, a question called off, and the file of names
+test('r5 2.8 a hidden tab whose sound the browser stopped without a word: five minutes on, the pick goes before a new reading is decided on, and nothing is asked', async () => {
+  const p = await page(PLAIN), sound = audio(true), before = globalThis.AudioContext, real = globalThis.fetch; let asked = 0;
+  globalThis.AudioContext = sound.Context;
+  try {
+    await p.ask(109); pickRow(p, p.$('rows').querySelectorAll('tr').at(-1)); await flush(); assert.equal(picked(p), 1, 'the pick did not take');
+    globalThis.fetch = (url, o) => { asked++; return real(url, o); };
+    document.hidden = true; sound.last.state = 'suspended';          // and no event about it
+    p.jump(302); p.tick(); await settle();
+    assert.equal(picked(p), 0, 'the pick stayed'); assert.equal(asked, 0, `${asked} requests before the pick went`);
+    p.jump(302); p.tick(); await settle(); assert.equal(asked, 0, 'a hidden tab without a pick read the chain');
+  } finally { document.hidden = false; globalThis.fetch = real; globalThis.AudioContext = before; p.rpc.stop(); p.$('off').dispatch('click'); }
+});
+
+test('r5 2.8 Off while the watch has two requests for the newest blocks open: both are called off', async () => {
+  // 20 rounds before the last own round 131567533 of 109: the watch asks the chain at once
+  const T = 131406523, p = await page({ ...PLAIN, tip: T }), sound = audio(true), before = globalThis.AudioContext, h = hands();
+  globalThis.AudioContext = sound.Context;
+  try {
+    await p.ask(109); const latest = h.hold((calls) => calls.some((c) => c.method === 'eth_getBlockByNumber' && c.params?.[0] === 'latest'));
+    const tr = p.$('rows').querySelectorAll('tr').find((x) => Number(x.dataset.from) === 131567533); assert.ok(tr, 'no row 131567533');
+    pickRow(p, tr); await flush(); await until(() => latest.count >= 2, 'two requests for the newest blocks');
+    p.$('off').dispatch('click'); await until(() => latest.aborted >= 2, 'both requests called off');
+    assert.equal(picked(p), 0, 'the pick stayed');
+  } finally { h.restore(); globalThis.AudioContext = before; p.rpc.stop(); p.$('off').dispatch('click'); }
+});
+
+// ---- 2.10 of the fifth review: the three minutes of a reading
+test('r5 2.10 a first reading whose file of names comes back after three minutes by the clock that does not jump alone: nothing is shown', async () => {
+  const p = await page(PLAIN), h = hands(), inner = globalThis.fetch; let release, asked = false; const held = new Promise((ok) => { release = ok; });
+  globalThis.fetch = (url, o) => (String(url).endsWith('validators-mainnet.json') ? ((asked = true), held.then(() => new Response('', { status: 404 }))) : inner(url, o));
+  try {
+    const q = p.ask(109); await until(() => asked, 'the file of names to be asked for'); await h.quiet();     // the chain is read, the names are not
+    p.pass(181); p.jump(-181); release(); await q;                   // 181 s by performance.now, none by the clock of this computer
+    assert.match(p.$('state').textContent, /took too long/, p.$('state').textContent); assert.equal(p.$('out').hidden, true);
+    assert.doesNotMatch(p.$('code').textContent, /PAUSES=/);
+  } finally { globalThis.fetch = inner; h.restore(); p.rpc.stop(); }
+});
+
+test('r5 2.10 the three minutes of a first reading run out while two requests are open: both are called off, and the button works again', async () => {
+  const realTimeout = globalThis.setTimeout, limits = [];
+  globalThis.setTimeout = (f, ms, ...a) => { if (ms === 180000) limits.push(f); return realTimeout(f, ms, ...a); };
+  const p = await page(PLAIN), h = hands();
+  try {
+    const latest = h.hold((calls) => calls.some((c) => c.method === 'eth_getBlockByNumber' && c.params?.[0] === 'latest'));
+    const q = p.ask(109); await until(() => latest.count >= 2, 'two requests for the newest blocks');
+    limits.at(-1)(); await q;                                        // the three minutes are up
+    assert.equal(latest.aborted, 2, `${latest.aborted} of 2 called off`); assert.equal(p.$('go').disabled, false);
+    assert.match(p.$('state').textContent, /took too long/, p.$('state').textContent);
+  } finally { globalThis.setTimeout = realTimeout; h.restore(); p.rpc.stop(); }
+});
+
+test('r5 2.8 the three minutes of a first reading run out while its file of names is on its way: the file is called off with it, and nothing is written', async () => {
+  const realTimeout = globalThis.setTimeout, limits = [];
+  globalThis.setTimeout = (f, ms, ...a) => { if (ms === 180000) limits.push(f); return realTimeout(f, ms, ...a); };
+  const p = await page(PLAIN), h = hands(), inner = globalThis.fetch; let asked = false, off = false;
+  globalThis.fetch = (url, o) => {
+    if (!String(url).endsWith('validators-mainnet.json')) return inner(url, o);
+    asked = true; return new Promise((_, no) => o?.signal?.addEventListener('abort', () => { off = true; no(new DOMException('This operation was aborted', 'AbortError')); }));
+  };
+  try {
+    const q = p.ask(109); await until(() => asked, 'the file of names to be asked for'); await h.quiet();     // the chain is read, the names are not
+    limits.at(-1)(); assert.equal(off, true, 'the file of names was not called off with the reading');
+    await q; assert.equal(p.$('out').hidden, true, 'the answer was written'); assert.match(p.$('state').textContent, /took too long/, p.$('state').textContent);
+  } finally { globalThis.setTimeout = realTimeout; globalThis.fetch = inner; h.restore(); p.rpc.stop(); }
+});

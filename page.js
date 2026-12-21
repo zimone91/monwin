@@ -54,8 +54,8 @@ function view() {
  * Names and versions of all validators, from a small file beside the page. The whole file, so the server does not learn the ID.
  * Without it, as on your own computer, the page shows what the chain gives.
  */
-async function readList(net) {
-  try { const res = await fetch(new URL(`validators-${net}.json`, import.meta.url), { cache: 'no-cache', redirect: 'error', signal: AbortSignal.timeout(4000) }); return res.ok ? await res.json() : null; } catch { return null; }
+async function readList(net, signal) {                              // 4 s at most, and called off with the reading that asks for it
+  try { const res = await fetch(new URL(`validators-${net}.json`, import.meta.url), { cache: 'no-cache', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]) }); return res.ok ? await res.json() : null; } catch { return null; }
 }
 const entry = (id) => { const e = book?.validators?.[id]; return Array.isArray(e) ? e : []; };            // [name, does it run the expected version]
 
@@ -157,10 +157,12 @@ function tip() {                                                      // counted
 
 function tick() {
   if (!shown) return;
+  // first the sound, also when the browser said nothing about it: a pick without it goes before a new reading is decided on, so a
+  // hidden tab does not read the chain for a pick that is gone. A reading lost meanwhile is dealt with on the next second.
+  if (picked && sound.ctx.state !== 'running') return paused();
   // one new reading at a time: another one only when it has come back, or is lost. A lost one is a failed one: its command goes too.
   if (busy && ago(tried, triedSteady) > STUCK) { run++; asking?.abort(); asking = null; busy = false; fail(`it did not come back in ${STUCK / 60} minutes.`); }
   if (ago(at, atSteady) > FRESH && ago(tried, triedSteady) > (busy ? STUCK : 60) && (picked || !document.hidden) && !(picked && Math.abs(until(picked.from)) < 45)) load(true);
-  if (picked && sound.ctx.state !== 'running') return paused();     // also when the browser said nothing about it
   if (picked && until(picked.to) <= 0 && alarm.state === 'missed') return drop();
   for (const tr of $('rows').children) { const left = until(Number(tr.dataset.from) + CLEAR); if (left <= 0) return draw(); tr.children[2].textContent = span(left); }
   for (const b of $('strip').querySelectorAll('button')) place(b);
@@ -236,17 +238,17 @@ function forget(always) {
 }
 
 async function load(again) {                                          // again: the same question, only to keep the times right
-  const mine = ++run, q = asked, file = readList(q.net); tried = now(); triedSteady = steady(); busy = again;
+  const mine = ++run, q = asked; tried = now(); triedSteady = steady(); busy = again;
   if (!again) { clear(); $('go').disabled = true; book = null; }
   asking?.abort(); const ask = asking = new AbortController();      // one reading at a time: a newer one calls off the one before it
   // Three minutes for the whole reading, the file of names too, the first reading as well, on two clocks: one that does not jump, and
   // that of this computer, which also counts a sleep. Then the reading is called off, and an answer that comes later is not written.
   const t0 = performance.now(), until = Date.now() + STUCK * 1000, late = () => performance.now() - t0 > STUCK * 1000 || Date.now() > until;
-  const limit = setTimeout(() => ask.abort(), STUCK * 1000);
+  const limit = setTimeout(() => ask.abort(), STUCK * 1000), file = readList(q.net, ask.signal);
   try {
     const r = await findPauses(q.net, q.id, (t) => { if (!again && mine === run) say(t + '…'); }, { signal: ask.signal, until }), names = await file;
     if (mine !== run || q !== asked) return;                         // a newer load has begun
-    if (late()) throw new Error('late');
+    if (late() || ask.signal.aborted) throw new Error('late');
     if (r.inSet && !dated(r)) throw new Error('The times of the blocks from the RPC cannot be dates. MONwin gives no pauses from them.');
     // only a reading that saw the chain later than the answer on the page, at a newest block no lower, and agrees with it is written
     // (see follows in chain.js): one that began before a watch read the chain again, or from servers further behind, is not, whatever it

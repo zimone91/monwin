@@ -582,3 +582,50 @@ for (const first of [true, false]) {
     }
   });
 }
+
+// ---- 2.8 of the fifth review (Codex, 21 December): each question of the watch has its own misses, replacements and reason, and a wait
+// before a second try or for the limit of calls a second ends when its question is called off
+/** the clock of this computer set to the chain of rpc, a second after its newest block, so that the newest blocks are new; gives it back */
+const chainClock = async (rpc) => { const real = Date.now, t0 = await rpc.time(), z = performance.now(); Date.now = () => Math.floor((t0 + 1) * 1000 + performance.now() - z); return () => { Date.now = real; }; };
+test('r5 2.8 two questions of the watch in a row fail on one server, then it answers again: each failure names the server, and the next question has two tries again', () =>
+  scene({ ...PLAIN, servers: [{ by: MF }, { by: GS }] }, async (rpc) => {
+    const { findPauses, roundNow, NETWORKS } = await import('../chain.js'); rpc.use(NETWORKS);
+    const r = await findPauses('mainnet', 109), real = globalThis.fetch, A = rpc.urls[0], host = new URL(A).host, back = await chainClock(rpc); let fails = Infinity;
+    globalThis.fetch = (url, o) => (String(url) === A && fails-- > 0 ? Promise.resolve(new Response('{}', { status: 502 })) : real(url, o));
+    try {
+      for (const k of [1, 2]) await assert.rejects(roundNow(r), (e) => e.message.includes(`${host} answers HTTP 502`), `question ${k} does not name ${host}`);
+      fails = 1; const got = await roundNow(r);                       // it fails once more, then answers: the second try of this question
+      assert.ok(got && got.low > 0 && got.high >= got.low, `the third question: ${JSON.stringify(got)}`);
+    } finally { globalThis.fetch = real; back(); }
+  }));
+test('r5 2.8 a question that waits before its second try, or for its limit of calls a second, ends at once when it is called off, even if the clock of its waits stands still', () =>
+  scene({ ...PLAIN, servers: [{ by: MF }, { by: GS }] }, async (rpc) => {
+    const { findPauses, roundNow, setWait, NETWORKS } = await import('../chain.js'); rpc.use(NETWORKS);
+    const r = await findPauses('mainnet', 109), real = globalThis.fetch, A = rpc.urls[0], back = await chainClock(rpc); let fails = 1;
+    globalThis.fetch = (url, o) => (String(url) === A && fails-- > 0 ? Promise.resolve(new Response('{}', { status: 502 })) : real(url, o));
+    setWait(() => new Promise(() => {}));                           // a clock of waits that stands still, as the one of a sound the browser stopped
+    const ends = (q) => Promise.race([q.then(() => 'answered', (e) => e.name), new Promise((ok) => setTimeout(() => ok('still waiting'), 3000))]);
+    try {
+      let stop = new AbortController(), q = roundNow(r, { signal: stop.signal });
+      await new Promise((ok) => setTimeout(ok, 300)); stop.abort();   // A has failed once, and the question waits before it asks A again
+      assert.equal(await ends(q), 'AbortError', 'the wait before the second try');
+      for (const s of r.chain.pool) s.rate = 1;                      // one call a second: the servers were asked just now, so a new question waits
+      stop = new AbortController(); q = roundNow(r, { signal: stop.signal });
+      await new Promise((ok) => setTimeout(ok, 300)); stop.abort();
+      assert.equal(await ends(q), 'AbortError', 'the wait for the limit of calls a second');
+    } finally { setWait(null); globalThis.fetch = real; back(); for (const s of r.chain.pool) s.rate = 1000; }
+  }));
+test('r5 2.8 a new reading of the watch that waits before it reads the blocks again ends at once when it is called off, even if the clock of its waits stands still', () =>
+  // block H + 15 is the new block H once the chain is 15 blocks on: the first server gives no round for it in its first answer about it
+  scene({ ...PLAIN, servers: [{ by: MF, flaky_slots: { [PLAIN.tip - 15]: 1 } }, { by: GS }] }, async (rpc) => {
+    const { findPauses, readAgain, setWait, NETWORKS } = await import('../chain.js'); rpc.use(NETWORKS);
+    const r = await findPauses('mainnet', 109), real = globalThis.fetch, A = rpc.urls[0], H = '0x' + (PLAIN.tip - 15).toString(16); let short = false;
+    globalThis.fetch = async (url, o) => { const res = await real(url, o); if (String(url) === A && String(o?.body).includes(H)) short = true; return res; };
+    await rpc.settip(PLAIN.tip + 15); setWait(() => new Promise(() => {}));
+    try {
+      const stop = new AbortController(), q = readAgain(r, 10, { signal: stop.signal });
+      for (let i = 0; i < 100 && !short; i++) await new Promise((ok) => setTimeout(ok, 50));
+      assert.ok(short, 'the first server was not asked about the new block H'); await new Promise((ok) => setTimeout(ok, 300)); stop.abort();
+      assert.equal(await Promise.race([q.then(() => 'answered', (e) => e.name), new Promise((ok) => setTimeout(() => ok('still waiting'), 3000))]), 'AbortError');
+    } finally { setWait(null); globalThis.fetch = real; }
+  }));
