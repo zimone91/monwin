@@ -41,16 +41,18 @@ export class Sound {
  * on the chain is asked again, and the notes come only when it is four rounds past the last own block, as in wait-for-pause.sh.
  * A forecast can be too early, for example when other validators miss their rounds, and a stop on such a signal would lose a block.
  *
- * io: until(round) seconds from now by the last reading, readAgain() (true when it put a new reading into the answer), roundNow() (see
- * chain.js: null when the chain does not tell the round now for sure), play(name, inSeconds), after(seconds), time(), tell(state)
+ * io: until(round) seconds from now by the last reading, readAgain(signal) (true when it put a new reading into the answer),
+ * roundNow(signal) (see chain.js: null when the chain does not tell the round now for sure), play(name, inSeconds), after(seconds),
+ * time(), tell(state). The signal of a question is called off when its time is up or the watch stops: its requests end, and no new one
+ * goes out, not even after a wait for the rate of a server.
  * states: waiting, unsure (the chain does not tell the round now, so no start signal), on, missed, over
  * Once stopped, a watch asks nothing more: it looks again after every wait.
  */
 export const CLEAR = 4, LATE = 60, LEFT = 20;                         // rounds after the last own block: from here on it is safe; from here on it is too late;
                                                                       // rounds of the pause that have to be left for the start signal
 export class Alarm {
-  constructor(pause, io) { this.pause = pause; this.io = io; this.alive = true; this.plans = {}; this.state = 'waiting'; }
-  stop() { this.alive = false; for (const p of Object.values(this.plans)) p?.cancel(); this.plans = {}; }
+  constructor(pause, io) { this.pause = pause; this.io = io; this.alive = true; this.plans = {}; this.state = 'waiting'; this.stopper = new AbortController(); }
+  stop() { this.alive = false; this.stopper.abort(); for (const p of Object.values(this.plans)) p?.cancel(); this.plans = {}; }
   tell(state) { if (this.alive && state !== this.state) { this.state = state; this.io.tell(state); } }
   /** keeps one tone on the clock of the sound and moves it when a new reading moves the pause or the computer has slept */
   plan(name, inSeconds) {
@@ -67,7 +69,7 @@ export class Alarm {
     let sure = await this.read();
     for (let left; this.alive && io.until(to) > 0;) {
       if ((left = io.until(from + CLEAR)) > 1.5) { const slept = await this.nap(Math.min(left - 1, 4)); if (!sure || slept) sure = await this.read(); continue; }
-      let round; try { round = await this.within(4, io.roundNow()); } catch { round = null; }
+      let round; try { round = await this.within(4, (signal) => io.roundNow(signal)); } catch { round = null; }
       if (!this.alive) return;
       // everything is judged again after the wait: the answer may have come late, and the pause may be over meanwhile. The later of the
       // two servers says whether it is too late, the earlier one whether our block is out
@@ -84,7 +86,7 @@ export class Alarm {
   /** true when a new reading was written; one that came back without writing changes nothing, not even a doubt */
   async read() {
     if (!this.alive) return false;
-    let ok; try { ok = await this.within(10, this.io.readAgain()); } catch { this.tell('unsure'); return false; }
+    let ok; try { ok = await this.within(10, (signal) => this.io.readAgain(signal)); } catch { this.tell('unsure'); return false; }
     if (!this.alive) return false;
     if (ok && this.state === 'unsure') this.tell('waiting');
     return ok;
@@ -95,6 +97,10 @@ export class Alarm {
     await io.after(seconds);
     return u - io.until(to) - (io.time() - t) > 5;
   }
-  /** a server that keeps silent must not hold up the watch */
-  within(seconds, answer) { return Promise.race([answer, this.io.after(seconds).then(() => { throw new Error('no answer in time'); })]); }
+  /** a server that keeps silent must not hold up the watch: the question gets its own signal, called off when its time is up or the watch stops */
+  within(seconds, ask) {
+    const own = new AbortController(), off = () => own.abort(), { signal } = this.stopper;
+    signal.addEventListener('abort', off);
+    return Promise.race([ask(own.signal), this.io.after(seconds).then(() => { throw new Error('no answer in time'); })]).finally(() => { off(); signal.removeEventListener('abort', off); });
+  }
 }

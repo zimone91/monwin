@@ -131,7 +131,9 @@ def handler(srv):
             if srv.c.get("reverse"): out.reverse()
             self.reply(out[0] if one else out, drip=srv.c.get("drip", False))
         def do_GET(self):
+            global TIP
             u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
+            if u.path == "/settip": TIP = int(q["b"][0]); return self.reply({"tip": TIP})      # the chain grows: every server sees the new newest block
             if u.path == "/hits": return self.reply({"hits": srv.hits, "rejected": srv.rejected, "tags": sorted(srv.tags), "times": srv.times})
             if u.path == "/round": return self.reply({"round": round_of(int(q["b"][0]))})
             if u.path == "/time": return self.reply({"time": time_of(TIP)})

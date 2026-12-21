@@ -23,7 +23,7 @@ function world({ first, length = 1000, stall = [], down = [], sleep = [], lag = 
   const still = (x) => stall.reduce((n, [a, d]) => n + (x > a && x <= a + d ? x - a : 0), 0);   // seconds since the chain last moved
   const answer = async (f) => { const dead = isDown(); asked.push(t); if (dead && silent) return new Promise(() => {}); await later(0.4); if (dead) throw new Error('down'); return f(); };
   // every round has its block here, OFF rounds behind
-  const chain = {
+  const chain = { view() { return this; },                          // the pretend chain is one view for every question
     height: () => answer(() => ({ latest: round(t - stale) - OFF + ahead - behind, seenAt: t })),   // the first server, which readAgain asks
     blocks: (a, b) => answer(() => Array.from({ length: b - a + 1 }, (_, i) => ({ b: a + i, t: Math.round(t), slot: a + i + OFF + shift, author: 1 }))),
     newest: () => {
@@ -126,7 +126,7 @@ test('Е servers without a round for the newest block: no start signal, and the 
   assert.ok(!names(w).includes('start'), JSON.stringify(w.heard())); assert.ok(w.told.some((x) => x[0] === 'unsure'), JSON.stringify(w.told));
 });
 test('Е, № 4 roundNow: two fresh answers that fit each other, or nothing', async () => {
-  const now = Date.now() / 1000, at = (tops) => reading.roundNow({ chain: { newest: async () => tops } });
+  const now = Date.now() / 1000, at = (tops) => reading.roundNow({ chain: { newest: async () => tops, view() { return this; } } });
   const top = (b, slot, age = 1, took = 400) => ({ b, slot, t: Math.floor(now - age), took });       // a block `age` seconds old by this clock
   const r = await at([top(100, 1100), top(160, 1160)]); assert.equal(r.low, 1100);
   // at most the higher round plus what may have passed since its block: its age, 5 s for this clock, 1 s for the whole seconds, at 0.25 s
@@ -153,7 +153,7 @@ test('Е one server five rounds too high, the other without a round for its newe
   assert.ok(s === undefined || w.round(s) >= w.pause.from + CLEAR, `start at round ${w.round(s) - w.pause.from} of the pause`);
 });
 test('Л a reading that comes back after its time writes nothing, and one that writes nothing does not end the doubt', async () => {
-  let open; const late = { height: () => new Promise((ok) => { open = () => ok({ latest: 1100, seenAt: 1 }); }), blocks: async (a, b) => Array.from({ length: b - a + 1 }, (_, i) => ({ b: a + i, t: 1, slot: a + i + 20, author: 1 })) };
+  let open; const late = { view() { return this; }, height: () => new Promise((ok) => { open = () => ok({ latest: 1100, seenAt: 1 }); }), blocks: async (a, b) => Array.from({ length: b - a + 1 }, (_, i) => ({ b: a + i, t: 1, slot: a + i + 20, author: 1 })) };
   const r = { round: 1000, head: 980, chain: late, fits: () => true }, got = reading.readAgain(r, 0.05);
   await new Promise((ok) => setTimeout(ok, 80)); open();
   assert.equal(await got, null, 'a late reading gave new times'); assert.equal(r.head, 980, 'the late reading was written');
@@ -172,7 +172,7 @@ test('6.3 turned off while the chain is asked at the start: no start signal afte
 });
 test('6.1 a reading that comes back late, or older than the one held, is not written', async () => {
   const gate = []; let latest = 1000;
-  const chain = { height: () => { const at = latest; return new Promise((ok) => gate.push(() => ok({ latest: at, seenAt: at }))); }, blocks: async (a, b) => Array.from({ length: b - a + 1 }, (_, i) => ({ b: a + i, t: 1, slot: a + i + 20, author: 1 })) };
+  const chain = { view() { return this; }, height: () => { const at = latest; return new Promise((ok) => gate.push(() => ok({ latest: at, seenAt: at }))); }, blocks: async (a, b) => Array.from({ length: b - a + 1 }, (_, i) => ({ b: a + i, t: 1, slot: a + i + 20, author: 1 })) };
   const r = { round: 1000, head: 980, chain, fits: () => true };
   const first = reading.readAgain(r); latest = 1100; const second = reading.readAgain(r);
   gate[1](); const b = await second; assert.equal(r.head, 980, 'readAgain wrote into the answer itself'); Object.assign(r, b); assert.equal(r.head, 1070);   // the page puts it in
@@ -231,7 +231,7 @@ test('№ 5 turned off while the chain is read again: the reading counts for not
   assert.equal(await got, false); assert.deepEqual(told, []); assert.equal(asks, 1);
 });
 test('№ 5 a block read before keeps its round: an answer that moves it, or gives later blocks fewer rounds than blocks, is refused', async () => {
-  const chain = (latest, shift = 0) => ({ height: async () => ({ latest, seenAt: 1 }), blocks: async (a, b) => Array.from({ length: b - a + 1 }, (_, i) => ({ b: a + i, t: 1, slot: a + i + 20 + shift, author: 1 })) });
+  const chain = (latest, shift = 0) => ({ view() { return this; }, height: async () => ({ latest, seenAt: 1 }), blocks: async (a, b) => Array.from({ length: b - a + 1 }, (_, i) => ({ b: a + i, t: 1, slot: a + i + 20 + shift, author: 1 })) });
   const r = (c) => ({ round: 1000, head: 980, chain: c, fits: () => true });
   assert.equal((await reading.readAgain(r(chain(1015))))?.round, 1005, 'the same round for block 980: a new reading');
   await assert.rejects(reading.readAgain(r(chain(1015, 1))), /moves the round/, 'block 980 in round 1001 now');

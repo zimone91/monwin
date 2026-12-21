@@ -87,6 +87,7 @@ class Server {
   }
   async post(calls, signal) {
     for (const { calls: log, posts } = sent.get(this.url); ;) {      // counted when they are sent, over all readings at once
+      signal?.throwIfAborted();                                         // also after a wait for the rate: a question called off sends nothing
       const now = performance.now(); for (const l of [log, posts]) while (l.length && l[0] <= now - WINDOW) l.shift();
       if (log.length + calls.length <= this.rate && posts.length < POSTS) { for (let i = 0; i < calls.length; i++) log.push(now); posts.push(now); break; }
       const free = Math.max(log.length + calls.length > this.rate ? log[log.length + calls.length - this.rate - 1] : -Infinity, posts.length >= POSTS ? posts[posts.length - POSTS] : -Infinity);
@@ -132,6 +133,8 @@ export class Chain {
     this.limit.signal?.throwIfAborted();
     if (this.limit.until && Date.now() > this.limit.until) throw new Error('The public RPC took too long to answer. Try again in a few minutes.');
   }
+  /** the same servers, pair and limits of each server, asked with the signal and time of one reading or one watch (see findPauses) */
+  view(limit = {}) { const v = Object.create(this); v.limit = limit; return v; }
   /** a server that is not in use and has not failed, of another provider than `other` if there is one */
   pick(other) { const free = this.pool.filter((s) => !s.out && !this.pair.includes(s)); return free.find((s) => s.by !== other?.by) ?? free[0] ?? null; }
   drop(i, why) { const s = this.pair[i]; s.out = true; this.why = `${s.host} ${why}`; this.pair[i] = this.pick(this.pair[1 - i]); }
@@ -326,9 +329,9 @@ export async function findPauses(network, id, say = () => {}, limit = {}) {
  * than `seconds`. A block that was read before keeps its round: an answer that moves it, or that gives a later block fewer rounds than
  * blocks, throws.
  */
-export async function readAgain(r, seconds = 10) {
-  const mine = r.reads = (r.reads ?? 0) + 1, t0 = performance.now();
-  const { latest, seenAt } = await r.chain.height(), head = latest - BEHIND, win = await r.chain.blocks(head - LOOK + 1, head, { full: true });
+export async function readAgain(r, seconds = 10, limit = {}) {
+  const mine = r.reads = (r.reads ?? 0) + 1, t0 = performance.now(), chain = r.chain.view(limit);     // limit: the signal and time of this question
+  const { latest, seenAt } = await chain.height(), head = latest - BEHIND, win = await chain.blocks(head - LOOK + 1, head, { full: true });
   check(win, r.fits);
   if (mine !== r.reads || head < r.head || performance.now() - t0 > seconds * 1000) return null;
   const was = win.find((x) => x.b === r.head), round = win.at(-1).slot;
@@ -345,8 +348,8 @@ export async function readAgain(r, seconds = 10) {
  * when a block is more than SKEW seconds old or ahead by this clock: a stale pair, or a computer that slept while it asked. The same
  * two answers give the same result in either order.
  */
-export async function roundNow(r) {
-  const tops = await r.chain.newest(), now = Date.now() / 1000, [x, y] = tops;
+export async function roundNow(r, limit = {}) {
+  const tops = await r.chain.view(limit).newest(), now = Date.now() / 1000, [x, y] = tops;
   if (tops.some((z) => z.slot == null || z.slot < z.b) || Math.abs(x.b - y.b) > LAG || Math.sign(x.b - y.b) !== Math.sign(x.slot - y.slot)) return null;
   if (tops.some((z) => !(z.took <= 4000) || !(Math.abs(now - z.t) <= SKEW))) return null;
   return { low: Math.min(x.slot, y.slot), high: Math.max(...tops.map((z) => z.slot + Math.ceil((now - z.t + SKEW + 1) / FAST))) };

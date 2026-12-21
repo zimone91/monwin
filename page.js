@@ -166,7 +166,7 @@ async function pick(from) {
     say(''); picked = { from: p.from, to: p.to }; tune = sound.play('ready'); setWait((ms) => sound.after(ms / 1000));
     sound.ctx.onstatechange = () => { if (picked && sound.ctx.state !== 'running') paused(); };
     // a new reading goes into the answer only while this watch is still on and the answer is the one it was read for
-    const me = alarm = new Alarm(picked, { until, readAgain: async () => { const r = shown, s = await readAgain(r); if (!s || alarm !== me || !me.alive || r !== shown) return false; Object.assign(r, s); return true; }, roundNow: () => roundNow(shown), play: (n, s) => { const tone = sound.play(n, s); if (n === 'start') note(n); return tone; }, after: (s) => sound.after(s), time: () => sound.time, tell: (state) => { note(state); if (state === 'over') { drop(); say('The pause you picked is over.'); } else card(); } });
+    const me = alarm = new Alarm(picked, { until, readAgain: async (signal) => { const r = shown, s = await readAgain(r, 10, { signal }); if (!s || alarm !== me || !me.alive || r !== shown) return false; Object.assign(r, s); return true; }, roundNow: (signal) => roundNow(shown, { signal }), play: (n, s) => { const tone = sound.play(n, s); if (n === 'start') note(n); return tone; }, after: (s) => sound.after(s), time: () => sound.time, tell: (state) => { note(state); if (state === 'over') { drop(); say('The pause you picked is over.'); } else card(); } });
     alarm.run().catch(lost); note('picked'); draw();
     for (const mine = ++beats; picked && mine === beats;) { await sound.after(1); if (mine === beats) tick(); }  // a hidden tab gets its seconds from the clock of the sound
   } catch { lost(); }
@@ -217,11 +217,17 @@ async function load(again) {                                          // again: 
   const mine = ++run, q = asked, file = readList(q.net); tried = now(); busy = again;
   if (!again) { clear(); $('go').disabled = true; book = null; }
   asking?.abort(); const ask = asking = new AbortController();      // one reading at a time: a newer one calls off the one before it
+  // Three minutes for the whole reading, the file of names too, the first reading as well, on two clocks: one that does not jump, and
+  // that of this computer, which also counts a sleep. Then the reading is called off, and an answer that comes later is not written.
+  const t0 = performance.now(), until = Date.now() + STUCK * 1000, late = () => performance.now() - t0 > STUCK * 1000 || Date.now() > until;
+  const limit = setTimeout(() => ask.abort(), STUCK * 1000);
   try {
-    const limit = { signal: ask.signal, until: Date.now() + STUCK * 1000 };          // the first reading too has its three minutes
-    const r = await findPauses(q.net, q.id, (t) => { if (!again && mine === run) say(t + '…'); }, limit), names = await file;
+    const r = await findPauses(q.net, q.id, (t) => { if (!again && mine === run) say(t + '…'); }, { signal: ask.signal, until }), names = await file;
     if (mine !== run || q !== asked) return;                         // a newer load has begun
+    if (late()) throw new Error('late');
     if (r.inSet && !dated(r)) throw new Error('The times of the blocks from the RPC cannot be dates. MONwin gives no pauses from them.');
+    // older than the answer on the page, which a watch has read again meanwhile: it would put the times back, so it is not written
+    if (again && shown && r.inSet && r.head < shown.head) return;
     book = names ?? book;
     if (!r.inSet) { clear(); return say(absent(q, r.epoch)); }
     // a new reading of the chain that no longer holds the picked pause, both ends as they were: the sound for it goes off
@@ -230,9 +236,10 @@ async function load(again) {                                          // again: 
     if (!again) { timer = setInterval(tick, 1000); history.replaceState(null, '', `#net=${q.net}&id=${q.id}&min=${$('min').value}`); }   // after the #, so the web server does not see it
   } catch (err) {
     if (mine !== run) return;
-    if (!again) return say(err.message, true);
-    fail(err.message);                                               // whatever went wrong, nothing stays that it did not confirm
-  } finally { if (asking === ask) asking = null; if (mine === run) { $('go').disabled = false; busy = false; } }
+    const slow = late() || ask.signal.aborted;                        // only its own three minutes call this reading off here
+    if (!again) return say(slow ? 'The public RPC took too long to answer. Try again in a few minutes.' : err.message, true);
+    fail(slow ? `it did not come back in ${STUCK / 60} minutes.` : err.message);     // whatever went wrong, nothing stays that it did not confirm
+  } finally { clearTimeout(limit); if (asking === ask) asking = null; if (mine === run) { $('go').disabled = false; busy = false; } }
 }
 
 // ---- hands

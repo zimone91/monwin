@@ -484,3 +484,139 @@ test('r4 № 3 a reading that fails while the browser turns the sound on: the pi
     assert.match(p.$('state').textContent, /changed while the sound was turned on/, p.$('state').textContent);
   } finally { globalThis.AudioContext = before; p.rpc.stop(); p.$('off').dispatch('click'); }
 });
+
+// ---- the fourth review: 2.3 and 2.5в, and two checks of № 3 that no test held (1.1)
+/**
+ * fetch with hands on the requests to the pretend RPC. hold(match, abortable) keeps back every request whose calls match until
+ * release(n) sends the first n of them (all by default); a request kept back ends at once with an AbortError when its signal is
+ * called off, as a real one does, unless abortable is false. seen counts the requests that reached fetch.
+ */
+function hands() {
+  const real = globalThis.fetch, box = { seen: 0, open: 0, rules: [] };
+  globalThis.fetch = (url, o) => {
+    if (!String(url).startsWith('http://127.0.0.1')) return real(url, o);
+    box.seen++; box.open++; const calls = JSON.parse(String(o?.body ?? '[]')), rule = box.rules.find((r) => r.match(calls));
+    const answer = rule ? new Promise((ok, no) => {
+      rule.queue.push(() => real(url, { ...o, signal: undefined }).then(ok, no));       // release() counts it as answered when it is
+      if (rule.abortable && o?.signal) o.signal.addEventListener('abort', () => { rule.aborted++; no(new DOMException('This operation was aborted', 'AbortError')); });
+    }) : real(url, o);
+    return answer.finally(() => { box.open--; });
+  };
+  /** no request open for 1.5 s, longer than a wait for the rate of a server or before a second try: a reading has ended or waits elsewhere */
+  box.quiet = async () => { let calm = 0; await until(() => { calm = box.open === 0 ? calm + 1 : 0; return calm >= 30; }, 'no request for 1.5 s'); };
+  box.hold = (match, abortable = true) => {
+    const r = { match, abortable, queue: [], answered: 0, aborted: 0 }; box.rules.push(r);
+    return { get count() { return r.queue.length; }, get answered() { return r.answered; }, get aborted() { return r.aborted; }, done: () => box.rules.splice(box.rules.indexOf(r), 1),
+      release: (n = Infinity) => { for (const go of r.queue.splice(0, n)) go().finally(() => { r.answered++; }); } };
+  };
+  box.restore = () => { globalThis.fetch = real; };
+  return box;
+}
+const blockOf = (c) => (c.method === 'eth_getBlockByNumber' && /^0x[0-9a-f]+$/.test(c.params?.[0]) ? parseInt(c.params[0], 16) : null);
+const until = async (f, what) => { for (let i = 0; i < 400; i++) { if (await f()) return; await settle(); } assert.fail(`waited in vain: ${what}`); };
+const seconds = (text) => { const m = text.match(/(?:(\d+) min )?(\d+) s/); return m ? Number(m[1] ?? 0) * 60 + Number(m[2]) : NaN; };
+
+test('r4 2.3 a first reading whose last part comes after its three minutes: nothing is shown, and the button works again', async () => {
+  const p = await page(PLAIN), h = hands(), real = globalThis.fetch; let release; const held = new Promise((ok) => { release = ok; });
+  globalThis.fetch = (url, o) => (String(url).endsWith('validators-mainnet.json') ? held.then(() => new Response('', { status: 404 })) : real(url, o));
+  try {
+    p.$('id').value = '109'; p.$('form').requestSubmit();
+    await until(() => p.$('state').textContent.startsWith('Counting the pauses'), 'the reading of the chain to end'); await h.quiet();
+    p.jump(181); release();                                       // the file of names comes 181 s after the reading began, by the clock of the page
+    for (let i = 0; i < 10; i++) await settle();
+    assert.equal(p.$('out').hidden, true, 'an answer was shown after its three minutes'); assert.equal(p.$('go').disabled, false);
+    assert.match(p.$('state').textContent, /took too long/, p.$('state').textContent);
+  } finally { globalThis.fetch = real; h.restore(); p.rpc.stop(); }
+});
+
+test('r4 2.3 a new reading whose last part comes after its three minutes: it is not written, and counts as failed', async () => {
+  const p = await page(PLAIN), h = hands(), real = globalThis.fetch; let hold = false, release; const held = new Promise((ok) => { release = ok; });
+  globalThis.fetch = (url, o) => (String(url).endsWith('validators-mainnet.json') ? (hold ? held : Promise.resolve()).then(() => new Response('', { status: 404 })) : real(url, o));
+  try {
+    await p.ask(109); assert.match(p.$('code').textContent, /PAUSES=/); const was = p.$('fresh').textContent;
+    hold = true; const seen = h.seen; p.jump(301); p.tick();      // five minutes on: a new reading begins
+    await until(() => h.seen > seen, 'the new reading to begin'); await h.quiet();
+    p.jump(181); release();
+    for (let i = 0; i < 10; i++) await settle();
+    assert.match(p.$('state').textContent, /failed: it did not come back in 3 minutes/, p.$('state').textContent);
+    assert.doesNotMatch(p.$('code').textContent, /PAUSES=/); assert.equal(p.$('copy').hidden, true); assert.equal(p.$('fresh').textContent.startsWith(was.slice(0, 20)), true);
+  } finally { globalThis.fetch = real; h.restore(); p.rpc.stop(); }
+});
+
+test('r4 2.3 an older full reading that comes after a newer one of the watch is not written: the countdown does not go back', async () => {
+  // The chain moves with the clock of the page here: 300 s on it is 1000 blocks further, when reading A asks; the watch asks a little
+  // later and sees 62 blocks more. A waits for its old block of the length of a round until the watch has written what it read.
+  const T0 = 131405365, p = await page({ ...PLAIN, tip: T0 }), sound = audio(true), before = globalThis.AudioContext, h = hands();
+  globalThis.AudioContext = sound.Context;
+  try {
+    await p.ask(109); const tr = p.$('rows').querySelectorAll('tr').find((x) => Number(x.dataset.from) === 131567533); assert.ok(tr, 'no row 131567533');
+    pickRow(p, tr); await flush(); assert.equal(picked(p), 1, 'the pick did not take');
+    const heights = h.hold((cs) => cs.some((c) => c.method === 'eth_blockNumber')), old = h.hold((cs) => cs.some((c) => blockOf(c) !== null && blockOf(c) < T0 + 500));
+    await new Promise((ok) => setTimeout(ok, 1300));             // the window of the rate of each server is empty again: A asks at once
+    await p.rpc.settip(T0 + 1000); p.jump(300); p.tick();         // five minutes on: the full reading A begins, and the watch sees the jump
+    assert.equal(heights.count, 2, 'reading A did not ask for the height at once'); heights.release(2);
+    await until(() => heights.answered >= 2, 'the heights of reading A'); await p.rpc.settip(T0 + 1062);   // A has read the chain at T0 + 1000
+    const at = seconds(p.$('clock').textContent);
+    await until(() => heights.count >= 2, 'the heights of the watch'); heights.done(); heights.release();   // the watch reads at T0 + 1062
+    await until(() => seconds(p.$('clock').textContent) < at - 10, 'the newer reading of the watch to be written');
+    await until(() => old.count >= 1, 'A to ask for the old blocks of the length of a round');            // A waits there meanwhile
+    const fresh = p.$('fresh').textContent, newer = seconds(p.$('clock').textContent);
+    old.done(); old.release(); await until(() => old.answered >= 1 && h.open === 0, 'A to come back');
+    for (let i = 0; i < 20; i++) await settle();
+    assert.ok(seconds(p.$('clock').textContent) <= newer, `the countdown went back from ${newer} s to ${p.$('clock').textContent}`);
+    assert.equal(p.$('fresh').textContent, fresh, 'the older reading was written');
+  } finally { h.restore(); globalThis.AudioContext = before; p.rpc.stop(); p.$('off').dispatch('click'); }
+});
+
+test('r4 2.3 a watch turned off while the last answer of its reading is on the way: what it read is not written', async () => {
+  // Off calls the requests of the watch off (2.5в), so only an answer that has come already, here the second request of the window, the
+  // authors, can still end the reading: the check before the page writes it is all that stands in the way then
+  const T = 131406523, p = await page({ ...PLAIN, tip: T }), sound = audio(true), before = globalThis.AudioContext, h = hands();
+  globalThis.AudioContext = sound.Context;
+  try {
+    await p.ask(109); const tr = p.$('rows').querySelectorAll('tr').find((x) => Number(x.dataset.from) === 131567533); assert.ok(tr, 'no row 131567533');
+    await p.rpc.settip(T + 50);                                   // the chain is 50 blocks on when the watch asks
+    const win = h.hold((cs) => cs.some((c) => c.method === 'eth_call' && /^0x[0-9a-f]+$/.test(c.params?.[1]) && parseInt(c.params[1], 16) > T - 100), false);
+    pickRow(p, tr); await flush(); assert.equal(picked(p), 1, 'the pick did not take');
+    await until(() => win.count >= 2, 'the watch to read its window');
+    p.$('off').dispatch('click'); const command = p.$('code').textContent;
+    win.done(); win.release(); await until(() => win.answered >= 2, 'the window to come'); for (let i = 0; i < 5; i++) await settle();
+    p.tick();                                                       // written, the reading would put the first pause on: the next tick draws it
+    assert.equal(p.$('code').textContent, command, 'the reading of a watch that was turned off was written');
+  } finally { h.restore(); globalThis.AudioContext = before; p.rpc.stop(); }
+});
+
+test('r4 2.5в a watch turned off while it waits for the chain asks it nothing more', async () => {
+  const T = 131406523, p = await page({ ...PLAIN, tip: T }), sound = audio(true), before = globalThis.AudioContext, h = hands();
+  globalThis.AudioContext = sound.Context;
+  try {
+    await p.ask(109); const tr = p.$('rows').querySelectorAll('tr').find((x) => Number(x.dataset.from) === 131567533); assert.ok(tr, 'no row 131567533');
+    const heights = h.hold((cs) => cs.some((c) => c.method === 'eth_blockNumber'));
+    pickRow(p, tr); await flush(); await until(() => heights.count >= 2, 'the watch to ask for the height');
+    p.$('off').dispatch('click'); const seen = h.seen;
+    heights.done(); heights.release(); for (let i = 0; i < 30; i++) await settle();
+    assert.equal(h.seen - seen, 0, `${h.seen - seen} requests went out after Off`);
+  } finally { h.restore(); globalThis.AudioContext = before; p.rpc.stop(); }
+});
+
+test('r4 № 3 times of blocks so near the end of the dates that the schedule runs past it: refused, nothing shown', async () => {
+  const p = await page({ ...PLAIN, servers: [{ by: 'Foundation', time_shift: 2301920191 }, { by: 'other', time_shift: 2301920191 }] });
+  try {
+    await p.ask(109);
+    assert.match(p.$('state').textContent, /cannot be dates/, p.$('state').textContent); assert.equal(p.$('out').hidden, true);
+  } finally { p.rpc.stop(); }
+});
+
+test('r4 № 3 a reading lost after three minutes asks the servers nothing more', async () => {
+  const p = await page({ ...PLAIN, servers: [{ by: 'Foundation' }, { by: 'other' }, { by: 'Foundation' }, { by: 'other' }] }), h = hands();
+  try {
+    await p.ask(109); const dead = h.hold(() => true);              // from now on every request stays without an answer
+    p.jump(301); p.tick(); await until(() => dead.count >= 2, 'the new reading to ask');
+    document.hidden = true;                                         // a tab in the background: the tick below begins no new reading
+    p.jump(181); p.tick();                                         // lost: it counts as failed, and is called off
+    assert.match(p.$('state').textContent, /did not come back/, p.$('state').textContent);
+    assert.ok(dead.aborted >= 2, `the requests on their way were not called off: ${dead.aborted} of ${dead.count}`);
+    const seen = h.seen; for (let i = 0; i < 50; i++) await settle();
+    assert.equal(h.seen - seen, 0, `${h.seen - seen} requests went out after the reading was lost`);
+  } finally { h.restore(); p.rpc.stop(); }
+});
