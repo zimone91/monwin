@@ -29,6 +29,9 @@ BAD = object()                                       # a field that a server giv
 class Missing:
     """one call of an answer that came, which itself gave an error or no result: it takes nothing from the other calls of that answer"""
     def __init__(self, why): self.why = why
+class Got(list):
+    """the results of a question, and sent: when its first request went out, (time.time(), time.monotonic()); an answer is no older"""
+    def __init__(self, rows=(), sent=None): super().__init__(rows); self.sent = sent
 BACK = (1000, 400, 150)                              # blocks back for the length of a round: most servers give rounds only for the newest ~1000 blocks
 TIMES = (1_500_000_000, 4_100_000_000)               # seconds: the time of a block is from 2017 to 2100, else it is no date
 SKEW = 5                                             # seconds that the newest block of one server may be behind that of the other (see chain.js)
@@ -149,6 +152,7 @@ class Server:
             free = max(self.sent[len(self.sent) + len(calls) - self.rate - 1] if len(self.sent) + len(calls) > self.rate else -1e9,
                        self.posts[len(self.posts) - POSTS] if len(self.posts) >= POSTS else -1e9)
             time.sleep(free + WINDOW - now + 0.001)
+        sent = (time.time(), time.monotonic())                # when the request goes out, after any wait for the rate
         body = json.dumps([{"jsonrpc": "2.0", "id": i, "method": m, "params": p} for i, (m, p) in enumerate(calls)]).encode()
         try: raw = whole(urllib.request.Request(self.url, data=body, headers={"Content-Type": "application/json", "User-Agent": "monwin"}), TIMEOUT)
         except urllib.error.HTTPError as e: raise ValueError("answers HTTP %d" % e.code)
@@ -162,7 +166,7 @@ class Server:
             i = x.get("id")
             if type(i) is not int or not 0 <= i < len(calls) or i in got: raise ValueError("gives an answer with a wrong or repeated id")
             got[i] = x
-        res = []
+        res = Got(sent=sent)                                  # an answer is no older than the moment its request went out (see height)
         for i in range(len(calls)):
             e = got[i].get("error")
             res.append(Missing("gives an error: %s" % str(e.get("message", "no result") if isinstance(e, dict) else "no result")[:100]) if e is not None or got[i].get("result") is None else got[i]["result"])
@@ -170,11 +174,11 @@ class Server:
     def ask(self, calls):
         """never more calls in one request than the rate allows in a second (a whole number from 1); a call without its result makes the
         whole question fail, as a request that failed does"""
-        n, out = min(BATCH, self.rate), []
+        n, out = min(BATCH, self.rate), Got()
         for i in range(0, len(calls), n):
             part = self.post(calls[i:i + n]); miss = next((x for x in part if isinstance(x, Missing)), None)
             if miss: raise ValueError(miss.why)
-            out += part
+            out += part; out.sent = out.sent or part.sent
         return out
 
 class Chain:
@@ -216,18 +220,19 @@ class Chain:
 
     def height(self):
         """the newest block, as the slower of the two servers has it, and what each server says of its own newest block: (latest, low, high,
-        seen_at, seen_mono), low and high as (block, time, round or None), as height() in chain.js. A higher block with an earlier time, or
-        one block with two times or two rounds, is refused; one further behind the other than LAG blocks or SKEW seconds gives its place"""
+        seen_at, seen_mono), low and high as (block, time, round or None, sent), as height() in chain.js: seen_at and seen_mono are the moment
+        the earlier of the two questions went out, after any wait for the rate. A higher block with an earlier time, or one block with two
+        times or two rounds, is refused; one further behind the other than LAG blocks or SKEW seconds gives its place"""
         def newest(x):
             h = x[0]
             if not isinstance(h, dict): raise ValueError("gives no newest block")
             b, t = num(h.get("number"), "a block number"), num(h.get("timestamp"), "a time")
             if not TIMES[0] <= t <= TIMES[1]: raise ValueError("gives a time of block %d that cannot be right" % b)
-            return b, t, None if h.get("slotNumber") is None else num(h.get("slotNumber"), "a round")
+            return b, t, None if h.get("slotNumber") is None else num(h.get("slotNumber"), "a round"), x.sent
         while True:
             get = lambda i: self.one(i, [("eth_getBlockByNumber", ["latest", False])], newest)
             with ThreadPoolExecutor(2) as ex: x, y = ex.map(get, (0, 1))
-            seen_at, seen_mono = time.time(), time.monotonic()
+            seen_at, seen_mono = min(x[3][0], y[3][0]), min(x[3][1], y[3][1])      # the earlier question: an answer is no older than it
             if (y[0] - x[0]) * (y[1] - x[1]) < 0 or (x[0] == y[0] and x[1] != y[1]): raise self.differ("the times of their newest blocks")
             if x[0] == y[0] and None not in (x[2], y[2]) and x[2] != y[2]: raise self.differ("the rounds of their newest blocks")
             lo = 0 if x[0] <= y[0] else 1; low, high = (x, y)[lo], (x, y)[1 - lo]
@@ -397,7 +402,7 @@ def find_pauses(network, vid, say=lambda text: None):
     for s in (now, nxt):
         if s is not None and len(s.rows) < chain.net["least"]:
             raise Refused("The public RPC gave only %d validators in the active set of %s, fewer than the %d that MONwin expects. That is suspiciously small, so there are no pauses from it." % (len(s.rows), network, chain.net["least"]))
-    if not now.has(vid) and not (nxt and nxt.has(vid)): return {"epoch": epoch, "next_known": next_known, "in_set": False}
+    if not now.has(vid) and not (nxt and nxt.has(vid)): return {"net": network, "id": vid, "epoch": epoch, "next_known": next_known, "in_set": False}
 
     say("Finding the current round")
     head = chain.blocks(H - LOOK + 1, H, full=True)                                  # these ten need their rounds: a server without them gives its place
@@ -435,7 +440,7 @@ def find_pauses(network, vid, say=lambda text: None):
     if nxt:                                      # a round in doubt about the start of the next epoch is the validator's if it is so by either set
         mine += [r for r in range(first, last_start) if now.leader(r) == vid or nxt.leader(r) == vid] + nxt.rounds_of(vid, last_start, end)
     sset = now if now.has(vid) else nxt; me = next(r for r in sset.rows if r[1] == vid)   # as it counts in this epoch, or in the next one
-    return {"epoch": epoch, "next_known": next_known, "in_set": True, "head": H, "round": rnd, "pace": pace, "head_time": head_time,
+    return {"net": network, "id": vid, "epoch": epoch, "next_known": next_known, "in_set": True, "head": H, "round": rnd, "pace": pace, "head_time": head_time,
             "tip": tip, "tip_time": tip_time, "seen_at": seen_at, "seen_mono": seen_mono, "starts": starts, "servers": [s.host for s in chain.pair], "stake": me[2] / 1e18, "commission": me[3] / 1e18,
             "known_until": end, "share": sset.share(vid), "share_epoch": epoch if sset is now else epoch + 1, "turns": sum(1 for r in mine if r >= rnd),
             "pauses": [(a, b) for a, b in zip(mine, mine[1:]) if b > rnd]}
@@ -448,8 +453,9 @@ def main(args):
     except Refused as e: sys.exit(str(e))
     if not r["in_set"]:
         sys.exit("Validator %d is not in the active set of %s that the public RPC gave for epoch %d, so there are no pauses for it. Check the number and the network." % (vid, net, r["epoch"]))
-    rnd, tip, pace, t = r["round"], r["tip"], r["pace"], r["head_time"]
-    utc = lambda x: dt.datetime.fromtimestamp(t + (x - rnd) * pace, dt.timezone.utc).strftime("%H:%M")
+    rnd, tip, pace = r["round"], r["tip"], r["pace"]
+    hm = lambda t: dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%H:%M")
+    utc = lambda x: hm(r["tip_time"] + (x - tip) * pace)   # the time of the day of round x, from the newest block both servers had, as on the page
     # the round when this is printed, as the page counts it when it shows it: by the larger of the two clocks, so that a clock set back
     # does not make a pause that is over look ahead
     now = tip + max(time.time() - r["seen_at"], time.monotonic() - r["seen_mono"]) / pace
@@ -457,9 +463,9 @@ def main(args):
     good = ahead[:ROWS]
     takes = [p for p in ahead if p[1] - p[0] >= TAKES and p[0] > now][:ROWS]   # the ones that wait-for-pause.sh takes with NEED, as in the command of the page
     print("%s, epoch %d: block %d in round %d at %s UTC; the newest block both servers had is in round %d. The schedule is known until about %s UTC."
-          % (net, r["epoch"], r["head"], rnd, utc(rnd), tip, utc(r["known_until"])))
+          % (net, r["epoch"], r["head"], rnd, hm(r["head_time"]), tip, utc(r["known_until"])))
     print("Validator %d: at most %d of its rounds from block %d until then. %s of %d s and longer ahead by the forecast%s:" % (vid, r["turns"], r["head"], "No pause" if not good else "%d pause%s" % (len(good), "s" * (len(good) > 1)), short, ", the first %d" % ROWS if len(ahead) > ROWS else ""))
-    for a, b in good: print("  %s UTC  %2d min %02d s  %d-%d" % (utc(a), (b - a) * pace // 60, (b - a) * pace % 60, a, b))
+    for a, b in good: print("  %s UTC  %2d min %02d s  %d-%d" % (utc(a + CLEAR), (b - a) * pace // 60, (b - a) * pace % 60, a, b))   # when the countdown ends
     if any(p not in takes for p in good): print("PAUSES holds only pauses of %d rounds or more whose first round is still ahead: with NEED=%d wait-for-pause.sh takes no other." % (TAKES, NEED))
     print('PAUSES="%s"' % " ".join("%d-%d" % p for p in takes))
 

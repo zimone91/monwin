@@ -35,7 +35,7 @@ if "cli" in q:
     print(json.dumps({"out": out.getvalue(), "code": code or 0})); sys.exit()
 try:
     r = pauses.find_pauses(q["net"], q["id"])
-    out = {"inSet": False} if not r["in_set"] else {"inSet": True, "round": r["round"], "head": r["head"], "tip": r["tip"], "pace": r["pace"], "knownUntil": r["known_until"],
+    out = {"inSet": False} if not r["in_set"] else {"inSet": True, "round": r["round"], "head": r["head"], "tip": r["tip"], "seenAt": r["seen_at"], "pace": r["pace"], "knownUntil": r["known_until"],
                                                     "starts": r["starts"], "share": r["share"], "shareEpoch": r["share_epoch"], "pauses": [{"from": a, "to": b} for a, b in r["pauses"]]}
 except pauses.Refused as e: out = {"error": str(e)}
 print(json.dumps(out))

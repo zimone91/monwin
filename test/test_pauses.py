@@ -78,7 +78,7 @@ class Pauses(unittest.TestCase):
             for low_first in (True, False):
                 c = pauses.Chain("mainnet"); a, b = c.pair; low, high = (1000, T, 5000), (1000 + blocks, T + seconds, 5000 + blocks)
                 told, what = {a: low if low_first else high, b: high if low_first else low}, "%d blocks and %d s apart, %s first" % (blocks, seconds, "the lower" if low_first else "the higher")
-                c.one = lambda i, calls, read, c=c, told=told, high=high: read([dict(zip(("number", "timestamp", "slotNumber"), map(hex, told.get(c.pair[i], high))))])
+                c.one = lambda i, calls, read, c=c, told=told, high=high: read(pauses.Got([dict(zip(("number", "timestamp", "slotNumber"), map(hex, told.get(c.pair[i], high))))], (0, 0)))
                 c.blocks = lambda x, y, full=False, low=low, high=high: [(x, *(low if x == low[0] else high)[1:], 1)]
                 got, lower = c.height(), a if low_first else b
                 if taken: self.assertEqual((got[0], lower.out), (low[0], False), what)

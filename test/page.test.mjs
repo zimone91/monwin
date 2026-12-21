@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { browser, fakeRpc, restore, PLAIN } from './dom.mjs';
-import { NETWORKS } from '../chain.js';
+import { NETWORKS, findPauses } from '../chain.js';
 
 let n = 0, current = null;                                            // current: the page of the test that runs
 // after a test its page calls off a reading still on its way, as when another ID is typed, and has a moment to say so in its own
@@ -557,4 +557,97 @@ test('r6 a page writes only into the document it was loaded into: a reading that
     assert.equal(next.$('out').hidden, true, 'the page showed its answer in another document');
     assert.doesNotMatch(next.$('code').textContent, /PAUSES=/, next.$('code').textContent); assert.equal(next.$('state').textContent, '', next.$('state').textContent);
   } finally { h.restore(); p.rpc.stop(); }
+});
+
+// ---- 2.5 of the sixth review (Codex, 21 December): the countdown goes on from the moment the earlier question for the newest block went
+// out, not from when its answer came; the times of the day go from the newest block both servers had, for the round at which the
+// countdown ends. The command line: chain.test.mjs.
+const HM = (t) => new Date(t * 1000).toISOString().slice(11, 16);
+test('r6 2.5 one server keeps its answer for the newest block 12 s: the pause that began meanwhile is not in the command', async () => {
+  const p = await page({ ...PLAIN, tip: 131406515, servers: [{ by: 'Foundation', hold_latest: 12 }, { by: 'other' }] });
+  try {
+    await p.ask(109);
+    assert.equal(p.$('out').hidden, false, p.$('state').textContent); assert.match(p.$('code').textContent, /PAUSES="/, p.$('code').textContent);
+    assert.doesNotMatch(p.$('code').textContent, /131567533-131568639/, p.$('code').textContent);
+  } finally { p.rpc.stop(); }
+});
+test('r6 2.5 the last 30 blocks each 4 s later than the one before: the times of the day in the table go from the newest block', async () => {
+  const late = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [131406471 + i, 4 * (i + 1)]));
+  const rpc = await fakeRpc({ ...PLAIN, tip: 131406500, servers: [{ by: 'Foundation', bad_times: late }, { by: 'other', bad_times: late }] }); rpc.use(NETWORKS);
+  const tipTime = (await rpc.time()) + 120, b = browser(tipTime + 1); current = b; await import(`../page.js?page=${++n}`); const p = { ...b, rpc };
+  try {
+    await p.ask(109);
+    const tr = p.$('rows').children[0], tip = await rpc.round(131406500);
+    assert.ok(tr, p.$('state').textContent); assert.equal(tr.children[0].textContent, HM(tipTime + (Number(tr.dataset.from) + 4 - tip) * 0.3));
+  } finally { p.rpc.stop(); }
+});
+test('r6 2.5 the edge of a minute: the time of a pause in the table, on the card and on its bar is that of its first round + 4, the minute in which the countdown ends', async () => {
+  const one = await fakeRpc(PLAIN); one.use(NETWORKS); let r;
+  try { r = await findPauses('mainnet', 109); } finally { one.stop(); }
+  // a pause of 4 minutes or more, 2 to 50 minutes ahead, whose countdown ends less than a second after a minute begins once the times of
+  // the blocks are d whole seconds later; and its first round by block H, as the page counted before, in the minute before
+  const lasts = (q) => (q.to - q.from) * r.pace, pick = r.pauses.filter((q) => lasts(q) >= 240 && (q.from - r.tip) * r.pace > 120 && (q.from - r.tip) * r.pace < 3000).map((q) => {
+    const x = r.tipTime + (q.from + 4 - r.tip) * r.pace, d = Math.ceil(60 - (x % 60));
+    return { q, d, want: HM(x + d), old: HM(r.headTime + d + (q.from - r.round) * r.pace) };
+  }).find((c) => c.want !== c.old);
+  assert.ok(pick, 'no pause at the edge of a minute');
+  const rpc = await fakeRpc({ ...PLAIN, servers: [{ by: 'Foundation', time_shift: pick.d }, { by: 'other', time_shift: pick.d }] }); rpc.use(NETWORKS);
+  const b = browser((await rpc.time()) + pick.d + 1); current = b; await import(`../page.js?page=${++n}`); const p = { ...b, rpc };
+  try {
+    await p.ask(109);
+    const tr = [...p.$('rows').children].find((t) => Number(t.dataset.from) === pick.q.from), bar = p.$('strip').querySelector(`[data-rw="bar-${pick.q.from}"]`);
+    assert.ok(tr && bar, `the pause ${pick.q.from} is not drawn`);
+    const [, m, s] = tr.children[2].textContent.match(/^(\d+) min (\d+) s$/), end = Date.now() / 1000 + Number(m) * 60 + Number(s);
+    assert.equal(tr.children[0].textContent, pick.want, 'the time in the table'); assert.equal(HM(end), pick.want, 'the minute in which the countdown ends');
+    assert.match(bar.getAttribute('aria-label'), new RegExp(`at ${pick.want} UTC`), bar.getAttribute('aria-label'));
+    assert.match(p.$('when').textContent, new RegExp(`^at ${pick.want} UTC`), 'the card: ' + p.$('when').textContent);    // the first pause of this chain
+  } finally { p.rpc.stop(); }
+});
+test('r6 2.5 the edge of a minute while a pause is on: the card says when the next one starts as the table does, for its first round + 4', async () => {
+  const one = await fakeRpc(PLAIN); one.use(NETWORKS); let r;
+  try { r = await findPauses('mainnet', 109); } finally { one.stop(); }
+  const fit = r.pauses.filter((q) => (q.to - q.from) * r.pace >= 240 && q.from > r.tip), [q1, q2] = fit;
+  const x = r.tipTime + (q2.from + 4 - r.tip) * r.pace, d = Math.ceil(60 - (x % 60)), want = HM(x + d);
+  assert.notEqual(want, HM(x + d - 4 * r.pace), 'the test does not stand at the edge of a minute');
+  const rpc = await fakeRpc({ ...PLAIN, servers: [{ by: 'Foundation', time_shift: d }, { by: 'other', time_shift: d }] }); rpc.use(NETWORKS);
+  const b = browser((await rpc.time()) + d + 1); current = b; await import(`../page.js?page=${++n}`); const p = { ...b, rpc };
+  try {
+    await p.ask(109);
+    p.pass((q1.from + 4 - r.tip) * r.pace + 10); p.tick();            // 10 s into the first pause
+    assert.match(p.$('what').textContent, /pause is on/, p.$('what').textContent);
+    assert.match(p.$('when').textContent, new RegExp(`wait for the next one, at ${want} UTC`), p.$('when').textContent);
+    assert.equal([...p.$('rows').children].find((t) => Number(t.dataset.from) === q2.from)?.children[0].textContent, want, 'the table');
+  } finally { p.rpc.stop(); }
+});
+
+// ---- 2.7 of the sixth review: however a reading ends, what it still has on its way ends with it, and only its own
+test('r6 2.7 a server that fails twice, while the other one and the file of names are on their way: both are called off with the refusal, three requests in all', async () => {
+  const p = await page({ ...PLAIN, servers: [{ by: 'Foundation', dead: true }, { by: 'other' }] }), real = globalThis.fetch, B = p.rpc.urls[1], live = new Set();
+  let posts = 0;
+  globalThis.fetch = (url, o) => {                                    // the other server and the file of names answer only when called off
+    const u = String(url); if (p.rpc.urls.includes(u)) posts++;
+    if (u !== B && !u.endsWith('validators-mainnet.json')) return real(url, o);
+    return new Promise((ok, no) => { live.add(o.signal); o.signal.addEventListener('abort', () => { live.delete(o.signal); no(new DOMException('This operation was aborted', 'AbortError')); }); });
+  };
+  try {
+    p.$('id').value = '109'; p.$('form').requestSubmit();
+    await until(() => p.$('state').className.includes('rw-bad'), 'the refusal'); await settle();
+    assert.match(p.$('state').textContent, /does not answer/, p.$('state').textContent);
+    assert.equal(live.size, 0, `${live.size} requests still on their way after the refusal`); assert.equal(posts, 3, 'requests to the servers');
+  } finally { globalThis.fetch = real; p.rpc.stop(); }
+});
+test('r6 2.7 the field changed and Show pauses pressed at once while a reading is on its way: the first one is called off, the second gives its answer', async () => {
+  const p = await page(PLAIN), real = globalThis.fetch; let slow = 2;
+  // the first two requests, the newest block from each server, take 2 s, and end at once when they are called off
+  globalThis.fetch = (url, o) => {
+    if (!p.rpc.urls.includes(String(url)) || slow-- <= 0) return real(url, o);
+    return new Promise((ok, no) => { const t = setTimeout(() => real(url, o).then(ok, no), 2000); o.signal.addEventListener('abort', () => { clearTimeout(t); no(new DOMException('This operation was aborted', 'AbortError')); }); });
+  };
+  try {
+    p.$('id').value = '109'; p.$('form').requestSubmit(); await settle();
+    assert.equal(p.$('go').disabled, true, 'the first reading ended before the test went on');
+    p.$('id').value = '1090'; p.$('id').dispatch('input'); p.$('id').value = '109'; p.$('form').requestSubmit();
+    for (let i = 0; i < 600 && p.$('go').disabled; i++) await settle();
+    assert.equal(p.$('out').hidden, false, p.$('state').textContent); assert.match(p.$('code').textContent, /validator 109\n/, p.$('code').textContent);
+  } finally { globalThis.fetch = real; p.rpc.stop(); }
 });

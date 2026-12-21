@@ -27,7 +27,9 @@ of its newest block, a second earlier and a round lower), new_by_number (n: its 
 number give a newer version, a second later and a round higher), climb ([k, d]: the first time a server is asked for its newest block by
 its number, the chain grows by k blocks with only d rounds more, once for all servers), error_items ({block: "error" or "null"}: where
 the header of that block is asked for by its number, that one call gives an error, or no result, and the other calls of the answer are
-right). Default: two good servers. A trap server is not given to the programs.
+right), hold_latest (seconds that it keeps back a ready answer that holds its newest block asked for as "latest": the answer says what
+the chain was when it was asked), fail_first (n: its first n requests answer HTTP 500). Default: two good servers. A trap server is not
+given to the programs.
 
 GET /offsets?o= sets the offsets anew: the chain then gives other rounds for blocks read before, as a server that changes its mind would.
 GET /truth?id=&a=&b= on any port gives the own rounds in [a, b) of the true chain, GET /either?id=&a=&b= those that are own by the set of
@@ -163,7 +165,8 @@ def handler(srv):
             for i in range(len(b)): self.wfile.write(b[i:i + 1]); self.wfile.flush(); time.sleep(1)
         def do_POST(self):
             srv.hits += 1; qs = json.loads(self.rfile.read(int(self.headers["Content-Length"]))); one = not isinstance(qs, list); qs = [qs] if one else qs
-            srv.times.append([time.monotonic(), len(qs), self.headers.get("User-Agent", "")])
+            srv.times.append([time.monotonic(), len(qs), self.headers.get("User-Agent", ""), time.time()])      # the last: the clock of this computer
+            if srv.hits <= srv.c.get("fail_first", 0): return self.reply({"error": "down"}, 500)
             if srv.c.get("slow"): time.sleep(srv.c["slow"])
             if srv.c.get("huge"): return self.huge(qs, srv.c["huge"])
             if srv.c.get("dead"): return self.reply({"error": "down"}, 500)
@@ -186,6 +189,8 @@ def handler(srv):
             if srv.c.get("no_jsonrpc"):
                 for x in out: del x["jsonrpc"]
             if srv.c.get("reverse"): out.reverse()
+            if srv.c.get("hold_latest") and any(q.get("method") == "eth_getBlockByNumber" and (q.get("params") or [None])[0] == "latest" for q in qs):
+                time.sleep(srv.c["hold_latest"])
             self.reply(out[0] if one else out, drip=srv.c.get("drip", False))
         def huge(self, qs, h):
             ch = h.get("char", "x"); base = json.dumps([{"jsonrpc": "2.0", "id": q.get("id"), "result": "0x7", "pad": ""} for q in qs], ensure_ascii=False).encode()

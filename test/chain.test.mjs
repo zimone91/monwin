@@ -431,7 +431,7 @@ test('r6 2.9 the limits of height(): newest blocks 60 blocks and 5 s apart are t
   for (const [blocks, seconds, taken] of [[60, 5, true], [61, 5, false], [60, 6, false]]) for (const lowFirst of [true, false]) {
     const c = new Chain('mainnet'), [A, B] = c.pair, low = { b: 1000, t: T, slot: 5000 }, high = { b: 1000 + blocks, t: T + seconds, slot: 5000 + blocks };
     const told = new Map([[A, lowFirst ? low : high], [B, lowFirst ? high : low]]), what = `${blocks} blocks and ${seconds} s apart, ${lowFirst ? 'the lower first' : 'the higher first'}`;
-    c.one = async (i, calls, read) => { const r = told.get(c.pair[i]) ?? high; return read([{ number: hx(r.b), timestamp: hx(r.t), slotNumber: hx(r.slot) }]); };
+    c.one = async (i, calls, read) => { const r = told.get(c.pair[i]) ?? high; return read(Object.assign([{ number: hx(r.b), timestamp: hx(r.t), slotNumber: hx(r.slot) }], { sent: { at: 0, mono: 0 } })); };
     c.blocks = async (from) => { const r = from === low.b ? low : high; return [{ ...r, author: 1 }]; };
     const got = await c.height(), lower = lowFirst ? A : B;
     if (taken) { assert.equal(got.latest, low.b, what); assert.equal(c.out.size, 0, what); }
@@ -468,6 +468,45 @@ test('r6 2.9 the misses of a server are its own: the server that takes the place
   for (const who of ['js', 'py']) await scene({ ...PLAIN, servers: [{ by: MF, flaky_slots: { [PLAIN.tip - 31]: 1000 } }, { by: GS }, { by: MF, flaky_slots: { [PLAIN.tip - 31]: 1 } }] }, async (rpc) => {
     const r = who === 'js' ? await js(rpc, 109, { fixed: true }) : await python({ net: 'mainnet', id: 109, rpc: rpc.urls, by: rpc.by, fixed: true });
     await truthful(rpc, 109, r, who); assert.ok((await rpc.hits(2)) > 0, `${who}: C was not asked`);
+  });
+});
+
+// ---- 2.5 of the sixth review (Codex, 21 December), the command line: the countdown goes on from the moment the earlier question for the
+// newest block went out, not from when its answer came; the times of the day go from the newest block both servers had, for the round at
+// which the countdown ends; the first line keeps the real time of block H. The page: page.test.mjs.
+const HM = (t) => new Date(t * 1000).toISOString().slice(11, 16);
+test('r6 2.5 one server keeps its answer for the newest block 12 s: the command line holds no pause that began meanwhile', () =>
+  scene({ ...PLAIN, tip: 131406515, servers: [{ by: MF, hold_latest: 12 }, { by: GS }] }, async (rpc) => {
+    const cli = await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by, fixed: true });
+    assert.match(cli.out ?? '', /PAUSES="/, JSON.stringify(cli)); assert.doesNotMatch(cli.out, /131567533-131568639/, cli.out);
+  }));
+test('r6 2.5 the last 30 blocks each 4 s later than the one before: the command line counts the times of the day from the newest block', () => {
+  const late = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [131406471 + i, 4 * (i + 1)]));
+  return scene({ ...PLAIN, tip: 131406500, servers: [{ by: MF, bad_times: late }, { by: GS, bad_times: late }] }, async (rpc) => {
+    const cli = await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by, fixed: true }), out = cli.out ?? JSON.stringify(cli);
+    const tipTime = (await rpc.time()) + 120, tip = await rpc.round(131406500), [, at, from] = out.match(/^ {2}(\d\d:\d\d) UTC .* (\d+)-\d+$/m) ?? [];
+    assert.equal(at, HM(tipTime + (Number(from) + 4 - tip) * 0.3), out);
+    assert.match(out, new RegExp(`block 131406470 in round \\d+ at ${HM(tipTime - 120 - 9)} UTC`), out);      // block H, at its own time
+  });
+});
+
+test('r6 2.5 one server answers its first question with HTTP 500 and the second a second later: each program counts from the question to the other one, the earlier', async () => {
+  for (const who of ['js', 'py']) await scene({ ...PLAIN, servers: [{ by: MF, fail_first: 1 }, { by: GS }] }, async (rpc) => {
+    const r = who === 'js' ? await js(rpc, 109, { fixed: true }) : await python({ net: 'mainnet', id: 109, rpc: rpc.urls, by: rpc.by, fixed: true });
+    assert.ok(!r.error && r.inSet, `${who}: ${r.error}`);
+    const [b0] = await rpc.times(1), [, a1] = await rpc.times(0);           // the first question to the other server, the second to the one that failed
+    assert.ok(a1[3] - b0[3] > 0.9, `${who}: the second question went out ${a1[3] - b0[3]} s after the other one`);
+    assert.ok(r.seenAt <= b0[3] + 0.05 && r.seenAt > b0[3] - 1, `${who}: counted from ${r.seenAt}, the other server was asked at ${b0[3]}, the one that failed again at ${a1[3]}`);
+  });
+});
+test('r6 2.5 the edge of a minute on the command line: the time of a pause is that of its first round + 4, where the countdown ends', async () => {
+  let r; await scene(PLAIN, async (rpc) => { r = await js(rpc, 109, { fixed: true }); });
+  const q = r.pauses.find((x) => (x.to - x.from) * r.pace >= 240 && (x.from - r.tip) * r.pace > 120), x = r.tipTime + (q.from + 4 - r.tip) * r.pace;
+  const d = Math.ceil(60 - (x % 60)), want = HM(x + d);
+  assert.notEqual(want, HM(x + d - 4 * r.pace), 'the test does not stand at the edge of a minute');
+  await scene({ ...PLAIN, servers: [{ by: MF, time_shift: d }, { by: GS, time_shift: d }] }, async (rpc) => {
+    const cli = await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by, fixed: true }), out = cli.out ?? JSON.stringify(cli);
+    assert.match(out, new RegExp(`^ {2}${want} UTC .* ${q.from}-${q.to}$`, 'm'), out);
   });
 });
 

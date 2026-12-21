@@ -125,6 +125,7 @@ class Server {
     const body = JSON.stringify(calls.map(([method, params], id) => ({ jsonrpc: '2.0', id, method, params })));
     // 15 s for the whole answer, and a reading that is called off ends its request at once, or sends none: also between two requests
     signal?.throwIfAborted();
+    const went = { at: clock(), mono: performance.now() };            // when the request goes out, after any wait for the rate
     const stop = new AbortController(), off = () => stop.abort(), limit = setTimeout(off, 15000); signal?.addEventListener('abort', off);
     try {
       try { res = await fetch(this.url, { method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' }, body, signal: stop.signal }); }
@@ -140,7 +141,8 @@ class Server {
       if (x?.jsonrpc !== '2.0') throw new Error('gives an answer that is not JSON-RPC 2.0');
       if (!Number.isInteger(x.id) || x.id < 0 || x.id >= calls.length || got[x.id]) throw new Error('gives an answer with a wrong or repeated id'); got[x.id] = x;
     }
-    return got.map((x) => (x.error != null || x.result == null ? new Missing(`gives an error: ${String(x.error?.message ?? 'no result').slice(0, 100)}`) : x.result));
+    // an answer is no older than the moment its request went out: that goes with it, as sent (see height), which no comparison sees
+    return Object.defineProperty(got.map((x) => (x.error != null || x.result == null ? new Missing(`gives an error: ${String(x.error?.message ?? 'no result').slice(0, 100)}`) : x.result)), 'sent', { value: went });
   }
   /**
    * in requests of at most BATCH calls, and never more calls in one request than the rate allows in a second (a whole number from 1);
@@ -148,7 +150,7 @@ class Server {
    */
   async ask(calls, signal) {
     const out = [], n = Math.min(BATCH, this.rate);
-    for (let i = 0; i < calls.length; i += n) { const part = await this.post(calls.slice(i, i + n), signal), miss = part.find((x) => x instanceof Missing); if (miss) throw new Error(miss.why); out.push(...part); }
+    for (let i = 0; i < calls.length; i += n) { const part = await this.post(calls.slice(i, i + n), signal), miss = part.find((x) => x instanceof Missing); if (miss) throw new Error(miss.why); out.push(...part); if (!out.sent) Object.defineProperty(out, 'sent', { value: part.sent }); }
     return out;
   }
 }
@@ -195,20 +197,24 @@ export class Chain {
 
   /**
    * The newest block, as the slower of the two servers has it, and what each server says of its own newest block: { latest, low, high,
-   * seenAt, seen }, low and high as { b, t, slot }, slot null where a server gives no round. seenAt is the moment by the clock of this
-   * computer, seen by one that does not jump (performance.now()); the countdown goes on from there. A higher block with an earlier time,
+   * seenAt, seen }, low and high as { b, t, slot, sent }, slot null where a server gives no round. seenAt and seen are the moment the
+   * earlier of the two questions went out, after any wait for the rate, by the clock of this computer and by one that does not jump
+   * (performance.now()). The countdown goes on from there: an answer is no older than its question, so an answer that is late on its way
+   * makes the countdown shorter, never longer. A higher block with an earlier time,
    * or one block with two times or two rounds, is refused. One further behind the other than LAG blocks, or than SKEW seconds by those two
    * times, gives its place: its newest round would already be an old one. tipOf() then holds the two to the block read by its number.
    */
   async height() {
     for (;;) {
-      const get = (i) => this.one(i, [['eth_getBlockByNumber', ['latest', false]]], ([h]) => {
+      const get = (i) => this.one(i, [['eth_getBlockByNumber', ['latest', false]]], (got) => {
+        const [h] = got;
         if (!h || typeof h !== 'object') throw new Error('gives no newest block');
         const b = num(h.number, 'a block number'), t = num(h.timestamp, 'a time');
         if (t < TIMES[0] || t > TIMES[1]) throw new Error(`gives a time of block ${b} that cannot be right`);
-        return { b, t, slot: h.slotNumber == null ? null : num(h.slotNumber, 'a round') };
+        return { b, t, slot: h.slotNumber == null ? null : num(h.slotNumber, 'a round'), sent: got.sent };
       });
-      const [x, y] = await Promise.all([get(0), get(1)]), seenAt = clock(), seen = performance.now(), blocks = Math.abs(x.b - y.b), seconds = Math.abs(x.t - y.t);
+      const [x, y] = await Promise.all([get(0), get(1)]), seenAt = Math.min(x.sent.at, y.sent.at), seen = Math.min(x.sent.mono, y.sent.mono);
+      const blocks = Math.abs(x.b - y.b), seconds = Math.abs(x.t - y.t);
       if (Math.sign(x.b - y.b) * Math.sign(x.t - y.t) < 0 || (x.b === y.b && x.t !== y.t)) throw this.differ('the times of their newest blocks');
       if (x.b === y.b && x.slot !== null && y.slot !== null && x.slot !== y.slot) throw this.differ('the rounds of their newest blocks');
       const lo = x.b <= y.b ? 0 : 1, low = [x, y][lo], high = [x, y][1 - lo];
@@ -413,7 +419,7 @@ export async function findPauses(network, id, say = () => {}, limit = {}) {
   for (const s of [now, next]) if (s && s.list.length < chain.net.least) {
     throw new Error(`The public RPC gave only ${s.list.length} validators in the active set of ${network}, fewer than the ${chain.net.least} that MONwin expects. That is suspiciously small, so there are no pauses from it.`);
   }
-  if (!now.has(id) && !next?.has(id)) return { epoch, nextKnown, inSet: false, head: H, latest, seenAt, seen };     // when it saw the chain, as below
+  if (!now.has(id) && !next?.has(id)) return { net: network, id, epoch, nextKnown, inSet: false, head: H, latest, seenAt, seen };     // when it saw the chain, as below
 
   say('Finding the current round');
   const head = await chain.blocks(H - LOOK + 1, H, { full: true });  // these ten need their rounds: a server without them gives its place
@@ -455,7 +461,7 @@ export async function findPauses(network, id, say = () => {}, limit = {}) {
   // stake, commission and share as they count in this epoch, or in the next one for a validator that only joins there
   const set = now.has(id) ? now : next, self = set.list.find((v) => v.id === id);
   return {
-    epoch, nextKnown, inSet: true, head: H, latest, round, pace, headTime, tip, tipTime, seenAt, seen, starts, servers: chain.pair.map((s) => s.host),
+    net: network, id, epoch, nextKnown, inSet: true, head: H, latest, round, pace, headTime, tip, tipTime, seenAt, seen, starts, servers: chain.pair.map((s) => s.host),
     stake: Number(self.stake) / 1e18, commission: Number(self.commission) / 1e18,                // in MON, and as a part of 1
     knownUntil: end, share: set.share(id), shareEpoch: set === now ? epoch : epoch + 1, pauses: pauses(mine, 1).filter((p) => p.to > round),
   };
