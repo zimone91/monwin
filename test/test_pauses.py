@@ -84,4 +84,21 @@ class Pauses(unittest.TestCase):
                 if taken: self.assertEqual((got[0], lower.out), (low[0], False), what)
                 else: self.assertTrue(lower.out, what + ": the lower server stayed"); self.assertEqual(got[0], high[0], what)
 
+    # ---- the seventh review (Codex, 21 December): the rules of unfit() on small examples, as in chain.test.mjs
+    def test_unfit_small_examples(self):
+        o = lambda b, slot, sent, came, s="A": {"b": b, "slot": slot, "t": 0, "s": s, "sent": (0, sent), "came": (0, came)}
+        def said(told):
+            x = pauses.unfit(told); return x and [x[0]["slot"], x[1]["slot"], x[2]]
+        for told, want, what in (([o(10, 100, 0, 1), o(10, 100, 0, 1, "B")], None, "one block, one round, at once"),
+                                 ([o(10, 100, 0, 1), o(10, 101, 0, 1, "B")], [100, 101, True], "one block, two rounds, at once"),
+                                 ([o(10, 100, 0, 1), o(10, 101, 2, 3)], None, "a round higher later: proposed again"),
+                                 ([o(10, 101, 2, 3), o(10, 100, 0, 1)], None, "the same, the later one first in the list"),
+                                 ([o(10, 101, 0, 1), o(10, 100, 2, 3)], [101, 100, False], "a round lower later"),
+                                 ([o(10, 100, 2, 3), o(10, 101, 0, 1)], [101, 100, False], "the same, the later one first in the list"),
+                                 ([o(10, 101, 0, 2), o(10, 100, 2, 3)], [101, 100, True], "an answer that came as the other was asked: at once"),
+                                 ([o(10, 100, 0, 1), o(20, 109, 2, 3)], [100, 109, False], "10 blocks more with 9 rounds more"),
+                                 ([o(20, 119, 0, 1), o(10, 110, 2, 3)], [119, 110, False], "a step back of 10 blocks with 9 rounds"),
+                                 ([o(20, 120, 0, 1), o(10, 110, 2, 3)], None, "a step back of 10 blocks with 10 rounds")):
+            self.assertEqual(said(told), want, what)
+
 if __name__ == "__main__": unittest.main()

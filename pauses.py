@@ -32,8 +32,9 @@ class Missing:
     """one call of an answer that came, which itself gave an error or no result: it takes nothing from the other calls of that answer"""
     def __init__(self, why): self.why = why
 class Got(list):
-    """the results of a question, and sent: when its first request went out, (time.time(), time.monotonic()); an answer is no older"""
-    def __init__(self, rows=(), sent=None): super().__init__(rows); self.sent = sent
+    """the results of a question; sent: when its first request went out, came: when its last answer had come and was read, each as
+    (time.time(), time.monotonic()); an answer is no older than sent and no younger than came"""
+    def __init__(self, rows=(), sent=None, came=None): super().__init__(rows); self.sent, self.came = sent, came
 BACK = (1000, 400, 150)                              # blocks back for the length of a round: most servers give rounds only for the newest ~1000 blocks
 TIMES = (1_500_000_000, 4_100_000_000)               # seconds: the time of a block is from 2017 to 2100, else it is no date
 SKEW = 5                                             # seconds that the newest block of one server may be behind that of the other (see chain.js)
@@ -159,6 +160,7 @@ class Server:
         try: raw = whole(urllib.request.Request(self.url, data=body, headers={"Content-Type": "application/json", "User-Agent": "monwin"}), TIMEOUT)
         except urllib.error.HTTPError as e: raise ValueError("answers HTTP %d" % e.code)
         except Exception as e: raise ValueError("cannot be reached (%s)" % e)
+        came = (time.time(), time.monotonic())                # the whole answer has come and is read
         try: out = json.loads(raw)
         except ValueError: raise ValueError("gives an answer that is not JSON")
         if not isinstance(out, list) or len(out) != len(calls): raise ValueError("gives %s answers to %d questions" % (len(out) if isinstance(out, list) else "no list of", len(calls)))
@@ -168,7 +170,7 @@ class Server:
             i = x.get("id")
             if type(i) is not int or not 0 <= i < len(calls) or i in got: raise ValueError("gives an answer with a wrong or repeated id")
             got[i] = x
-        res = Got(sent=sent)                                  # an answer is no older than the moment its request went out (see height)
+        res = Got(sent=sent, came=came)                       # no older than its request, no younger than its answer (see height, tip_of)
         for i in range(len(calls)):
             e = got[i].get("error")
             res.append(Missing("gives an error: %s" % str(e.get("message", "no result") if isinstance(e, dict) else "no result")[:100]) if e is not None or got[i].get("result") is None else got[i]["result"])
@@ -180,7 +182,7 @@ class Server:
         for i in range(0, len(calls), n):
             part = self.post(calls[i:i + n]); miss = next((x for x in part if isinstance(x, Missing)), None)
             if miss: raise ValueError(miss.why)
-            out += part; out.sent = out.sent or part.sent
+            out += part; out.sent, out.came = out.sent or part.sent, part.came
         return out
 
 class Chain:
@@ -191,6 +193,7 @@ class Chain:
         self.pool = [Server(u, (net.get("by") or net["rpc"])[i], net.get("rate", 15)) for i, u in enumerate(net["rpc"])]
         random.shuffle(self.pool)                                                    # none gets all the requests
         self.pair = [self.pool[0], None]; self.pair[1] = self.pick(self.pair[0])
+        self.told = []      # what the servers told of their newest blocks in this reading, as told in chain.js: dicts b, slot, t, s, sent, came
     def pick(self, other):
         """a server that is not in use and has not failed, of another provider than `other` if there is one"""
         free = [s for s in self.pool if not s.out and s not in self.pair]
@@ -215,30 +218,34 @@ class Chain:
         with ThreadPoolExecutor(2) as ex: a, b = ex.map(lambda i: self.one(i, calls, read), (0, 1))
         if a != b: raise self.differ(what)
         return a
-    def differ(self, what):
+    def differ(self, what, servers=None):
+        a, b = servers or self.pair                  # the pair, or the two that told something at once (see tip_of)
         return Refused("Two public RPC servers, %s and %s, disagree about %s. MONwin gives no pauses from such answers. Try again in a few minutes."
-                       % (self.pair[0] and self.pair[0].host, self.pair[1] and self.pair[1].host, what))
+                       % (a and a.host, b and b.host, what))
     def read(self, data, block): return ("eth_call", [{"to": STAKING, "data": data}, hex(block)])
 
     def height(self):
         """the newest block, as the slower of the two servers has it, and what each server says of its own newest block: (latest, low, high,
         seen_at, seen_mono), low and high as (block, time, round or None, sent), as height() in chain.js: seen_at and seen_mono are the moment
         the earlier of the two questions went out, after any wait for the rate. A higher block with an earlier time, or one block with two
-        times or two rounds, is refused; one further behind the other than LAG blocks or SKEW seconds gives its place"""
-        def newest(x):
+        times or two rounds, is refused; one further behind the other than LAG blocks or SKEW seconds gives its place. The sixth value is the
+        pair that answered, as tip_of() needs it; what each told goes into told, before any of them gives its place"""
+        def newest(x, i):
             h = x[0]
             if not isinstance(h, dict): raise ValueError("gives no newest block")
             b, t = num(h.get("number"), "a block number"), num(h.get("timestamp"), "a time")
             if not TIMES[0] <= t <= TIMES[1]: raise ValueError("gives a time of block %d that cannot be right" % b)
-            return b, t, None if h.get("slotNumber") is None else num(h.get("slotNumber"), "a round"), x.sent
+            return b, t, None if h.get("slotNumber") is None else num(h.get("slotNumber"), "a round"), x.sent, x.came, self.pair[i]
         while True:
-            get = lambda i: self.one(i, [("eth_getBlockByNumber", ["latest", False])], newest)
+            get = lambda i: self.one(i, [("eth_getBlockByNumber", ["latest", False])], lambda x: newest(x, i))
             with ThreadPoolExecutor(2) as ex: x, y = ex.map(get, (0, 1))
             seen_at, seen_mono = min(x[3][0], y[3][0]), min(x[3][1], y[3][1])      # the earlier question: an answer is no older than it
+            for z in (x, y):
+                if z[2] is not None: self.told.append({"b": z[0], "slot": z[2], "t": z[1], "s": z[5], "sent": z[3], "came": z[4]})
             if (y[0] - x[0]) * (y[1] - x[1]) < 0 or (x[0] == y[0] and x[1] != y[1]): raise self.differ("the times of their newest blocks")
             if x[0] == y[0] and None not in (x[2], y[2]) and x[2] != y[2]: raise self.differ("the rounds of their newest blocks")
             lo = 0 if x[0] <= y[0] else 1; low, high = (x, y)[lo], (x, y)[1 - lo]
-            if high[0] - low[0] <= LAG and abs(high[1] - low[1]) <= SKEW: return low[0], low, high, seen_at, seen_mono
+            if high[0] - low[0] <= LAG and abs(high[1] - low[1]) <= SKEW: return low[0], low, high, seen_at, seen_mono, (x[5], y[5])
             with self.lock: self.drop(lo, "is %d blocks behind" % (high[0] - low[0]) if high[0] - low[0] > LAG else "is %d s behind" % abs(high[1] - low[1]))
     def epoch(self, H):
         """(epoch, next_known) at block H: next_known from the last block of an epoch on, when the stakes of the next one are fixed"""
@@ -276,7 +283,7 @@ class Chain:
         rows = self.both([("eth_call", [{"to": MULTICALL, "data": pack_calls([GET["validator"] + word(i) for i in ids])}, hex(H)])], stakes, "the stakes at block %d" % H)
         if len(set(r[0] for r in rows)) != len(rows): raise Refused("Two validators from the RPC have the same key. MONwin gives no pauses from it.")
         return Schedule(rows)
-    def blocks(self, a, b, full=False):
+    def blocks(self, a, b, full=False, told=False):                 # told: every header that comes goes into self.told (see tip_of)
         """blocks a..b: [(block, time, slot, author)]; slot is the round (slotNumber) when both servers give it, else None: one server alone is not
         believed. As blocks() in chain.js: whatever comes from a server is kept field by field, call by call, and everything that both
         servers gave is compared before anything is asked again or a server is replaced: a value that
@@ -288,7 +295,7 @@ class Chain:
         parts = [([("eth_getBlockByNumber", [hex(x), False]) for x in bs], header), ([self.read(GET["proposer"], x) for x in bs], author)]
         misses = {}                                                  # how often a server, itself and not its place, came back short
         while True:
-            with ThreadPoolExecutor(2) as ex: (s0, p, w0), (s1, q, w1) = list(ex.map(lambda i: self.side(i, bs, parts), (0, 1)))
+            with ThreadPoolExecutor(2) as ex: (s0, p, w0), (s1, q, w1) = list(ex.map(lambda i: self.side(i, bs, parts, told), (0, 1)))
             if any(differs(x, y) for x, y in zip(p, q)): raise self.differ("blocks %d-%d" % (a, b))
             short = [short_of(p, w0, full), short_of(q, w1, full)]
             if not short[0] and not short[1]:
@@ -304,7 +311,7 @@ class Chain:
                     with self.lock:
                         if self.pair[i] is s: self.drop(i, short[i])
             if again: time.sleep(1)
-    def side(self, i, bs, parts):
+    def side(self, i, bs, parts, told=False):
         """what the server in place i gives about blocks bs, as side() in chain.js: (server, rows, why). The calls go in requests of BATCH as
         before, the headers first: a request that fails takes nothing away from one that came, nor a call that gives an error or no result
         from the other calls of its answer. A row keeps what came for its block, BAD for a field that cannot be read, and no field when its
@@ -320,6 +327,8 @@ class Chain:
                 put, at = puts[k + j]; row = rows[at]
                 if isinstance(x, Missing): row["why"] = row.get("why") or x.why; continue      # nothing to compare, and the side is short
                 f = put(x, bs[at]); w = f.pop("why"); row.update(f); row["why"] = row.get("why") or w
+                if told and put is header and type(f.get("slot")) is int and type(f.get("t")) is int:
+                    self.told.append({"b": bs[at], "slot": f["slot"], "t": f["t"], "s": s, "sent": out.sent, "came": out.came})
         return s, rows, why
 
 def field(f):
@@ -362,25 +371,37 @@ def check(blocks, fits):
         if slot < b or (i and slot <= blocks[i - 1][2]): raise Refused("The rounds of %s from the RPC cannot be right. MONwin gives no pauses from them." % where)
         if not fits(slot, author): raise Refused("The authors of %s do not fit the schedule from the validators that the RPC gives. MONwin gives no pauses from it. Try again in a few minutes." % where)
 
+def unfit(told):
+    """two things the servers told of their newest blocks in this reading that cannot both be right, as unfit() in chain.js: (earlier,
+    later, at once), or None. A block has a round more for each block more than a lower one; at one block no round is lower than one told
+    before it, by the clock that does not jump; two answers whose times overlap give one block one round"""
+    for k, x in enumerate(told):
+        for y in told[k + 1:]:
+            once = not (x["came"][1] < y["sent"][1] or y["came"][1] < x["sent"][1])
+            a, b = (y, x) if not once and y["came"][1] < x["sent"][1] else (x, y)
+            lo, hi = (x, y) if x["b"] <= y["b"] else (y, x)
+            if (hi["slot"] - lo["slot"] < hi["b"] - lo["b"]) if lo["b"] < hi["b"] else (x["slot"] != y["slot"]) if once else (b["slot"] < a["slot"]): return a, b, once
+    return None
+
 def tip_of(chain, top, H, rnd, head_time):
     """the round and the time of block `latest` (top, from height()), read by its number from both servers, as tipOf() in chain.js:
     (latest, tip, tip_time, seen_at, seen_mono). What a server said of it as its newest block has to be what both give by number, else
-    both ask again, once, and a second time the reading is refused; the newest block has at least the round the servers gave before in
-    this reading for a block at its height or a lower one, and a round more for each block more, else the reading is refused, so a lower
-    round is never taken; a higher block that gives its round holds a round more for each block more;
-    and the round and the time are no lower than those of block H, the round by a round for each block between them"""
-    again, none, told = False, "The public RPC does not answer: ", []        # told: (block, round) the servers gave of their newest blocks
+    both ask again, once, and a second time the reading is refused; everything the servers told of their newest blocks in this reading
+    has to fit with everything else (unfit), so a lower round is never taken; the pair has to be the one that answered height(), else the
+    new pair says again; find_pauses calls this last. The newest block is not below block H, and its round and time are no lower than
+    those of block H, the round by a round for each block between them"""
+    again, none = False, "The public RPC does not answer: "
     while True:
-        latest, low, high, seen_at, seen_mono = top; pair = list(chain.pair)
-        try: z = chain.blocks(latest, latest, full=True)[0]
+        latest, low, high, seen_at, seen_mono, pair = top
+        try: z = chain.blocks(latest, latest, full=True, told=True)[0]
         except Refused as e:
             if str(e).startswith(none): raise Refused("The public RPC does not give the round of its newest block, so there are no pauses at all: " + str(e)[len(none):])
             raise
-        back = next(((b, r) for b, r in told if b <= latest and z[2] - r < latest - b), None)      # a round for each block at least
-        if back: raise Refused("The rounds that the RPC gave for block %d before and for block %d now cannot both be right. MONwin gives no pauses from them. Try again in a minute." % (back[0], latest))
-        told += [(x[0], x[2]) for x in (low, high, (latest, None, z[2])) if x[2] is not None]
-        if chain.pair != pair: top = chain.height(); continue           # a server gave its place: the new pair says again
-        if high[0] > latest and high[2] is not None and high[2] - z[2] < high[0] - latest: raise chain.differ("the rounds of their newest blocks")
+        bad = unfit(chain.told)
+        if bad and bad[2]: raise chain.differ("the rounds of their newest blocks", (bad[0]["s"], bad[1]["s"]))     # the two that told it at once
+        if bad: raise Refused("The rounds that the RPC gave for block %d before and for block %d now cannot both be right. MONwin gives no pauses from them. Try again in a minute." % (bad[0]["b"], bad[1]["b"]))
+        if tuple(chain.pair) != tuple(pair): top = chain.height(); continue      # a server gave its place: the new pair says again
+        if latest < H: raise Refused("The newest block that the RPC gives, %d, is older than block %d, which it gave before. MONwin gives no pauses from that. Try again in a minute." % (latest, H))
         fits = lambda r: r[1] == z[1] and (r[2] is None or r[2] == z[2])
         if fits(low) and (high[0] > latest or fits(high)):
             if z[2] < rnd + (latest - H) or z[1] < head_time: raise Refused("The rounds and times of blocks %d and %d from the RPC cannot be right. MONwin gives no pauses from them." % (H, latest))
@@ -393,7 +414,7 @@ def find_pauses(network, vid, say=lambda text: None):
     current round. Refused says why there is no answer."""
     chain = Chain(network); say("Reading the validators")
     for tries in range(3):
-        top = chain.height(); latest, _, _, seen_at, seen_mono = top; H = latest - BEHIND
+        top = chain.height(); latest, _, _, seen_at, seen_mono, _ = top; H = latest - BEHIND
         epoch, next_known = chain.epoch(H)
         if H - LOOK + 1 >= (epoch - 1) * EPOCH_BLOCKS + START_DELAY - 1: break      # from that block on, every block belongs to this epoch
         if tries == 2: raise Refused("Epoch %d has only just begun. Try again in a minute." % epoch)
@@ -410,7 +431,6 @@ def find_pauses(network, vid, say=lambda text: None):
     head = chain.blocks(H - LOOK + 1, H, full=True)                                  # these ten need their rounds: a server without them gives its place
     check(head, lambda r, who: now.leader(r) == who)
     rnd, head_time = head[-1][2], head[-1][1]
-    latest, tip, tip_time, seen_at, seen_mono = tip_of(chain, top, H, rnd, head_time)
     back = None
     for d in BACK:
         x = chain.blocks(H - d, H - d)[0]
@@ -434,6 +454,8 @@ def find_pauses(network, vid, say=lambda text: None):
             starts = [s]
         else: starts = [early, late]             # not known exactly: every start in between is possible, and a round in doubt counts as own
     else: starts = [rnd + (border - H) + START_DELAY]                             # the earliest it can begin; until then this schedule holds
+    # the newest block last: the pair that the reading ends with says it, and no server can give its place after it
+    latest, tip, tip_time, seen_at, seen_mono = tip_of(chain, top, H, rnd, head_time)
     first, last_start = starts[0], starts[-1]; end = first + EPOCH_BLOCKS if nxt else first
 
     say("Counting the pauses")

@@ -28,7 +28,11 @@ number give a newer version, a second later and a round higher), climb ([k, d]: 
 its number, the chain grows by k blocks with only d rounds more, once for all servers), error_items ({block: "error" or "null"}: where
 the header of that block is asked for by its number, that one call gives an error, or no result, and the other calls of the answer are
 right), hold_latest (seconds that it keeps back a ready answer that holds its newest block asked for as "latest": the answer says what
-the chain was when it was asked), fail_first (n: its first n requests answer HTTP 500). Default: two good servers. A trap server is not
+the chain was when it was asked), fail_first (n: its first n requests answer HTTP 500), retreat ([n, k]: after its first n answers for
+"latest" its newest block is k blocks lower, as a node behind the same address that lags; blocks above it are not there), author_errors
+({block: n}: its first n calls for the author of that block give an error, the other calls of the answer are right), first_latest ([n,
+k]: its first n answers for "latest" give the round k higher), by_number_slots ({block: [k1, k2, ...]}: its first answer for that block
+by its number gives the round k1 higher, the second k2 higher, and so on; then the true one). Default: two good servers. A trap server is not
 given to the programs.
 
 GET /offsets?o= sets the offsets anew: the chain then gives other rounds for blocks read before, as a server that changes its mind would.
@@ -71,7 +75,7 @@ SERVERS = SC.get("servers") or [{"by": "Foundation"}, {"by": "other"}]
 
 class Server:
     def __init__(self, i, conf): self.i, self.c, self.hits, self.rejected, self.tags, self.times, self.flaky, self.lock, self.cut = i, conf, 0, 0, set(), [], {}, threading.Lock(), 0
-    def height(self): return TIP - self.c.get("lag", 0)
+    def height(self): return TIP - self.c.get("lag", 0) - getattr(self, "back", 0)
     def block(self, tag):                                     # the block a call speaks of, or None if this server does not have it
         b = self.height() if tag == "latest" or self.c.get("ignore_block") else int(tag, 16)
         return b if b <= self.height() else None
@@ -91,7 +95,11 @@ class Server:
                 if self.c.get("stuck_cursor"): return "0x" + word(0) + word(0) + word(96) + word(1) + word(ids[0] if ids else 1)
                 part = ids[start:start + PAGE]; done = start + PAGE >= len(ids)
                 return "0x" + word(1 if done else 0) + word(start + PAGE) + word(96) + word(len(part)) + "".join(word(x) for x in part)
-            if sel == "fbacb0be": return "0x" + word(int(self.c.get("bad_authors", {}).get(str(b), STRANGER.get(b, true_leader(round_of(b))))))
+            if sel == "fbacb0be":
+                if int(self.c.get("author_errors", {}).get(str(b), 0)):
+                    with self.lock: n = self.flaky.get(("author", b), 0); self.flaky[("author", b)] = n + 1
+                    if n < int(self.c["author_errors"][str(b)]): raise ValueError("no author here")       # do_POST makes it an error of this call alone
+                return "0x" + word(int(self.c.get("bad_authors", {}).get(str(b), STRANGER.get(b, true_leader(round_of(b))))))
         if to == "0xca11bde05977b3631167028862be2a173976ca11":
             ids = [int(x, 16) for x in re.findall(r"2b6d639a([0-9a-f]{64})", data)]
             cons, snap = {r[1]: r for r in self.rows("consensus", b)}, {r[1]: r for r in self.rows("snapshot", b)}
@@ -106,6 +114,9 @@ class Server:
         m, p = q["method"], q.get("params", [])
         if m == "eth_blockNumber": return hex(self.height())
         if m == "eth_getBlockByNumber":
+            if p[0] == "latest" and self.c.get("retreat"):
+                with self.lock: n = self.flaky.get("retreat", 0); self.flaky["retreat"] = n + 1
+                if n >= self.c["retreat"][0]: self.back = self.c["retreat"][1]
             b = self.block(p[0])
             if b is None: return None
             if p[0] != "latest" and b == self.height() and self.c.get("climb"): climb(*self.c["climb"])     # the answer for b stays as it was
@@ -133,6 +144,13 @@ class Server:
                 if n < self.c["new_by_number"]:
                     out["timestamp"] = hex(int(out["timestamp"], 16) + 1)
                     if "slotNumber" in out: out["slotNumber"] = hex(int(out["slotNumber"], 16) + 1)
+            if p[0] == "latest" and self.c.get("first_latest") and "slotNumber" in out:
+                with self.lock: n = self.flaky.get("first_latest", 0); self.flaky["first_latest"] = n + 1
+                if n < self.c["first_latest"][0]: out["slotNumber"] = hex(int(out["slotNumber"], 16) + self.c["first_latest"][1])
+            if p[0] != "latest" and str(b) in self.c.get("by_number_slots", {}) and "slotNumber" in out:
+                with self.lock: n = self.flaky.get(("by_number", b), 0); self.flaky[("by_number", b)] = n + 1
+                ks = self.c["by_number_slots"][str(b)]
+                if n < len(ks): out["slotNumber"] = hex(int(out["slotNumber"], 16) + ks[n])
             shift, more = (self.c.get("latest_shift", 0), self.c.get("latest_slot", 0)) if p[0] == "latest" else (-self.c.get("stale_by_number", [0, 0])[0], -self.c.get("stale_by_number", [0, 0])[1]) if b == self.height() else (0, 0)
             out["timestamp"] = hex(int(out["timestamp"], 16) + shift)
             if "slotNumber" in out and more: out["slotNumber"] = hex(int(out["slotNumber"], 16) + more)

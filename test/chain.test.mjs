@@ -15,8 +15,8 @@ const python = (q) => new Promise((ok) => execFile('python3', ['-I', FIND_PY, JS
   try { ok(JSON.parse(out.trim().split('\n').at(-1))); } catch { ok({ error: 'pauses.py stopped: ' + String(errText).trim().split('\n').at(-1) }); }
 }));
 /** findPauses in a thread of its own, so that a search that never ends can be stopped: its answer, { error } or { hang: true } */
-async function js(rpc, id, { rate = 1000, twice = false, fixed = false } = {}) {
-  const w = new Worker(new URL('./find.mjs', import.meta.url), { workerData: { net: 'mainnet', id, twice, fixed, conf: { rpc: rpc.urls, by: rpc.by, rate } } });
+async function js(rpc, id, { rate = 1000, twice = false, fixed = false, back = 0 } = {}) {
+  const w = new Worker(new URL('./find.mjs', import.meta.url), { workerData: { net: 'mainnet', id, twice, fixed, back, conf: { rpc: rpc.urls, by: rpc.by, rate } } });
   try { return await new Promise((ok) => { const t = setTimeout(() => ok({ hang: true }), SECONDS * 1000); w.on('message', (m) => { clearTimeout(t); ok(m); }); w.on('error', (e) => { clearTimeout(t); ok({ error: e.message }); }); }); }
   finally { await w.terminate(); }
 }
@@ -717,3 +717,80 @@ test('r5 2.10 an answer whose Content-Length is over 4 MB: its body is not read,
     assert.equal(pulled, 0, 'the body was read'); assert.ok(signals.length >= 4 && signals.every((x) => x?.aborted), `${signals.filter((x) => !x?.aborted).length} requests left open`);
   } finally { globalThis.fetch = real; Object.assign(NETWORKS.mainnet, before); }
 });
+
+// ---- 2.3 of the seventh review (Codex, 21 December): a second reading of the newest block lost what was told before it. Every newest block
+// and every header of it read by its number stays for the whole reading (told), also from a request that came back short and from a server
+// that gave its place; the newest block is never below block H; the pair that reads it by its number is the one that told its newest
+// blocks, and that read comes last. The cases of the review, with its numbers: A (reset), B (partialboth), C (late.mjs, case 0), and the
+// two smaller ones, lag:61 and fail_block with new_by_number. The servers count their answers, so each program, and the command line, has
+// servers of its own.
+{
+  const AFTER = { ...PLAIN, tip: 131406000, offsets: [[0, 160990], [131405971, 162990]] }, OVER = '131567533-131568639';
+  const BEFORE = /The rounds that the RPC gave for block \d+ before and for block \d+ now cannot both be right/;
+  const each = async (scenario, f) => {                            // each program on servers of its own, the pair fixed
+    for (const who of ['js', 'py']) await scene(scenario, async (rpc) => f(who, rpc, who === 'js' ? await js(rpc, 109, { fixed: true }) : await python({ net: 'mainnet', id: 109, rpc: rpc.urls, by: rpc.by, fixed: true })));
+  };
+  const refused = (scenario, why) => each(scenario, async (who, rpc, r) => {
+    assert.ok(!r.hang, `${who}: the search did not end`); assert.ok(r.error, `${who} gave an answer instead of refusing`); assert.match(r.error, why, `${who}: ${r.error}`);
+  });
+  const fresh = async (scenario) => {                              // the newest round of the chain, and the command line holds no pause that is over
+    await each(scenario, async (who, rpc, r) => { assert.ok(!r.error, `${who}: ${r.error}`); assert.equal(r.tip, await rpc.round(131406000), `${who}: the newest round`); });
+    await scene(scenario, async (rpc) => {
+      const cli = await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by, fixed: true }), pairs = cli.out?.match(/PAUSES="([^"]*)"/)?.[1].split(' ').filter(Boolean) ?? [];
+      assert.ok(pairs.length > 0, JSON.stringify(cli)); assert.ok(!pairs.includes(OVER), `the command holds ${OVER}, which ended before the newest block`);
+      assert.equal(pairs[0], '131576549-131577465', cli.out);
+    });
+  };
+  test('r7 2.3 A: both servers say a newer block, then step back below block H: both programs refuse', () =>
+    refused({ ...PLAIN, tip: 131406001, offsets: [[0, 160990], [131405972, 162990]], servers: [{ by: MF, old_latest: 1, retreat: [1, 31] }, { by: GS, old_latest: 1, retreat: [1, 31] }] },
+      /The newest block that the RPC gives, 131405970, is older than block 131405971/));
+  test('r7 2.3 B: the newest block by its number 2000 rounds higher than "latest" said, in an answer short of an author, then as "latest" said: both programs refuse', () =>
+    refused({ ...AFTER, servers: [{ by: MF, latest_slot: -2000, by_number_slots: { 131406000: [0, -2000] }, author_errors: { 131406000: 1 } }, { by: GS, latest_slot: -2000, by_number_slots: { 131406000: [0, -2000] } }] }, BEFORE));
+  test('r7 2.3 C: a server of a pair 30 blocks behind gives its place at block H: the newest block is read again with the new pair, ahead', () =>
+    fresh({ ...AFTER, servers: [{ by: MF, lag: 30, fail_block: { 131405940: 2 } }, { by: GS, lag: 30 }, { by: MF }, { by: 'other 2' }] }));
+  test('r7 2.3 C, later: a server of a pair 30 blocks behind gives its place while the length of a round is read: the newest block is read by the pair that the reading ends with', () =>
+    fresh({ ...AFTER, servers: [{ by: MF, lag: 30, fail_block: { 131404940: 2 } }, { by: GS, lag: 30 }, { by: MF }, { by: 'other 2' }] }));
+  test('r7 2.3 lag:61: a server 61 blocks behind gives its place, and the other gave its newest block 100 rounds higher at the first question than at the second: both programs refuse', () =>
+    refused({ ...AFTER, servers: [{ by: MF, lag: 61 }, { by: GS, first_latest: [1, 100] }, { by: MF }] }, BEFORE));
+  test('r7 2.3 lag:61, at once: a server 61 blocks behind gives its newest block more rounds than the other gives its own, then gives its place: both programs refuse, and name those two', () =>
+    each({ ...PLAIN, tip: 131406000, servers: [{ by: MF, lag: 61, latest_slot: 100 }, { by: GS }, { by: MF }] }, async (who, rpc, r) => {
+      assert.ok(!r.hang, `${who}: the search did not end`); assert.ok(r.error, `${who} gave an answer instead of refusing`);
+      assert.match(r.error, /disagree about the rounds of their newest blocks/, `${who}: ${r.error}`);
+      const [a, b, c] = rpc.urls.map((u) => new URL(u).host);
+      assert.ok(r.error.includes(a) && r.error.includes(b) && !r.error.includes(c), `${who} names other servers: ${r.error}`);
+    }));
+  // which answer came first goes by the clock that does not jump. Both servers give their newest block 100 rounds higher at the first
+  // question, then the round that it has by its number and at the second question. The clock of the computer goes an hour back once the
+  // first question is answered: by that clock the lower rounds would come first, and nothing would be wrong
+  test('r7 2.3 the clock of the computer an hour back during the reading: a round given first and higher than one given later still makes both programs refuse', async () => {
+    for (const who of ['js', 'py']) await scene({ ...AFTER, servers: [{ by: MF, first_latest: [1, 100] }, { by: GS, first_latest: [1, 100] }] }, async (rpc) => {
+      const r = who === 'js' ? await js(rpc, 109, { fixed: true, back: 3600 }) : await python({ net: 'mainnet', id: 109, rpc: rpc.urls, by: rpc.by, fixed: true, back: 3600 });
+      assert.ok(!r.hang, `${who}: the search did not end`); assert.ok(r.error, `${who} gave an answer instead of refusing`); assert.match(r.error, BEFORE, `${who}: ${r.error}`);
+    });
+  });
+  test('r7 2.3 fail_block and new_by_number: one server answers HTTP 500 for the newest block, the other gives it a round higher, then both the round lower: both programs refuse', () =>
+    refused({ ...AFTER, servers: [{ by: MF, fail_block: { 131406000: 1 } }, { by: GS, new_by_number: 1 }] }, BEFORE));
+  // the rules of unfit() on small examples: which of two answers came first goes by question and answer (sent, came), not by the order of
+  // the list; answers whose times overlap or touch were told at once (test_pauses.py has the same)
+  test('r7 2.3 unfit() on small examples: an answer is before another only when it came before the other was asked; times that overlap or touch are at once', async () => {
+    const { unfit } = await import('../chain.js');
+    const o = (b, slot, sent, came, s = 'A') => ({ b, slot, t: 0, s, sent: { at: 0, mono: sent }, came: { at: 0, mono: came } });
+    const said = (told) => { const x = unfit(told); return x && [x[0].slot, x[1].slot, x[2]]; };
+    assert.equal(said([o(10, 100, 0, 1), o(10, 100, 0, 1, 'B')]), null, 'one block, one round, at once');
+    assert.deepEqual(said([o(10, 100, 0, 1), o(10, 101, 0, 1, 'B')]), [100, 101, true], 'one block, two rounds, at once');
+    assert.equal(said([o(10, 100, 0, 1), o(10, 101, 2, 3)]), null, 'a round higher later: proposed again');
+    assert.equal(said([o(10, 101, 2, 3), o(10, 100, 0, 1)]), null, 'the same, the later one first in the list');
+    assert.deepEqual(said([o(10, 101, 0, 1), o(10, 100, 2, 3)]), [101, 100, false], 'a round lower later');
+    assert.deepEqual(said([o(10, 100, 2, 3), o(10, 101, 0, 1)]), [101, 100, false], 'the same, the later one first in the list');
+    assert.deepEqual(said([o(10, 101, 0, 2), o(10, 100, 2, 3)]), [101, 100, true], 'an answer that came as the other was asked: at once');
+    assert.deepEqual(said([o(10, 100, 0, 1), o(20, 109, 2, 3)]), [100, 109, false], '10 blocks more with 9 rounds more');
+    assert.deepEqual(said([o(20, 119, 0, 1), o(10, 110, 2, 3)]), [119, 110, false], 'a step back of 10 blocks with 9 rounds');
+    assert.equal(said([o(20, 120, 0, 1), o(10, 110, 2, 3)]), null, 'a step back of 10 blocks with 10 rounds');
+  });
+  // 1.2 of the seventh review: in C421 ten blocks had exactly ten rounds, so a rule for the higher block with the wrong sign passed it. With 11
+  // rounds for 10 blocks such a rule refuses, and the right one takes it
+  test('r7 1.2 a server 10 blocks behind whose newest block is proposed again, the other 11 rounds ahead for 10 blocks: both programs take it', () =>
+    each({ ...PLAIN, tip: 131406000, offsets: [[0, 160990], [131405991, 160991]], servers: [{ by: MF, lag: 10, old_latest: 1 }, { by: GS }] }, async (who, rpc, r) => {
+      assert.ok(!r.error, `${who}: ${r.error}`); assert.equal(r.tip, await rpc.round(131405990), `${who}: the newest round`);
+    }));
+}
