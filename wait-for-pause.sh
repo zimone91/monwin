@@ -18,9 +18,11 @@
 #
 # Each pair is your last round before a pause and your first round after it. The list comes from the page or from pauses.py.
 # The current round is read from the log of monad-ledger-tail, a service of the monad package, from the round and block_ts_ms fields
-# of its proposed_block lines. Nothing promises that format: if the newest round there has a time the script cannot read, or two, the
-# script finds no round and refuses. Run as root, or as a user who may read
-# that log. Needs Linux, for /proc/uptime, bash 5 or later, for EPOCHREALTIME, and journalctl, timeout and python3, which Ubuntu has.
+# of its proposed_block lines. Nothing promises that format. A round is 1 to 15 digits, in a string or as a whole JSON number. If the
+# newest round has a time the script cannot read, or two, or if a proposed block gives its round in another form, or a line gives a
+# key twice, that read finds no round, and the script takes no older one in its place. A later read may find one. Run as root, or as a
+# user who may read that log. Needs Linux, for /proc/uptime, bash 5 or later, for EPOCHREALTIME, and journalctl, timeout and python3,
+# which Ubuntu has.
 # Returns 1 if it cannot tell the round, if no pause of the list is long enough, if it missed the start, or if too little of the pause is left.
 set -uo pipefail
 die() { echo "wait-for-pause: $*" >&2; exit 1; }

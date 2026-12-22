@@ -1,6 +1,7 @@
 // What the schedule needs from the chain: the validators of an epoch with their stakes, and the round of a block.
-// Everything is read at one block, from two public RPC servers, of two providers where the network has them, and the two have to give
-// the same answers. Public RPC only, nothing is sent anywhere else.
+// The stakes are read at one block, H, the rounds from that block and older ones, and the newest round from the newest block both
+// servers have: always from two public RPC servers, of two providers where the network has them, and the two have to give the same
+// answers. Public RPC only, nothing is sent anywhere else.
 import { Schedule, pauses } from './schedule.js';
 
 // by: who runs each server, as docs.monad.xyz listed them on 20 December 2026: the Monad Foundation or one of two other providers; two
@@ -29,7 +30,7 @@ class Missing { constructor(why) { this.why = why; } }
 const BACK = [900, 400, 150];
 const TIMES = [1.5e9, 4.1e9];                     // seconds: the time of a block is from 2017 to 2100, else it is no date
 // seconds: the newest blocks of the two servers may be this far apart by the times written in them (see height()). On 20 December the
-// five public servers of mainnet gave theirs at most 1.8 s old; FAST: a round never takes less
+// five public servers of mainnet gave theirs at most 1.8 s old; FAST: what wait-for-pause.sh takes a round to last at least, which no rule of the protocol says
 export const SKEW = 5, FAST = 0.25;
 // NEED: seconds a restart needs, as the command gives it to wait-for-pause.sh. CLEAR: rounds after the last own round from which a pause
 // has begun for the script, and for the countdown of the page. TAKES: rounds a pause needs before the script takes it with that NEED,
@@ -447,7 +448,7 @@ async function tipOf(chain, top, head, round, headTime) {
  * Everything the page shows. pauses holds every gap between two rounds of the validator, { from, to }, in the order of time.
  *
  * Two clocks: seenAt is the moment, on the clock of this computer, when the chain was at block `latest`. headTime is the time written
- * in block `head`. The age of the list of names on the page goes by the first; countdowns go by bounds(). Times of the day go by the second.
+ * in block `head`. The age of the list of names on the page goes by the first; countdowns go by bounds(). Times of the day go by tipTime, the time of the newest block both servers had.
  */
 export async function findPauses(network, id, say = () => {}, limit = {}) {
   const chain = new Chain(network); chain.limit = limit;           // signal: the page calls the reading off; until: the latest Date.now()

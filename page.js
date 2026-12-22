@@ -28,10 +28,11 @@ const now = () => Date.now() / 1000, steady = () => performance.now() / 1000;   
 const ago = (cal, mono) => Math.max(now() - cal, steady() - mono);
 // The two bounds of the newest round, now (bounds in chain.js). early: the highest round that the fastest server heard in this reading can
 // have reached; pauses leave the command and the list by it, and a pause on ends by it. late: the newest block both servers gave by its
-// number, counted on from the moment the later of the two had told it; the countdown to a start goes by it. Both at the pace of this
-// reading: a chain that slows down after it is behind both, one that speeds up ahead of both. The page keeps the highest late bound it has
-// counted for this answer (lateHeld), and the highest early bound (earlyHeld): a clock set back, after one set forward, takes back neither a
-// start that has come nor a pause that has gone. roundE() and roundL() give them now.
+// number, counted on from the moment the later of the two had told it; the countdown to a start goes by it. The early one counts by the
+// shortest length of a round that the times of the blocks allow and the late one by the longest, so a chain that keeps its pace stays
+// between them: one that slows down after the reading can fall behind both, one that speeds up can get ahead of both. The page keeps the
+// highest late bound it has counted for this answer (lateHeld), and the highest early bound (earlyHeld): a clock set back, after one set
+// forward, takes back neither a start that has come nor a pause that has gone. roundE() and roundL() give them now.
 const both = () => bounds(shown.told, shown.pair, shown.tip, shown.latest, shown.pace, { at: now(), mono: performance.now() }, shown.fast, shown.slow);
 const roundE = () => (earlyHeld = Math.max(earlyHeld, both().early)), roundL = () => (lateHeld = Math.max(lateHeld, both().late));
 // seconds until each bound reaches round, each by its own length of a round: the early one by the shortest, the late one by the longest
@@ -107,10 +108,10 @@ function card(list) {
   // the countdown always runs to the late bound, and the length is the window from the late start to the early end. When the start is in
   // doubt by 1 s or more, it says "at most". A doubt as long as the shortest that the pause can be comes first: the pause would leave by
   // the early bound before the countdown ends
-  if (u >= 1 && w <= 0) return set('This reading cannot time the next pause by hand', '', `Its start is known only to ${span(u)}, more than the ${span((p.to - p.from - CLEAR) * shown.fast)} of the pause. Press Show pauses again, or let wait-for-pause.sh wait for it on the node.`);
+  if (u >= 1 && w <= 0) return set('This reading cannot time the next pause by hand', '', `Its start is uncertain by ${span(u)}, more than the ${span((p.to - p.from - CLEAR) * shown.fast)} of the pause. Press Show pauses again, or let wait-for-pause.sh wait for it on the node.`);
   const length = span(w), about = u < 1 ? 'about' : 'at most', clock = span(byL(p.from + CLEAR));
   if (maybe(p)) return set(`The pause of ${length} may have begun. By the forecast it begins in`, clock, 'if the chain keeps its pace. Restart by hand only when this reaches 0. The command for the node no longer holds this pause.');
-  const when = u < 1 ? times : `${times}. The start is known only to ${span(u)}: the countdown runs to the latest moment, and the length leaves those seconds out.`;
+  const when = u < 1 ? times : `${times}. The start is uncertain by ${span(u)}, so the countdown runs to the latest moment and the length leaves those seconds out.`;
   if (longest) set(`The longest pause, ${length}, starts in ${about}`, clock, when);
   else if (list.none) set(`No pause of ${list.size} is left in the known schedule. The longest, ${length}, starts in ${about}`, clock, when);
   else set(`The next pause of ${length} starts in ${about}`, clock, when);

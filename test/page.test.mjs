@@ -288,10 +288,6 @@ test('r4 2.3 a first reading whose last part comes after its three minutes: noth
   } finally { globalThis.fetch = real; h.restore(); p.rpc.stop(); }
 });
 
-// 2.2 of the fifth review (Codex, 21 December): a full reading that saw the chain before the watch did, at the same newest block, came
-// later and put the times back: the countdown went from 24 to 17 s, or from 25 to 35 s with a server of it without the round of the
-// newest block. Now it is not written. 60 rounds without a block at T1.
-
 test('r4 № 3 times of blocks so near the end of the dates that the schedule runs past it: refused, nothing shown', async () => {
   const p = await page({ ...PLAIN, servers: [{ by: 'Foundation', time_shift: 2301920191 }, { by: 'other', time_shift: 2301920191 }] });
   try {
@@ -785,15 +781,15 @@ test('r7 2.1 another address after the # in the same tab while a reading is on i
 // ---- 2.2 and 2.4 of the seventh review (Codex, 21 December): the card in its five states. The countdown to a start runs to the late bound;
 // the list and the command go by the early one; the two are U apart (plan7)
 const secs = (t) => { const [, h, m, s] = t.match(/^(?:(\d+) h )?(?:(\d+) min)?\s?(?:(\d+) s)?$/) ?? []; return (Number(h ?? 0) * 3600) + (Number(m ?? 0) * 60) + Number(s ?? 0); };
-test('r7 2.4 one server holds its answer for the newest block 3 s: at most, the start known only to 3 s, the length 3 s shorter; then may have begun, out of the command; then on, to the early end', async () => {
+test('r7 2.4 one server holds its answer for the newest block 3 s: at most, the start uncertain by those 3 s and by the length of a round, the length shorter by as much and more; then may have begun, out of the command; then on, to the early end', async () => {
   const p = await page({ ...PLAIN, servers: [{ by: 'Foundation', hold_latest: 3 }, { by: 'other' }] });
   try {
     await p.ask(109);
     assert.match(p.$('what').textContent, /^The next pause of \d+ min \d+ s starts in at most$/, p.$('what').textContent);
-    assert.match(p.$('when').textContent, /The start is known only to [67] s: the countdown runs to the latest moment, and the length leaves those seconds out\./, p.$('when').textContent);   // 3 s and 3.35 s
+    assert.match(p.$('when').textContent, /The start is uncertain by [67] s, so the countdown runs to the latest moment and the length leaves those seconds out\./, p.$('when').textContent);   // 3 s and 3.35 s
     const tr = p.$('rows').children[0], from = Number(tr.dataset.from), to = Number(tr.children[4].textContent.split('-')[1]);
     assert.equal(p.$('clock').textContent, tr.children[2].textContent, 'the card and the table count to the same moment');
-    const shown = secs(p.$('what').textContent.match(/of (.*) starts/)[1]), full = secs(tr.children[3].textContent), u = secs(p.$('when').textContent.match(/known only to (.*?):/)[1]);
+    const shown = secs(p.$('what').textContent.match(/of (.*) starts/)[1]), full = secs(tr.children[3].textContent), u = secs(p.$('when').textContent.match(/uncertain by (.*?), so/)[1]);
     // the window, from the late start to the early end, is the row less the doubt and less a little more: the length of the pause itself
     // by the shortest round (the exact numbers: the test of the window below)
     assert.ok(shown <= full - u && shown >= full - u - 3, `${shown} s on the card, ${full} s in the table, ${u} s in doubt`);
@@ -816,21 +812,21 @@ test('r7 2.2 the faster server 609 s ahead of the newest block both gave: this r
   try {
     await p.ask(109);
     assert.equal(p.$('what').textContent, 'This reading cannot time the next pause by hand', p.$('what').textContent); assert.equal(p.$('clock').textContent, '');
-    assert.match(p.$('when').textContent, /^Its start is known only to 10 min \d\d s, more than the \d+ min \d\d s of the pause\. Press Show pauses again, or let wait-for-pause\.sh wait for it on the node\.$/, p.$('when').textContent);
+    assert.match(p.$('when').textContent, /^Its start is uncertain by 10 min \d\d s, more than the \d+ min \d\d s of the pause\. Press Show pauses again, or let wait-for-pause\.sh wait for it on the node\.$/, p.$('when').textContent);
     // the shortest length that the pause can have, by the shortest round: less than the length in the table, by pace
     const short = secs(p.$('when').textContent.match(/more than the (.*) of the pause/)[1]), table = secs(p.$('rows').children[0].children[3].textContent);
     assert.ok(short < table && short >= table - 3, `${short} s, and ${table} s in the table`);
     assert.ok(!pairs(p.$('code').textContent).includes('131567533-131568639'), p.$('code').textContent);
   } finally { p.rpc.stop(); }
 });
-test('r7 2.2 the clock of the computer set 30 s forward after a reading, or 30 s back and 30 s go by: the start is then known only to 30 s, and the countdown has not gone on', async () => {
+test('r7 2.2 the clock of the computer set 30 s forward after a reading, or 30 s back and 30 s go by: the start is then uncertain by 30 s more, and the countdown has not gone on', async () => {
   for (const step of [30, -30]) {
     const p = await page(PLAIN);
     try {
-      await p.ask(109); assert.match(p.$('when').textContent, /known only to 3 s/, p.$('when').textContent);       // 1507 rounds at 269/900 s and at 271/900 s
+      await p.ask(109); assert.match(p.$('when').textContent, /uncertain by 3 s/, p.$('when').textContent);       // 1507 rounds at 269/900 s and at 271/900 s
       const before = secs(p.$('clock').textContent);
       p.jump(step); if (step < 0) p.pass(-step); p.tick();              // back: the late bound waits until the clock is where it was
-      assert.match(p.$('what').textContent, /starts in at most$/, `${step}: ${p.$('what').textContent}`); assert.match(p.$('when').textContent, /known only to (32|33|34) s/, `${step}: ${p.$('when').textContent}`);
+      assert.match(p.$('what').textContent, /starts in at most$/, `${step}: ${p.$('what').textContent}`); assert.match(p.$('when').textContent, /uncertain by (32|33|34) s/, `${step}: ${p.$('when').textContent}`);
       assert.ok(secs(p.$('clock').textContent) >= before - 1, `${step}: ${p.$('clock').textContent}, ${before} s before`);
     } finally { p.rpc.stop(); }
   }
@@ -882,7 +878,7 @@ test('r7 2.2 the lead: a second answer on the same page counts from its own read
     p.pass(120); p.tick(); await p.ask(109, 'testnet');
     assert.ok(Math.abs(secs(p.$('clock').textContent) - first) <= 3, `${p.$('clock').textContent}, ${first} s the first time`);
     // the early bound and the age are those of the second answer too (the lead's n3, n4)
-    assert.match(p.$('when').textContent, /known only to 3 s/, p.$('when').textContent);
+    assert.match(p.$('when').textContent, /uncertain by 3 s/, p.$('when').textContent);
     assert.ok(secs(p.$('fresh').textContent.match(/ UTC, (.*?) ago\./)[1]) <= 3, p.$('fresh').textContent);
   } finally { p.rpc.stop(); }
 });
@@ -1068,7 +1064,7 @@ test('r7 2.4 the lead: a chain of a steady pace measured a little long, then a l
 // shown: its doubt is 3.35 s and its window 326.03 s, each less the time that the answers spent on their way (up to a second here). On
 // servers that keep rounds for 200 blocks the length comes from 150 rounds, 45 s, so 44/150 s and 46/150 s: a doubt of 20.09 s and a
 // window of 303.16 s, 7 s from the length less the doubt. And 107 rounds ahead, a doubt of 0.24 s: "about", and still the window
-const card = (p) => secs(p.$('what').textContent.match(/of (.*) starts/)[1]), doubt = (p) => secs(p.$('when').textContent.match(/known only to (.*?):/)[1]);
+const card = (p) => secs(p.$('what').textContent.match(/of (.*) starts/)[1]), doubt = (p) => secs(p.$('when').textContent.match(/uncertain by (.*?), so/)[1]);
 const near = (x, want, what) => assert.ok(x <= want + 0.5 && x >= want - 1.5, `${what}: ${x} s, not ${want.toFixed(2)} s`);   // rounded, less the way of the answers
 test('r7 2.4 the lead: the card counts the doubt about the start of each pause and its window from the late start to the early end', async () => {
   const few = { ...PLAIN, servers: [{ by: 'Foundation', slots: 200 }, { by: 'Google', slots: 200 }, { by: 'Foundation', slots: 200 }] };

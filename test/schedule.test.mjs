@@ -72,10 +72,10 @@ test('the texts after the third review (Codex, 20 December): no promise beyond t
   'wait-for-pause.sh': ['would end it', 'the wait ends', 'safely in the chain', 'a round never takes less'] };
   const kept = { 'README.md': ['boundary block', 'nine blocks around it', 'can still be refused',
     'only when no server of another provider is left', 'does not catch every address', 'whatever ID somebody types', 'Check them yourself',
-    'differ by a pause that starts within seconds', 'names the network and the validator'],
+    'by a pause that starts within seconds', 'names the network and the validator'],
   'index.html': ['Its first line names the network and the validator', 'can still be refused', 'no rule of the protocol says so', 'can be in one list and not in the other'],
   'page.js': ['newest round proposed', 'will be yours'],
-  'pauses.py': ['at most %d of its rounds', 'when the length is the same', 'by the forecast'], 'wait-for-pause.sh': ['can end it', 'the wait can end', 'Neither is a rule of the protocol'] };
+  'pauses.py': ['at most %d of its rounds', 'the same length asked for', 'by the forecast'], 'wait-for-pause.sh': ['can end it', 'the wait can end', 'Neither is a rule of the protocol'] };
   for (const [name, list] of Object.entries(gone)) for (const g of list) assert.ok(!files[name].includes(g), `${name} still says "${g}"`);
   for (const [name, list] of Object.entries(kept)) for (const k of list) assert.ok(files[name].includes(k), `${name} lacks "${k}"`);
   // the numbers of the README are those of the code: the rounds the script keeps on top of NEED, a round, the clocks of the start signal
@@ -144,53 +144,84 @@ test('the texts after the sixth review (Codex, 21 December): nothing is left of 
     'index.html': ['sound', 'start signal', 'picked', 'Pick a pause to', 'rw-hint', 'rw-off'],
     'page.js': ['sound', 'picked', 'start signal', 'CustomEvent', 'reads the chain again every five minutes', 'visible or a pause'],
     'pauses.py': ['pause is picked'], 'page.css': ['rw-pick', 'rw-on', 'rw-sound'], 'chain.js': ['readAgain', 'roundNow', 'follows(', 'setWait', 'the watch'] };
-  const kept = { 'README.md': ['If you restart by hand, without the script', 'press Show pauses again shortly before the pause', 'goes by the round itself, from the log of the node',
-      'only when you press Show pauses', 'how long ago that was', 'until you press Show pauses again', 'Keep it a page of its own'],
-    'index.html': ['If you restart by hand, without the script, press Show pauses again shortly before the pause', 'goes by the round itself, from the log of your node',
+  const kept = { 'README.md': ['If you restart by hand, without the script', 'press Show pauses again in the last five minutes before the pause', 'goes by the round itself, from the log of the node',
+      'only when you press Show pauses', 'how long ago the reading was', 'Press Show pauses again', 'Keep it a page of its own'],
+    'index.html': ['If you restart by hand, without the script, press Show pauses again in the last five minutes before the pause', 'goes by the round itself, from the log of your node',
       'when the length is 4 minutes'],
     'page.js': ['ago. The page does not read the chain again by itself: press Show pauses for a new reading.'] };
   for (const [name, list] of Object.entries(gone)) for (const g of list) assert.ok(!files[name].includes(g), `${name} still says "${g}"`);
   for (const [name, list] of Object.entries(kept)) for (const k of list) assert.ok(files[name].includes(k), `${name} lacks "${k}"`);
 });
 
-// 1.3 and 2.9 of the sixth review (Codex, 21 December), round 7: each text checked in its own place, in the order of its parts, and with
-// the numbers of the code, not anywhere in the file
-test('the texts of round 7: what is compared, from which moment the page counts, what the script needs, each in its place with the numbers of the code', () => {
+// 1.3 and 2.9 of the sixth review and 1.6 of the seventh (Codex, 21 December), round 8: each text checked in its own place, in the order
+// of its parts, and with the numbers of the code, not anywhere in the file
+test('the texts of round 8: what is compared, the two bounds, what the script reads and needs, each in its place with the numbers of the code', () => {
   const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
-  const readme = read('README.md'), html = read('index.html'), sh = read('wait-for-pause.sh'), js = read('chain.js'), py = read('pauses.py');
+  const readme = read('README.md'), html = read('index.html'), sh = read('wait-for-pause.sh'), js = read('chain.js'), py = read('pauses.py'), page = read('page.js');
   const num = (src, re) => { const m = src.match(re); assert.ok(m, `no ${re}`); return Number(m[1]); };
-  const LAG = num(js, /\bLAG = (\d+)/), SKEW = num(js, /\bSKEW = (\d+)/), BEHIND = num(js, /\bBEHIND = (\d+)/), ROWS = num(py, /CLEAR, ROWS = \d+, (\d+)/);
+  const BACK = num(js, /\bBACK = \[(\d+)/), LAG = num(js, /\bLAG = (\d+)/), SKEW = num(js, /\bSKEW = (\d+)/), BEHIND = num(js, /\bBEHIND = (\d+)/), ROWS = num(py, /CLEAR, ROWS = \d+, (\d+)/);
   const SHORT = num(py, /int\(args\[2\]\) if len\(args\) > 2 else (\d+)/), CLEAR = num(sh, /^CLEAR=(\d+)/m), LATE = num(sh, /LATE=(\d+)/), HANDOFF = num(sh, /^HANDOFF=(\d+)/m);
-  const FAST = num(sh, /FAST_MS=(\d+)/), AHEAD = num(sh, /AHEAD_MS=(\d+)/), clocks = Math.floor((AHEAD + FAST) / FAST);
+  const FAST = num(sh, /FAST_MS=(\d+)/), AHEAD = num(sh, /AHEAD_MS=(\d+)/), clocks = Math.floor((AHEAD + FAST) / FAST), two = ['', 'one', 'two', 'three'][AHEAD / 1000];
   const inOrder = (where, text, parts) => { assert.ok(text, `no ${where}`); let at = 0; for (const x of parts) { const i = text.indexOf(x, at); assert.ok(i >= 0, `${where} lacks, or not in its order: "${x}"`); at = i + x.length; } };
-  const lines = readme.split('\n'), line = (start) => lines.find((l) => l.startsWith(start));
+  const lines = readme.split('\n'), line = (start) => lines.find((l) => l.startsWith(start)), tag = (has) => html.split('\n').find((l) => l.includes(has));
   inOrder('the row of pauses.py', line('| `pauses.py` |'), [`It lists the first ${ROWS} pauses ahead that are long enough in seconds, ${SHORT / 60} minutes by default`,
-    `the first ${ROWS} in the order of time with ${chain.TAKES} rounds or more whose first round is still ahead`, `takes with \`NEED=${chain.NEED}\``,
-    'when the length is the same and both read the chain at about the same time', 'from the newest round both servers gave, and from the moment it asked for that block',
-    'differ by the pauses that began in between', 'differ by a pause that starts within seconds']);
+    `the first ${ROWS} in the order of time with ${chain.TAKES} rounds or more whose first round is still ahead`, `the only ones that \`wait-for-pause.sh\` can take with \`NEED=${chain.NEED}\``,
+    'With the same data, the same length of a round and the same length asked for', 'Each counts from its own reading', 'by a pause that starts within seconds',
+    'by one whose length is right at the limit', 'or by one at the end of the known schedule']);
+  inOrder('the first step of Use it', line('1. Take the list of pauses'), [`${chain.TAKES} rounds or more whose first round is still ahead`, `the only ones the script can take with \`NEED=${chain.NEED}\``]);
+  inOrder('the paragraph on NEED', line('`NEED` is how many seconds'), [`${HANDOFF + CLEAR + clocks} rounds more`, `${clocks} for the clocks (${two} seconds and a round)`, 'counted up to the next millisecond']);
+  inOrder('the paragraph on NEED of the page', tag('<code>NEED</code> is how many seconds'), [`the clocks differ by less than ${two} seconds`, 'counted up']);
+  inOrder('the paragraph on the script', line('The numbers are rounds'), ['It takes the highest round it can read there', 'A round is 1 to 15 digits, in a string or as a whole JSON number',
+    'a time it cannot read, or two times', 'gives its round in another form', 'gives a key twice', 'does not fall back to an older one', 'A later read may find one', `round ${1000 + LATE + 1} is too late`]);
+  inOrder('the paragraph on a restart by hand', line('If you restart by hand'), ['press Show pauses again in the last five minutes before the pause', 'The countdown runs to the latest start that the reading allows',
+    'the card says by how much and leaves those seconds out of the length', 'the countdown can reach 0 before the pause starts', 'we tried 60,000 random moments',
+    'A countdown of five minutes ended before the validator\'s own last block', 'each time because the chain slowed down after the reading']);
   inOrder('the paragraph on where the data come from', line('The stakes come from the staking precompile'), ['Each server first names its newest block',
-    `more than ${LAG} blocks or ${SKEW} seconds behind the other gives its place`, 'two newest blocks at one height have to agree on their time and round',
+    `more than ${LAG} blocks or ${SKEW} seconds behind the other gives its place`, 'have to agree on their time, and on their round where both give one',
     `${BEHIND} blocks behind the newest block of the slower server`, 'which both read by its number', 'have to match what each server said of that block as its newest',
-    'makes both ask once more, and a second mismatch fails the reading', 'Each block has to add at least one round', 'against what the servers gave earlier in the same reading',
-    'an error or an empty result in one call takes nothing from the others', 'compared first, before any server is asked again or replaced', 'both read those blocks again']);
-  inOrder('the section of the script', line('The numbers are rounds'), ['It takes the highest round it can read there', 'a time it cannot read, or two times', 'does not fall back to an older one']);
+    'makes both ask once more, and a second mismatch fails the reading', 'Each block has to add at least one round, and at one height the round never goes down',
+    'including a server that then gave its place', 'The newest block is never older than the block read for the stakes',
+    'an error, an empty result or no answer at all in one call takes nothing from the others', 'compared first, before any server is asked again or replaced',
+    'gets a second try, then another one takes its place', 'both read those blocks again']);
+  inOrder('the paragraph on the next epoch', line('The next epoch starts'), ['5,000 rounds after the round of the boundary block']);
   const limits = lines.slice(lines.indexOf('## Limits')), bullet = (start) => limits.find((l) => l.startsWith(start));
   inOrder('the bullet on comparing', bullet('- The schedule is computed'), ['catches a server that is wrong alone in what both are asked', 'the stakes and the epoch', 'and the newest block']);
-  inOrder('the bullet on the times', bullet('- The ends of a pause'), ['counted from the moment the page read the chain', 'The times of the day go from the time of the newest block both servers had']);
-  inOrder('the bullet on the newest round', bullet('- The newest round'), ['read by its number and checked by the two servers against each other', 'from the moment the page asked for that block', 'makes it shorter, not longer']);
+  inOrder('the bullet on the times', bullet('- The ends of a pause'), ['counted from the two bounds of the newest round', 'The times of the day go from the time of the newest block both servers had',
+    'only when you press Show pauses', 'only fills in the form']);
+  inOrder('the bullet on the newest round', bullet('- The newest round has two bounds'), ['The late one is the round of the newest block both servers have',
+    'read by its number and checked by the two servers against each other', 'not by the clock of your device', 'the later of the two servers first told a round as high', 'The countdown runs to it',
+    'The early one is the highest round that any answer of the reading allows', 'the round it named, moved on by the time since its question went out', 'A pause leaves the command and the list by it', 'widens the gap between the two bounds',
+    'the countdown is late by as much', 'the reading fails as a whole and gives no pauses at all']);
+  inOrder('the bullet on the pace', bullet('- The length of a round is measured over'), [`over ${BACK} recent blocks`, 'in whole seconds', `over ${BACK} blocks the length is uncertain by about ${(100 / 0.3 / BACK).toFixed(1)} %`,
+    'the shortest length that these times allow and the late one with the longest', 'about a second later for every five minutes ahead', 'the countdown can still reach 0 before the pause starts',
+    'a pause can end before the time shown', 'the script then skips it by the log']);
+  inOrder('the bullet on the length', bullet('- The length of a pause'), ['the time after its countdown ends', `from ${CLEAR} rounds after your last round before it to your next round`,
+    'can only take pauses away', 'leaves no pauses at all']);
+  inOrder('the bullet on the clock', bullet('- A clock of your device set forward'), ['makes the pauses look begun earlier', 'does not bring them back']);
   inOrder('the bullet on a held terminal', bullet('- A terminal stopped with Ctrl-S'), ['keeps the script waiting before its last check', 'the command after `&&` does not run', 'stopped by a signal']);
-  inOrder('the paragraph of the terminal on the page', html.split('\n').find((l) => l.includes('the last line of <code>python3 pauses.py 109</code>')),
-    [`when the length is ${SHORT / 60} minutes and both read the chain at about the same time`, 'A pause that began between the two readings, or starts within seconds']);
+  inOrder('the note on the card', tag('class="rw-card-note"'), ['a forecast from the moment the page read the chain', 'The countdown runs to the latest start that the reading allows',
+    'it can reach 0 before the pause starts', 'press Show pauses again in the last five minutes before the pause']);
+  inOrder('the paragraph of the terminal on the page', tag('the last line of <code>python3 pauses.py 109</code>'), [`when the length is ${SHORT / 60} minutes and both readings got the same data`,
+    'Each counts from its own reading', 'A pause that began between the two readings, or starts within seconds, can be in one list and not in the other',
+    'whose length is right at the limit', 'at the end of the known schedule']);
   inOrder('the header of the script', sh.slice(0, sh.indexOf('set -uo pipefail')).replace(/\n# ?/g, ' '), [
     `whose first round is still ahead and that holds NEED and ${CLEAR + clocks + HANDOFF} rounds more: ${CLEAR} after your last round, ${clocks} for the clocks and ${HANDOFF} for the step to your command`,
-    'The list has to be the one for this network and this validator, which the script cannot check', `${CLEAR} to ${LATE} rounds past your last round`,
-    'from the round and block_ts_ms fields of its proposed_block lines', 'Nothing promises that format', 'the script finds no round and refuses']);
+    'The list has to be the one for this network and this validator, which the script cannot check', 'read last and checked again to be fresh', `${CLEAR} to ${LATE} rounds past your last round`,
+    `differ by less than ${two} seconds`, 'from the round and block_ts_ms fields of its proposed_block lines', 'Nothing promises that format',
+    'A round is 1 to 15 digits, in a string or as a whole JSON number', 'that read finds no round', 'takes no older one in its place', 'A later read may find one']);
   inOrder('the docstring of pauses.py', py.split('\x22\x22\x22')[1].replace(/\s+/g, ' '), [`It lists the first ${ROWS} pauses ahead that are long enough in seconds by the forecast`,
-    `the first ${ROWS} in the order of time that wait-for-pause.sh takes with NEED=${chain.NEED}, ${chain.TAKES} rounds or more, whose first round is still ahead`,
-    'when the length is the same and both read the chain at about the same time', 'from the newest round both servers gave, and from the moment it asked for that block',
-    'differ by the pauses that began in between', 'differ by a pause that starts within seconds']);
-  for (const g of ['Whatever both servers give is compared first', 'counted from the newest round of their own reading', 'catches a server that is wrong alone. If'])
+    `the first ${ROWS} in the order of time that wait-for-pause.sh can take with NEED=${chain.NEED}, ${chain.TAKES} rounds or more, whose first round is still ahead`,
+    'With the same data, the same length of a round and the same length asked for', 'Each counts from its own reading', 'by a pause that starts within seconds',
+    'by one whose length is right at the limit', 'or by one at the end of the known schedule']);
+  for (const g of ['Whatever both servers give is compared first', 'counted from the newest round of their own reading', 'catches a server that is wrong alone. If',
+    'from the moment the page asked for that block', 'makes it shorter, not longer', 'both read the chain at about the same time', 'counted from the moment the page read the chain',
+    'the ones the script takes with', 'the ones that `wait-for-pause.sh` takes with', 'shortly before the pause', 'Both bounds count with one length of a round'])
     assert.ok(!readme.includes(g), `README.md still says "${g}"`);
+  for (const [name, src] of [['index.html', html], ['pauses.py', py], ['page.js', page], ['wait-for-pause.sh', sh]])
+    for (const g of ['both read the chain at about the same time', 'known only to', 'the script finds no round and refuses', 'the ones the script takes with', 'shortly before the pause']) assert.ok(!src.includes(g), `${name} still says "${g}"`);
+  // the forecast is a forecast: no text promises more (the lead's addition 1 to the plan of round 8)
+  for (const [name, src] of [['README.md', readme], ['index.html', html], ['pauses.py', py], ['page.js', page], ['wait-for-pause.sh', sh], ['chain.js', js]])
+    assert.ok(!/\b(surely|certainly)\b/i.test(src), `${name} says "${src.match(/\b(surely|certainly)\b/i)?.[0]}"`);
   assert.ok(!py.replace(/\s+/g, ' ').includes('Both programs check the pauses against the round at the moment they show them'), 'pauses.py still says that both check the pauses at the moment they show them');
 });
 
