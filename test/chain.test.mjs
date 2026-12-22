@@ -153,10 +153,10 @@ test('7.4 the length of a round comes from rounds, not from blocks: rounds witho
     const out = await run(rpc, 109); for (const [who, r] of Object.entries(out)) assert.ok(Math.abs(r.pace - 0.3) < 0.003, `${who}: pace ${r.pace}`); await holds(rpc, 109, out);
   }));
 
-test('З a wrong round for the block 1000 back: from one server it is not used, from both it is refused', () =>
-  scene({ ...PLAIN, servers: [{ by: MF, slots: 1000 }, { by: GS, slots: null, bad_slots: { 131404010: 131565969 } }] }, async (rpc) => {
+test('З a wrong round for the block 900 back: from one server it is not used, from both it is refused', () =>
+  scene({ ...PLAIN, servers: [{ by: MF, slots: 900 }, { by: GS, slots: null, bad_slots: { 131404110: 131565969 } }] }, async (rpc) => {
     const out = await run(rpc, 109); for (const [who, r] of Object.entries(out)) assert.ok(Math.abs(r.pace - 0.3) < 0.003, `${who}: pace ${r.pace}`); await holds(rpc, 109, out);
-  }).then(() => scene({ ...PLAIN, servers: [{ by: MF, bad_slots: { 131404010: 131565969 } }, { by: GS, bad_slots: { 131404010: 131565969 } }] },
+  }).then(() => scene({ ...PLAIN, servers: [{ by: MF, bad_slots: { 131404110: 131565969 } }, { by: GS, bad_slots: { 131404110: 131565969 } }] },
     async (rpc) => refuse(rpc, 109, await run(rpc, 109), /make no sense/))));
 
 test('С answers without "jsonrpc": "2.0" are not taken', () =>
@@ -750,7 +750,7 @@ test('r5 2.10 an answer whose Content-Length is over 4 MB: its body is not read,
   test('r7 2.3 C: a server of a pair 30 blocks behind gives its place at block H: the newest block is read again with the new pair, ahead', () =>
     fresh({ ...AFTER, servers: [{ by: MF, lag: 30, fail_block: { 131405940: 2 } }, { by: GS, lag: 30 }, { by: MF }, { by: 'other 2' }] }));
   test('r7 2.3 C, later: a server of a pair 30 blocks behind gives its place while the length of a round is read: the newest block is read by the pair that the reading ends with', () =>
-    fresh({ ...AFTER, servers: [{ by: MF, lag: 30, fail_block: { 131404940: 2 } }, { by: GS, lag: 30 }, { by: MF }, { by: 'other 2' }] }));
+    fresh({ ...AFTER, servers: [{ by: MF, lag: 30, fail_block: { 131405040: 2 } }, { by: GS, lag: 30 }, { by: MF }, { by: 'other 2' }] }));
   test('r7 2.3 lag:61: a server 61 blocks behind gives its place, and the other gave its newest block 100 rounds higher at the first question than at the second: both programs refuse', () =>
     refused({ ...AFTER, servers: [{ by: MF, lag: 61 }, { by: GS, first_latest: [1, 100] }, { by: MF }] }, BEFORE));
   test('r7 2.3 lag:61, at once: a server 61 blocks behind gives its newest block more rounds than the other gives its own, then gives its place: both programs refuse, and name those two', () =>
@@ -859,6 +859,9 @@ test('r7 2.2 bounds() on small examples', async () => {
   near(b.late, 102, 'late: the first answer of A as high as the newest block, the later of the two servers');
   b = bounds([o('A', 10, 100, 0, 1), o('A', 10, 100, 2, 3), o('B', 10, 100, 0, 2)], ['A', 'B'], 100, 10, 0.5, { at: 4, mono: 4000 });
   near(b.late, 104, 'late: the first answer of each server, not its last');
+  // each bound by its own length of a round: early by the shortest, late by the longest that whole seconds allow
+  b = bounds([o('A', 10, 100, 0, 1), o('B', 10, 100, 0, 2)], ['A', 'B'], 100, 10, 0.5, { at: 3, mono: 3000 }, 0.25, 1);
+  near(b.early, 112, 'early: 3 s at 0.25 s a round'); near(b.late, 101, 'late: 1 s at 1 s a round');
 });
 
 // ---- 2.5 of the seventh review: the command line counts a length from the start shown, rounds it as the page does, and prints no pair
@@ -928,3 +931,15 @@ for (const [what, conf] of [['a repeated id', { duplicate_ids: true }], ['an id 
     scene({ ...PLAIN, servers: [MF, GS, MF].map((by) => ({ by, ...conf })) }, async (rpc) =>
       refuse(rpc, 109, await run(rpc, 109, true), /^The public RPC does not answer: \S+ gives an answer with a wrong or repeated id\. Try again in a few minutes\.$/)));
 }
+
+// the lead's check of 22 December: most servers keep the rounds of their newest ~1022 blocks, so the length of a round comes from 900 blocks
+// back, not from 1000, which a server never had and the reading then took from 400. 2 s over 900 rounds against 2 s over 400
+test('r7 2.4 the lead: servers that keep rounds for 1022 blocks: both programs measure the length of a round over 900 blocks, and agree on it', () =>
+  scene({ ...PLAIN, servers: [{ by: MF, slots: 1022 }, { by: GS, slots: 1022 }, { by: MF, slots: 1022 }] }, async (rpc) => {
+    const out = await run(rpc, 109, true);
+    for (const [who, r] of Object.entries(out)) {
+      assert.ok(!r.error, `${who}: ${r.error}`); assert.ok(r.fast < r.pace && r.pace < r.slow, `${who}: ${r.fast}, ${r.pace}, ${r.slow}`);
+      assert.ok(r.slow - r.fast < 2 / 800, `${who}: ${r.slow - r.fast}, from fewer than 800 rounds`);
+    }
+    for (const k of ['fast', 'slow']) assert.ok(Math.abs(out.js[k] - out.py[k]) < 1e-12, `JS and Python differ in ${k}`);
+  }));

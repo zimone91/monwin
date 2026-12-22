@@ -1,4 +1,4 @@
-{"about": "Every call that findPauses of chain.js made at block 132300099 of mainnet, 100 blocks after the last block of epoch 2646, as https://rpc2.monad.xyz answered it on 2026-12-21. Written by record-border.mjs; headers cut to number, timestamp and slotNumber.",
+{"about": "Every call that findPauses of chain.js made at block 132300099 of mainnet, 100 blocks after the last block of epoch 2646, as https://rpc2.monad.xyz answered it on 2026-12-22. Written by record-border.mjs; headers cut to number, timestamp and slotNumber.",
 "calls": [
 {"method":"eth_getBlockByNumber","params":["latest",false],"result":{"number":"0x7e2bd61","timestamp":"0x6b2722cb","slotNumber":"0x7e53377"}},
 {"method":"eth_call","params":[{"to":"0x0000000000000000000000000000000000001000","data":"0x757991a8"},"0x7e2bd43"],"result":"0x0000000000000000000000000000000000000000000000000000000000000a560000000000000000000000000000000000000000000000000000000000000001"},
@@ -28,10 +28,8 @@
 {"method":"eth_call","params":[{"to":"0x0000000000000000000000000000000000001000","data":"0xfbacb0be"},"0x7e2bd41"],"result":"0x0000000000000000000000000000000000000000000000000000000000000061"},
 {"method":"eth_call","params":[{"to":"0x0000000000000000000000000000000000001000","data":"0xfbacb0be"},"0x7e2bd42"],"result":"0x0000000000000000000000000000000000000000000000000000000000000060"},
 {"method":"eth_call","params":[{"to":"0x0000000000000000000000000000000000001000","data":"0xfbacb0be"},"0x7e2bd43"],"result":"0x0000000000000000000000000000000000000000000000000000000000000061"},
-{"method":"eth_getBlockByNumber","params":["0x7e2bd61",false],"result":{"number":"0x7e2bd61","timestamp":"0x6b2722cb","slotNumber":"0x7e53377"}},
-{"method":"eth_call","params":[{"to":"0x0000000000000000000000000000000000001000","data":"0xfbacb0be"},"0x7e2bd61"],"result":"0x0000000000000000000000000000000000000000000000000000000000000061"},
-{"method":"eth_getBlockByNumber","params":["0x7e2b95b",false],"result":{"number":"0x7e2b95b","timestamp":"0x6b272194","slotNumber":"0x7e52f71"}},
-{"method":"eth_call","params":[{"to":"0x0000000000000000000000000000000000001000","data":"0xfbacb0be"},"0x7e2b95b"],"result":"0x0000000000000000000000000000000000000000000000000000000000000024"},
+{"method":"eth_getBlockByNumber","params":["0x7e2b9bf",false],"result":{"number":"0x7e2b9bf","timestamp":"0x6b2721b3","slotNumber":"0x7e52fd5"}},
+{"method":"eth_call","params":[{"to":"0x0000000000000000000000000000000000001000","data":"0xfbacb0be"},"0x7e2b9bf"],"result":"0x00000000000000000000000000000000000000000000000000000000000000a5"},
 {"method":"eth_getBlockByNumber","params":["0x7e2bcdb",false],"result":{"number":"0x7e2bcdb","timestamp":"0x6b2722a3","slotNumber":"0x7e532f1"}},
 {"method":"eth_getBlockByNumber","params":["0x7e2bcdc",false],"result":{"number":"0x7e2bcdc","timestamp":"0x6b2722a3","slotNumber":"0x7e532f2"}},
 {"method":"eth_getBlockByNumber","params":["0x7e2bcdd",false],"result":{"number":"0x7e2bcdd","timestamp":"0x6b2722a3","slotNumber":"0x7e532f3"}},
@@ -51,5 +49,7 @@
 {"method":"eth_call","params":[{"to":"0x0000000000000000000000000000000000001000","data":"0xfbacb0be"},"0x7e2bce1"],"result":"0x00000000000000000000000000000000000000000000000000000000000000c9"},
 {"method":"eth_call","params":[{"to":"0x0000000000000000000000000000000000001000","data":"0xfbacb0be"},"0x7e2bce2"],"result":"0x000000000000000000000000000000000000000000000000000000000000000c"},
 {"method":"eth_call","params":[{"to":"0x0000000000000000000000000000000000001000","data":"0xfbacb0be"},"0x7e2bce3"],"result":"0x00000000000000000000000000000000000000000000000000000000000000d3"},
-{"method":"eth_call","params":[{"to":"0x0000000000000000000000000000000000001000","data":"0xfbacb0be"},"0x7e2bce4"],"result":"0x00000000000000000000000000000000000000000000000000000000000000d0"}
+{"method":"eth_call","params":[{"to":"0x0000000000000000000000000000000000001000","data":"0xfbacb0be"},"0x7e2bce4"],"result":"0x00000000000000000000000000000000000000000000000000000000000000d0"},
+{"method":"eth_getBlockByNumber","params":["0x7e2bd61",false],"result":{"number":"0x7e2bd61","timestamp":"0x6b2722cb","slotNumber":"0x7e53377"}},
+{"method":"eth_call","params":[{"to":"0x0000000000000000000000000000000000001000","data":"0xfbacb0be"},"0x7e2bd61"],"result":"0x0000000000000000000000000000000000000000000000000000000000000061"}
 ]}

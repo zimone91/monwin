@@ -25,7 +25,8 @@ const BATCH = 10, PAGES = 10;                     // calls in one request (two o
 const BAD = Symbol('BAD');                        // a field that a server gives but that cannot be read: it differs from any that can
 /** one call of an answer that came, which itself gave an error or no result, or was left out: it takes nothing from the other calls of that answer */
 class Missing { constructor(why) { this.why = why; } }
-const BACK = [1000, 400, 150];                    // blocks back for the length of a round: most servers give rounds only for the newest ~1000 blocks
+// blocks back for the length of a round: most servers give rounds only for the newest ~1022 blocks, and block H is 30 or more below theirs
+const BACK = [900, 400, 150];
 const TIMES = [1.5e9, 4.1e9];                     // seconds: the time of a block is from 2017 to 2100, else it is no date
 // seconds: the newest blocks of the two servers may be this far apart by the times written in them (see height()). On 20 December the
 // five public servers of mainnet gave theirs at most 1.8 s old; FAST: a round never takes less
@@ -394,14 +395,16 @@ export function unfit(all) {
  * highest round that any server told can have reached, each round counted on from the moment its question went out, by the larger of the
  * two clocks; an answer without a round counts as round tip of block latest and one round for each block above it, the fewest it can have.
  * late: round tip, counted on from the moment when the later of the two servers of pair had first told a round as high, by the smaller of
- * the two clocks. pace: seconds a round. The page holds late from going back (see roundL in page.js).
+ * the two clocks. pace: seconds a round; fast and slow: the shortest and the longest that the times of the blocks allow, in whole seconds as
+ * the RPC gives them: early counts by fast, late by slow, so that neither is wrong by the length of a round alone. The page holds late from
+ * going back (see roundL in page.js).
  */
-export function bounds(told, pair, tip, latest, pace, now) {
+export function bounds(told, pair, tip, latest, pace, now, fast = pace, slow = pace) {
   const larger = (o) => Math.max(now.at - o.sent.at, (now.mono - o.sent.mono) / 1000), smaller = (o) => Math.min(now.at - o.came.at, (now.mono - o.came.mono) / 1000);
-  const early = Math.max(...told.map((o) => (o.slot ?? tip + (o.b - latest)) + larger(o) / pace));
+  const early = Math.max(...told.map((o) => (o.slot ?? tip + (o.b - latest)) + larger(o) / fast));
   const heard = (s) => told.filter((o) => o.s === s && o.slot !== null && o.slot >= tip).reduce((a, o) => (o.came.mono < a.came.mono ? o : a));
   const last = pair.map(heard).reduce((a, o) => (o.came.mono > a.came.mono ? o : a));
-  return { early, late: tip + smaller(last) / pace };
+  return { early, late: tip + smaller(last) / slow };
 }
 
 /**
@@ -473,6 +476,8 @@ export async function findPauses(network, id, say = () => {}, limit = {}) {
   for (const d of BACK) { const [x] = await chain.blocks(H - d, H - d); if (x.slot !== null) { back = x; break; } }
   if (!back) throw new Error('The public RPC gives no rounds (slotNumber) for recent blocks. Try again in a minute.');
   const pace = (headTime - back.t) / (round - back.slot);                    // seconds a round, counted in rounds, not in blocks
+  // the times of blocks are whole seconds, each less than a second off the time of its block: the shortest and the longest length they allow
+  const fast = (headTime - back.t - 1) / (round - back.slot), slow = (headTime - back.t + 1) / (round - back.slot);
   // every block takes a round of its own, and time goes on: anything else is wrong data, not a pace
   if (round - back.slot < H - back.b || headTime <= back.t || !(pace > 0.01 && pace < 10)) throw new Error(`The rounds and times of blocks ${back.b} and ${H} from the RPC make no sense. MONwin gives no pauses from them.`);
 
@@ -506,7 +511,7 @@ export async function findPauses(network, id, say = () => {}, limit = {}) {
   // stake, commission and share as they count in this epoch, or in the next one for a validator that only joins there
   const set = now.has(id) ? now : next, self = set.list.find((v) => v.id === id);
   return {
-    net: network, id, epoch, nextKnown, inSet: true, head: H, latest, round, pace, headTime, tip, tipTime, seenAt, seen, starts, servers: chain.pair.map((s) => s.host),
+    net: network, id, epoch, nextKnown, inSet: true, head: H, latest, round, pace, fast, slow, headTime, tip, tipTime, seenAt, seen, starts, servers: chain.pair.map((s) => s.host),
     // what bounds() needs, the servers by their URL: everything told in this reading, and the pair that the reading ended with
     told: chain.told.map((o) => ({ ...o, s: o.s.url })), pair: chain.pair.map((s) => s.url),
     stake: Number(self.stake) / 1e18, commission: Number(self.commission) / 1e18,                // in MON, and as a part of 1

@@ -36,7 +36,7 @@ class Got(list):
     """the results of a question; sent: when its first request went out, came: when its last answer had come and was read, each as
     (time.time(), time.monotonic()); an answer is no older than sent and no younger than came"""
     def __init__(self, rows=(), sent=None, came=None): super().__init__(rows); self.sent, self.came = sent, came
-BACK = (1000, 400, 150)                              # blocks back for the length of a round: most servers give rounds only for the newest ~1000 blocks
+BACK = (900, 400, 150)                               # blocks back for the length of a round: most servers give rounds only for the newest ~1022 blocks
 TIMES = (1_500_000_000, 4_100_000_000)               # seconds: the time of a block is from 2017 to 2100, else it is no date
 SKEW = 5                                             # seconds that the newest block of one server may be behind that of the other (see chain.js)
 M32, M64 = (1 << 32) - 1, (1 << 64) - 1
@@ -386,16 +386,18 @@ def unfit(every):
             if (hi["slot"] - lo["slot"] < hi["b"] - lo["b"]) if lo["b"] < hi["b"] else (x["slot"] != y["slot"]) if once else (b["slot"] < a["slot"]): return a, b, once
     return None
 
-def bounds(told, pair, tip, latest, pace, now):
+def bounds(told, pair, tip, latest, pace, now, fast=None, slow=None):
     """the two bounds of the newest round at the moment now, (time.time(), time.monotonic()), as bounds() in chain.js: (early, late). early:
     the highest round that any server told can have reached, each counted on from the moment its question went out by the larger of the
     two clocks, an answer without a round as round tip of block latest and one round for each block above it; late: round tip counted on
-    from the moment when the later of the two servers of pair had first told a round as high, by the smaller of the two clocks"""
+    from the moment when the later of the two servers of pair had first told a round as high, by the smaller of the two clocks; early by
+    fast and late by slow, the shortest and the longest length of a round that whole seconds allow (pace for both if not given)"""
     larger = lambda o: max(now[0] - o["sent"][0], now[1] - o["sent"][1])
-    early = max((o["slot"] if o["slot"] is not None else tip + (o["b"] - latest)) + larger(o) / pace for o in told)
+    fast, slow = fast or pace, slow or pace
+    early = max((o["slot"] if o["slot"] is not None else tip + (o["b"] - latest)) + larger(o) / fast for o in told)
     heard = lambda s: min((o for o in told if o["s"] == s and o["slot"] is not None and o["slot"] >= tip), key=lambda o: o["came"][1])
     last = max((heard(s) for s in pair), key=lambda o: o["came"][1])
-    return early, tip + min(now[0] - last["came"][0], now[1] - last["came"][1]) / pace
+    return early, tip + min(now[0] - last["came"][0], now[1] - last["came"][1]) / slow
 
 def tip_of(chain, top, H, rnd, head_time):
     """the round and the time of block `latest` (top, from height()), read by its number from both servers, as tipOf() in chain.js:
@@ -454,6 +456,7 @@ def find_pauses(network, vid, say=lambda text: None):
     if rnd - back[2] < H - back[0] or head_time <= back[1] or not 0.01 < (head_time - back[1]) / (rnd - back[2]) < 10:
         raise Refused("The rounds and times of blocks %d and %d from the RPC make no sense. MONwin gives no pauses from them." % (back[0], H))
     pace = (head_time - back[1]) / (rnd - back[2])
+    fast, slow = (head_time - back[1] - 1) / (rnd - back[2]), (head_time - back[1] + 1) / (rnd - back[2])   # whole seconds: see chain.js
 
     # The first round of the next epoch: 5000 rounds after the round of the last block of this one. It has not begun at H, and every
     # block after the border took a round of its own, so it is one from `early` to `late`. Only both servers together give it exactly.
@@ -478,7 +481,7 @@ def find_pauses(network, vid, say=lambda text: None):
     if nxt:                                      # a round in doubt about the start of the next epoch is the validator's if it is so by either set
         mine += [r for r in range(first, last_start) if now.leader(r) == vid or nxt.leader(r) == vid] + nxt.rounds_of(vid, last_start, end)
     sset = now if now.has(vid) else nxt; me = next(r for r in sset.rows if r[1] == vid)   # as it counts in this epoch, or in the next one
-    return {"net": network, "id": vid, "epoch": epoch, "next_known": next_known, "in_set": True, "head": H, "round": rnd, "pace": pace, "head_time": head_time,
+    return {"net": network, "id": vid, "epoch": epoch, "next_known": next_known, "in_set": True, "head": H, "round": rnd, "pace": pace, "fast": fast, "slow": slow, "head_time": head_time,
             "latest": latest, "told": [dict(o, s=o["s"].url) for o in chain.told], "pair": [s.url for s in chain.pair],   # what bounds() needs
             "tip": tip, "tip_time": tip_time, "seen_at": seen_at, "seen_mono": seen_mono, "starts": starts, "servers": [s.host for s in chain.pair], "stake": me[2] / 1e18, "commission": me[3] / 1e18,
             "known_until": end, "share": me[2] / sset.total, "share_epoch": epoch if sset is now else epoch + 1, "turns": sum(1 for r in mine if r >= rnd),
@@ -502,7 +505,7 @@ def main(args):
     # the two bounds of the newest round when this is printed, as the page counts them: early by the larger of the two clocks since each
     # question of the reading, late by the smaller since the answers that gave the newest block. A pause leaves the list once the early bound
     # is past its end, and PAUSES once it is past its first round; one past its start by the early bound only may have begun
-    early, late = bounds(r["told"], r["pair"], tip, r["latest"], pace, (time.time(), time.monotonic()))
+    early, late = bounds(r["told"], r["pair"], tip, r["latest"], pace, (time.time(), time.monotonic()), r["fast"], r["slow"])
     # not on by the forecast, not over, and long enough from the start shown, the first round + CLEAR: the rows of the page. A length of 1 s
     # or more from that start leaves out every pair without a round after it
     lasts = lambda a, b: (b - a - CLEAR) * pace

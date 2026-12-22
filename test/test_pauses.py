@@ -108,6 +108,7 @@ class Pauses(unittest.TestCase):
         e, l = pauses.bounds([o("A", 10, 100, 0, 1), o("B", 10, 100, 0, 2)], ["A", "B"], 100, 10, 0.5, (3, 3)); near(e, 106, "early from the question"); near(l, 102, "late from the later answer")
         e, l = pauses.bounds([o("A", 10, 100, 0, 1), o("B", 12, None, 0, 1), o("B", 10, 100, 1, 2)], ["A", "B"], 100, 10, 0.5, (3, 3)); near(e, 108, "no round: 100 + 2 blocks"); near(l, 102, "not in late")
         e, l = pauses.bounds([o("A", 10, 100, 0, 1), o("B", 10, 100, 0, 1), o("C", 15, 200, 0, 1)], ["A", "B"], 100, 10, 0.5, (1, 1)); near(e, 202, "not in the pair: early"); near(l, 100, "not late")
+        e, l = pauses.bounds([o("A", 10, 100, 0, 1), o("B", 10, 100, 0, 2)], ["A", "B"], 100, 10, 0.5, (3, 3), 0.25, 1); near(e, 112, "early by the shortest round"); near(l, 101, "late by the longest round")
         e, l = pauses.bounds([o("A", 10, 100, 0, 1), o("B", 10, 100, 0, 1)], ["A", "B"], 100, 10, 0.5, (11, 3)); near(e, 122, "the larger clock"); near(l, 104, "the smaller clock")
         e, l = pauses.bounds([o("A", 10, 99, 0, 1), o("A", 10, 100, 2, 3), o("B", 10, 100, 0, 1)], ["A", "B"], 100, 10, 0.5, (4, 4)); near(l, 102, "the first answer as high")
         e, l = pauses.bounds([o("A", 10, 100, 0, 1), o("A", 10, 100, 2, 3), o("B", 10, 100, 0, 2)], ["A", "B"], 100, 10, 0.5, (4, 4)); near(l, 104, "the first answer of each server")

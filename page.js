@@ -32,10 +32,10 @@ const ago = (cal, mono) => Math.max(now() - cal, steady() - mono);
 // reading: a chain that slows down after it is behind both, one that speeds up ahead of both. The page keeps the highest late bound it has
 // counted for this answer (lateHeld), and the highest early bound (earlyHeld): a clock set back, after one set forward, takes back neither a
 // start that has come nor a pause that has gone. roundE() and roundL() give them now.
-const both = () => bounds(shown.told, shown.pair, shown.tip, shown.latest, shown.pace, { at: now(), mono: performance.now() });
+const both = () => bounds(shown.told, shown.pair, shown.tip, shown.latest, shown.pace, { at: now(), mono: performance.now() }, shown.fast, shown.slow);
 const roundE = () => (earlyHeld = Math.max(earlyHeld, both().early)), roundL = () => (lateHeld = Math.max(lateHeld, both().late));
-const byE = (round) => (round - roundE()) * shown.pace, byL = (round) => (round - roundL()) * shown.pace;     // seconds until each reaches round
-const spread = () => (roundE() - roundL()) * shown.pace;             // seconds that the start of every pause is unknown by
+// seconds until each bound reaches round, each by its own length of a round: the early one by the shortest, the late one by the longest
+const byE = (round) => (round - roundE()) * shown.fast, byL = (round) => (round - roundL()) * shown.slow;
 const day = (round) => shown.tipTime + (round - shown.tip) * shown.pace;     // time of the day, by the blocks, from the newest one both servers had
 const lasts = (p) => (p.to - p.from - CLEAR) * shown.pace;          // from the start shown, the first round + CLEAR, to the next own round
 const span = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? `${h} h ${two(m)} min` : m ? `${m} min ${two(s % 60)} s` : `${s} s`; };
@@ -99,15 +99,16 @@ function absent({ net, id }, epoch) {                                   // the s
 function card(list) {
   const p = list.on ?? list.rows[0], set = (what, clock, when) => { $('what').textContent = what; $('clock').textContent = clock; $('when').textContent = when; };
   if (!p) return set('No pause is left in the known schedule', 'Come back later', 'The schedule of the next epoch appears about 25 minutes before it starts.');
-  const start = day(p.from + CLEAR), times = `at ${utc(start)} UTC, ${local(start)} your time`, end = span(byE(p.to)), u = spread(), w = lasts(p) - u;
+  const start = day(p.from + CLEAR), times = `at ${utc(start)} UTC, ${local(start)} your time`, end = span(byE(p.to)), u = byL(p.from + CLEAR) - byE(p.from + CLEAR), w = byE(p.to) - byL(p.from + CLEAR);   // the doubt about its start, and its window from the late start to the early end
   if (list.on) {
     set('By the forecast a pause is on. It ends in about', end, `The script on the node goes by the newest round proposed in its log. ${list.none ? `There is no other of ${list.size} until ${utc(day(shown.knownUntil))} UTC.` : `For a full restart, wait for the next one, at ${utc(day(list.rows[0].from + CLEAR))} UTC, if it is long enough for your restart.`}`);
     return;
   }
-  // the countdown always runs to the late bound. When the two are 1 s apart or more, it says "at most", and the length leaves those seconds
-  // out. Bounds further apart than the pause is long come first: the pause would leave by the early bound before the countdown ends
-  if (u >= 1 && w <= 0) return set('This reading cannot time the next pause by hand', '', `Its start is known only to ${span(u)}, more than the ${span(lasts(p))} of the pause. Press Show pauses again, or let wait-for-pause.sh wait for it on the node.`);
-  const length = span(u < 1 ? lasts(p) : w), about = u < 1 ? 'about' : 'at most', clock = span(byL(p.from + CLEAR));
+  // the countdown always runs to the late bound, and the length is the window from the late start to the early end. When the start is in
+  // doubt by 1 s or more, it says "at most". A doubt as long as the shortest that the pause can be comes first: the pause would leave by
+  // the early bound before the countdown ends
+  if (u >= 1 && w <= 0) return set('This reading cannot time the next pause by hand', '', `Its start is known only to ${span(u)}, more than the ${span((p.to - p.from - CLEAR) * shown.fast)} of the pause. Press Show pauses again, or let wait-for-pause.sh wait for it on the node.`);
+  const length = span(w), about = u < 1 ? 'about' : 'at most', clock = span(byL(p.from + CLEAR));
   if (maybe(p)) return set(`The pause of ${length} may have begun. By the forecast it begins in`, clock, 'if the chain keeps its pace. Restart by hand only when this reaches 0. The command for the node no longer holds this pause.');
   const when = u < 1 ? times : `${times}. The start is known only to ${span(u)}: the countdown runs to the latest moment, and the length leaves those seconds out.`;
   if (longest) set(`The longest pause, ${length}, starts in ${about}`, clock, when);
