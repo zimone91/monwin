@@ -193,3 +193,9 @@ test('the texts of round 7: what is compared, from which moment the page counts,
     assert.ok(!readme.includes(g), `README.md still says "${g}"`);
   assert.ok(!py.replace(/\s+/g, ' ').includes('Both programs check the pauses against the round at the moment they show them'), 'pauses.py still says that both check the pauses at the moment they show them');
 });
+
+// 2.10 of the seventh review: the page and the command line list as many pauses; a ROWS of 13 on the page passed every test
+test('r7 2.10 ROWS is the same in page.js and in pauses.py', () => {
+  const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
+  assert.equal(Number(read('page.js').match(/\bROWS = (\d+)/)[1]), Number(read('pauses.py').match(/^CLEAR, ROWS = \d+, (\d+)/m)[1]));
+});

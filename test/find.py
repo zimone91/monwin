@@ -28,11 +28,11 @@ if "blocks" in q:
     sys.exit()
 if "cli" in q:
     import contextlib, io
-    out, code = io.StringIO(), 0
+    out, code, why = io.StringIO(), 0, ""                          # why: the message of a refusal, which goes to stderr
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
         try: pauses.main(q["cli"])
-        except SystemExit as e: code = e.code if isinstance(e.code, int) or e.code is None else 1
-    print(json.dumps({"out": out.getvalue(), "code": code or 0})); sys.exit()
+        except SystemExit as e: code = e.code if isinstance(e.code, int) or e.code is None else 1; why = e.code if isinstance(e.code, str) else ""
+    print(json.dumps({"out": out.getvalue(), "code": code or 0, "why": why})); sys.exit()
 try:
     r = pauses.find_pauses(q["net"], q["id"])
     out = {"inSet": False} if not r["in_set"] else {"inSet": True, "round": r["round"], "head": r["head"], "tip": r["tip"], "seenAt": r["seen_at"], "pace": r["pace"], "knownUntil": r["known_until"],

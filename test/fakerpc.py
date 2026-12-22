@@ -10,7 +10,7 @@ epoch * 50000 - 1; from that block on the stakes of the next epoch are fixed (as
 servers: a list, one per port, each a dict: by (the provider), slots (the newest blocks whose header holds slotNumber, the round;
 1500 by default as on most public servers, null for all of them as on one of them), and what is wrong with it: lag (blocks behind the
 tip), ignore_block (answers about its newest block whatever block is asked), tamper ({id: wei}), empty, short_multicall, duplicate_ids,
-stuck_cursor, stale_consensus (its list of the next epoch is the one from before the end of the epoch), batch_limit (larger batches get HTTP 413), redirect (to the server that has trap: true), reverse (answers in reverse
+far_id (the last answer of every request has an id one past the last question), stuck_cursor, stale_consensus (its list of the next epoch is the one from before the end of the epoch), batch_limit (larger batches get HTTP 413), redirect (to the server that has trap: true), reverse (answers in reverse
 order), dead (HTTP 500), drip (sends its answers one byte a second), bad_slots ({block: round} it gives instead of the true one, null: no slotNumber at all), far (k: for the ten blocks around the last one of
 the epoch it gives rounds from k rounds after the true ones on, each led by the true author of its block), no_jsonrpc (answers without
 "jsonrpc": "2.0"), time_shift (seconds added to the time of every block), pad (spaces after every answer), bad_times ({block: seconds added to
@@ -25,9 +25,10 @@ and rounds added to its newest block only where it is asked for as "latest"), st
 block where it is asked for by its number: an older version of it), old_latest (n: its first n answers for "latest" give an older version
 of its newest block, a second earlier and a round lower), new_by_number (n: its first n answers for its newest block asked for by its
 number give a newer version, a second later and a round higher), climb ([k, d]: the first time a server is asked for its newest block by
-its number, the chain grows by k blocks with only d rounds more, once for all servers), error_items ({block: "error", "null", "badmsg" or "omitted"}: where
-the header of that block is asked for by its number, that one call gives an error, no result, an error whose message is no string, or no
-answer at all, and the other calls of the answer are right), hold_latest (seconds that it keeps back a ready answer that holds its newest block asked for as "latest": the answer says what
+its number, the chain grows by k blocks with only d rounds more, once for all servers), error_items ({block: "error", "null", "badmsg", "omitted" or "both"}:
+where the header of that block is asked for by its number, that one call gives an error, no result, an error whose message is no string,
+no answer at all, or an error beside the right result, and the other calls of the answer are right; "epoch" for block: the same for every
+call of getEpoch), hold_latest (seconds that it keeps back a ready answer that holds its newest block asked for as "latest": the answer says what
 the chain was when it was asked), fail_first (n: its first n requests answer HTTP 500), retreat ([n, k]: after its first n answers for
 "latest" its newest block is k blocks lower, as a node behind the same address that lags; blocks above it are not there), author_errors
 ({block: n}: its first n calls for the author of that block give an error, the other calls of the answer are right), first_latest ([n,
@@ -89,7 +90,13 @@ class Server:
         if b is None: raise ValueError("block not found")
         if sel in ("757991a8", "fb29b729", "de66a368", "82ad56cb"): self.tags.add(p[1] if len(p) > 1 else "latest")
         if to.endswith("1000"):
-            if sel == "757991a8": return "0x" + word(EPOCH) + word(1 if known(b) else 0)
+            if sel == "757991a8":
+                kind = self.c.get("error_items", {}).get("epoch")
+                if kind == "error": raise ValueError("no epoch here")              # do_POST makes it an error of this call alone
+                if kind == "badmsg": raise BadMessage()
+                if kind == "omitted": raise Omitted()
+                if kind == "null": return None
+                return "0x" + word(EPOCH) + word(1 if known(b) else 0)
             if sel in ("fb29b729", "de66a368"):
                 ids = [r[1] for r in self.rows("consensus" if sel == "fb29b729" else "snapshot", b)]; start = int(data[10:74] or "0", 16)
                 if self.c.get("stuck_cursor"): return "0x" + word(0) + word(0) + word(96) + word(1) + word(ids[0] if ids else 1)
@@ -110,6 +117,11 @@ class Server:
             garble = self.c.get("garble")                            # "digit": one hex digit more at the end; "letter": a letter that is no hex digit
             return out + "0" if garble == "digit" else out[:-1] + "g" if garble == "letter" else out
         raise ValueError("unknown call " + data[:10])
+    def kind(self, q):                                        # error_items: the form of the call q, or None
+        m, p = q.get("method"), q.get("params") or []
+        if m == "eth_getBlockByNumber" and p and p[0] != "latest": return self.c.get("error_items", {}).get(str(int(p[0], 16)))
+        if m == "eth_call" and p and str(p[0].get("data", "")).lower().startswith("0x757991a8"): return self.c.get("error_items", {}).get("epoch")
+        return None
     def answer(self, q):
         m, p = q["method"], q.get("params", [])
         if m == "eth_blockNumber": return hex(self.height())
@@ -210,7 +222,9 @@ def handler(srv):
                 except Omitted: pass
                 except BadMessage: out.append({"jsonrpc": "2.0", "id": q["id"], "error": {"code": -32000, "message": {"toString": None}}})
                 except Exception as e: out.append({"jsonrpc": "2.0", "id": q["id"], "error": {"code": -32000, "message": str(e)}})
+                if srv.kind(q) == "both" and out and out[-1]["id"] == q["id"] and out[-1].get("result") is not None: out[-1]["error"] = {"code": -32000, "message": "an error beside the result"}
             if srv.c.get("duplicate_ids") and len(out) > 1: out[1]["id"] = out[0]["id"]
+            if srv.c.get("far_id") and out: out[-1]["id"] = len(qs)
             if srv.c.get("no_jsonrpc"):
                 for x in out: del x["jsonrpc"]
             if srv.c.get("reverse"): out.reverse()

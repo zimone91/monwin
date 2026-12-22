@@ -876,6 +876,9 @@ test('r7 2.2 the lead: a second answer on the same page counts from its own read
     await p.ask(109, 'mainnet'); const first = secs(p.$('clock').textContent);
     p.pass(120); p.tick(); await p.ask(109, 'testnet');
     assert.ok(Math.abs(secs(p.$('clock').textContent) - first) <= 3, `${p.$('clock').textContent}, ${first} s the first time`);
+    // the early bound and the age are those of the second answer too (the lead's n3, n4)
+    assert.match(p.$('what').textContent, /starts in about$/, p.$('what').textContent);
+    assert.ok(secs(p.$('fresh').textContent.match(/ UTC, (.*?) ago\./)[1]) <= 3, p.$('fresh').textContent);
   } finally { p.rpc.stop(); }
 });
 test('r7 2.2 the lead: the fastest server tells a round past the start of a pause, then gives its place: the pause is not in the command', async () => {
@@ -919,7 +922,10 @@ test('r7 2.6 PLAIN, 109: the hatched part moves on every second, as a new drawin
   const p = await page(PLAIN);
   try {
     await p.ask(109); const hatch = () => p.$('strip').querySelector('u')?.style.left;
-    p.pass(4400); p.tick(); const at = hatch(); assert.ok(at, 'no hatching');
+    // it comes at the second the end of the schedule comes within three hours, while nothing else changes (the lead's n5)
+    p.pass(4160); p.tick(); assert.equal(hatch(), undefined, 'hatching before the end of the schedule is within three hours');
+    p.pass(40); p.tick(); assert.ok(hatch(), 'no hatching once the end of the schedule is within three hours');
+    p.pass(200); p.tick(); const at = hatch(); assert.ok(at, 'no hatching');
     p.pass(30); p.tick(); const ticked = hatch(); assert.notEqual(ticked, at, 'the hatching stays where it was');
     p.$('longest').dispatch('click'); p.$('longest').dispatch('click');          // a moment later: the early bound has moved on a little
     assert.ok(Math.abs(parseFloat(hatch()) - parseFloat(ticked)) < 0.001, `a new drawing puts it at ${hatch()}, not ${ticked}`);
@@ -943,5 +949,74 @@ test('r7 2.6 the clock of the computer set past the end of the first pause of th
     assert.ok(!pairs(p.$('code').textContent).includes(first), `back in the command: ${p.$('code').textContent}`);
     assert.ok(!p.$('rows').querySelectorAll('tr').some((tr) => tr.children[4].textContent === first), 'back in the table');
     assert.match(p.$('fresh').textContent, /, 15 min 0\d s ago\./, `the age went back: ${p.$('fresh').textContent}`);
+  } finally { p.rpc.stop(); }
+});
+
+// ---- 2.8 of the seventh review (Codex, 21 December): a list of names in other forms than validators.py writes. With the name of 97 an
+// object whose toString is null the drawing threw once the section was shown: the heading and the card of 109 stayed beside the rows of 97
+test('r7 2.8 a list of names in other forms: no entry, no version, and the answer of 97 is drawn whole after that of 109', async () => {
+  const p = await page(PLAIN), real = globalThis.fetch, at = p.start - 60; let file = { at, expected: '0.17.1', validators: { 109: ['Example node', true] } };
+  globalThis.fetch = (url, o) => (String(url).endsWith('validators-mainnet.json') ? Promise.resolve(new Response(JSON.stringify(file))) : real(url, o));
+  try {
+    await p.ask(109); assert.equal(p.$('name').textContent, 'Example node'); assert.match(p.$('facts').textContent, /Runs 0\.17\.1/);
+    for (const [f, name, version] of [
+      [{ validators: { 97: [{ toString: null }, false] } }, '', false],                         // the file of Codex
+      [{ at, expected: '0.17.1', validators: { 97: ['Node 97', 'yes'] } }, '', false],
+      [{ at, expected: '0.17.1', validators: { 97: ['Node 97', null] } }, '', false],
+      [{ at, expected: '0.17.1', validators: { 97: { 0: 'Node 97', 1: true } } }, '', false],
+      [{ at: { toString: null }, expected: '0.17.1', validators: { 97: ['Node 97', true] } }, 'Node 97', false],
+      [{ at: String(at), expected: '0.17.1', validators: { 97: ['Node 97', true] } }, 'Node 97', false],
+      [{ at, expected: { toString: null }, validators: { 97: ['Node 97', true] } }, 'Node 97', false],
+      [{ at, expected: '0.17.1', validators: { 97: ['Node 97', true] } }, 'Node 97', true],            // as validators.py writes it
+    ]) {
+      file = f; await p.ask(97); const what = JSON.stringify(f);
+      assert.equal(p.$('state').textContent, '', what); assert.equal(p.$('out').hidden, false, what); assert.equal(p.$('name').textContent, name || 'Validator 97', what);
+      assert.match(p.$('facts').textContent, name ? /^Validator 97\. Stake / : /^Stake /, what); assert.equal(/Runs|Not on/.test(p.$('facts').textContent), version, `${what}: ${p.$('facts').textContent}`);
+    }
+  } finally { globalThis.fetch = real; p.rpc.stop(); }
+});
+// and whatever cannot be drawn, at the reading or at a later second: the answer goes, the page says so, and nothing of it stays shown
+test('r7 2.8 a drawing that fails shows nothing of the answer and says so, at the reading and at a later second', async () => {
+  const p = await page(PLAIN);
+  const fail = (id) => Object.defineProperty(p.$(id), 'textContent', { configurable: true, get: () => '', set() { throw new TypeError('cannot draw'); } });
+  const mend = (id) => delete p.$(id).textContent;                    // the element writes its text again
+  try {
+    await p.ask(109); assert.equal(p.$('out').hidden, false);
+    fail('known'); await p.ask(97); mend('known');
+    assert.equal(p.$('out').hidden, true, 'the section is shown'); assert.equal(p.$('copy').hidden, true, 'Copy is shown');
+    assert.match(p.$('state').textContent, /could not draw this answer/, p.$('state').textContent); assert.doesNotMatch(p.$('code').textContent, /PAUSES=/);
+    p.pass(1); p.tick(); assert.equal(p.$('out').hidden, true, 'a second later');
+    await p.ask(109); assert.equal(p.$('out').hidden, false, p.$('state').textContent); assert.equal(p.$('state').textContent, '');
+    fail('fresh'); p.pass(1); p.tick(); mend('fresh');                  // fresh() writes every second
+    assert.equal(p.$('out').hidden, true, 'the section is shown after a second that failed'); assert.match(p.$('state').textContent, /could not draw this answer/, p.$('state').textContent);
+  } finally { p.rpc.stop(); }
+});
+// 2.8 and remainder 8 of the seventh review: the dates of both programs. With Codex's input the end of the schedule from the newest block
+// is past 2100, from block H it is not; and with a round of the newest block 10^12 the end falls before 2017, where the command line
+// failed with "year -7479 is out of range". Both programs refuse, in the same words, and the command line prints nothing
+test('r7 2.8 the dates of the page and of the command line: from the newest block both servers had, and the same refusal', async () => {
+  const late = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [131406471 + i, 4 * (i + 1)]));
+  for (const scenario of [
+    { ...PLAIN, tip: 131406500, servers: [{ by: 'Foundation', time_shift: 2301915143, bad_times: late }, { by: 'other', time_shift: 2301915143, bad_times: late }] },
+    { ...PLAIN, servers: [{ by: 'Foundation', bad_slots: { 131405040: 1000000000000 } }, { by: 'other', bad_slots: { 131405040: 1000000000000 } }] },
+  ]) {
+    const p = await page(scenario);
+    try {
+      await p.ask(109); const said = cli(p.rpc, ['109']);
+      assert.equal(p.$('state').textContent, 'The times of the blocks from the RPC cannot be dates. MONwin gives no pauses from them.', p.$('state').textContent);
+      assert.equal(p.$('out').hidden, true); assert.equal(said.code, 1, JSON.stringify(said)); assert.equal(said.why, p.$('state').textContent, JSON.stringify(said)); assert.equal(said.out, '');
+    } finally { p.rpc.stop(); }
+  }
+});
+// 2.10 of the seventh review: a ROWS of 13 on the page passed every test. PLAIN, 109, pauses of 3 minutes: the page lists 12, and the
+// command line prints the same 12 and the same PAUSES
+test('r7 2.10 PLAIN, 109, pauses of 3 minutes: the command line prints the rows of the table, 12 of them, and the PAUSES of the command', async () => {
+  const p = await page(PLAIN);
+  try {
+    p.$('min').value = '180'; p.$('min').dispatch('change'); await p.ask(109);
+    const rows = p.$('rows').querySelectorAll('tr').map((tr) => tr.children[4].textContent), said = cli(p.rpc, ['109', 'mainnet', '180']);
+    const printed = said.out.split('\n').filter((l) => /^ {2}\d\d:\d\d UTC /.test(l)).map((l) => l.match(/ (\d+-\d+)(  may have begun)?$/)[1]);
+    assert.equal(rows.length, 12); assert.deepEqual(printed, rows, said.out);
+    assert.equal(said.out.match(/^PAUSES="([^"]*)"/m)?.[1], p.$('code').textContent.match(/PAUSES="([^"]*)"/)?.[1], said.out);
   } finally { p.rpc.stop(); }
 });

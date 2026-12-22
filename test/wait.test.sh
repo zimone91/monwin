@@ -11,7 +11,8 @@ mkdir "$T/bin" "$T/d" "$T/p" || exit 1; bad=0
 # The pretend journalctl: each call takes the first line of $Q, "round age_ms exit_code sleep_s deaf form", and keeps the last line for
 # good. age_ms =N: the stamp is N itself, for a clock that is held. deaf=1: it does not stop on TERM, and leaves the mark $Q.deaf if it is
 # still alive when its sleep ends. form, for the newest block: num, its stamp a JSON number; null, no stamp; int, its round a JSON number;
-# twice, a second line of the same round 9 s older. Each round it makes is added to $Q.made, when its stamp is made.
+# twice, a second line of the same round 9 s older; float, exp, long: its round as 1004.0, as 1.004e3, as 16 digits in a string; dupkey,
+# two stamps in its one line. Each round it makes is added to $Q.made, when its stamp is made.
 # Around the newest proposed block it prints lines that must not count: another message that names proposed_block, one without a round, a finalized block.
 cat > "$T/bin/journalctl" <<'J'
 #!/bin/bash
@@ -29,6 +30,10 @@ case ${form:-} in
   null) printf '{"fields":{"message":"proposed_block","round":"%s","block_ts_ms":null}}\n' "$r" ;;
   int) printf '{"fields":{"message":"proposed_block","round":%s,"block_ts_ms":"%s"}}\n' "$r" "$ts" ;;
   twice) line proposed_block "$r" "$ts"; line proposed_block "$r" $((ts - 9000)) ;;
+  float) printf '{"fields":{"message":"proposed_block","round":%s.0,"block_ts_ms":"%s"}}\n' "$r" "$ts" ;;
+  exp) printf '{"fields":{"message":"proposed_block","round":%s.%se%s,"block_ts_ms":"%s"}}\n' "${r:0:1}" "${r:1}" "$(( ${#r} - 1 ))" "$ts" ;;
+  long) printf '{"fields":{"message":"proposed_block","round":"%016d","block_ts_ms":"%s"}}\n' "$r" "$ts" ;;
+  dupkey) printf '{"fields":{"message":"proposed_block","round":"%s","block_ts_ms":"%s","block_ts_ms":"%s"}}\n' "$r" "$((ts - 500))" "$ts" ;;
   *) line proposed_block "$r" "$ts" ;;
 esac
 echo "$r" >> "$Q.made"
@@ -201,5 +206,40 @@ eval "$(grep -E '^die\(\) ' wait-for-pause.sh)"; eval "$(grep -E '^uptime_s\(\) 
 uptime_s; echo "it went on"
 U
 check uptime_s-ends-the-script-when-it-cannot-read 1 '^wait-for-pause: cannot read /proc/uptime$' bash "$T/up.sh"
+
+# 2.9 of the seventh review (Codex, 21 December): a round in another form, or a line that gives a key twice, leaves the read without a
+# round, never with the round before it. 1060 is right and fresh, 1061 comes in a form that the script does not read; 1004 has two stamps
+# in its one line
+for form in float exp long; do
+  q "999 0|1061 0 0 0 0 $form"; check "a-round-in-another-form-is-no-round-$form" 1 'round 1000 did not come in time' w SLACK=5 timeout 60 bash wait-for-pause.sh "1000-2000"
+done
+q "999 0|1004 0 0 0 0 dupkey"; check a-line-with-a-key-twice-is-no-round 1 'round 1000 did not come in time' w SLACK=5 timeout 60 bash wait-for-pause.sh "1000-2000"
+# NEWEST alone, on the lines given: what it prints, in brackets. Remainder 8: nothing when the newest round has no stamp that can be read,
+# or two stamps (the script failed on "1004 None" or on two stamps, but with an error of bash); 2.9: nothing for a round in another form,
+# or a key twice in any line
+NEWEST_PY=$(sed -n "/^read -r -d '' NEWEST <<'PY'\$/,/^PY\$/{//!p}" wait-for-pause.sh)
+nw() { local o; o=$(printf '%s\n' "$@" | python3 -I -c "$NEWEST_PY"); echo "NEWEST:[$o]"; }
+pb() { printf '{"fields":{"message":"proposed_block","round":%s,"block_ts_ms":%s}}' "$1" "$2"; }       # round and stamp as JSON
+old=$(pb '"1003"' '"1699999999700"'); T='"1700000000000"'
+check newest-reads-digits-in-a-string 0 '^NEWEST:\[1004 1700000000000\]$' nw "$old" "$(pb '"1004"' "$T")"
+check newest-reads-a-whole-json-number 0 '^NEWEST:\[1004 1700000000000\]$' nw "$old" "$(pb 1004 "$T")"
+check newest-reads-15-digits 0 '^NEWEST:\[1004 1700000000000\]$' nw "$old" "$(pb '"000000000001004"' "$T")"
+check newest-a-proposed-block-without-a-round-does-not-count 0 '^NEWEST:\[1004 1700000000000\]$' nw "$old" '{"fields":{"message":"proposed_block"}}' "$(pb '"1004"' "$T")"
+check newest-no-stamp-that-can-be-read 0 '^NEWEST:\[\]$' nw "$old" "$(pb '"1004"' null)"
+check newest-two-stamps 0 '^NEWEST:\[\]$' nw "$old" "$(pb '"1004"' "$T")" "$(pb '"1004"' '"1699999991000"')"
+for r in 1004.0 1.004e3 '"0000000000001004"' 1000000000000000 true null '"1004 "' -1004; do
+  check "newest-a-round-in-another-form-$r" 0 '^NEWEST:\[\]$' nw "$old" "$(pb "$r" "$T")"
+done
+check newest-a-key-twice-in-the-newest-line 0 '^NEWEST:\[\]$' nw "$old" '{"fields":{"message":"proposed_block","round":"1004","block_ts_ms":"1699999999500","block_ts_ms":"1700000000000"}}'
+check newest-a-key-twice-in-another-line 0 '^NEWEST:\[\]$' nw '{"fields":{"message":"other","note":1,"note":2}}' "$old" "$(pb '"1004"' "$T")"
+# remainder 9 of the seventh review: young() at its bounds, 5 s old and 2 s ahead, both taken, a microsecond more is not; ms counts up from
+# microseconds, and towards zero below zero
+yg() { bash -c 'unset EPOCHREALTIME; EPOCHREALTIME=$1 STALE_MS=5000 AHEAD_MS=2000; eval "$(grep "^young() " wait-for-pause.sh)"; young "$2" && echo "fresh $ms"' _ "$@"; }
+check young-4999999-us-old 0 '^fresh 5000$' yg 1700000004.999999 1700000000000
+check young-5000000-us-old 0 '^fresh 5000$' yg 1700000005.000000 1700000000000
+check young-5000001-us-old 1 '' yg 1700000005.000001 1700000000000
+check young-1999999-us-ahead 0 '^fresh -1999$' yg 1699999998.000001 1700000000000
+check young-2000000-us-ahead 0 '^fresh -2000$' yg 1699999998.000000 1700000000000
+check young-2000001-us-ahead 1 '' yg 1699999997.999999 1700000000000
 
 echo "failed: $bad"; [ "$bad" = 0 ]

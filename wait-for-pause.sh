@@ -44,24 +44,31 @@ command -v python3 >/dev/null || die "python3 is needed to read the log"
 need=$(( (NEED * 1000 + FAST_MS - 1) / FAST_MS ))                     # rounds that NEED seconds may take at the fastest
 clocks=$(( (AHEAD_MS + FAST_MS) / FAST_MS ))                          # rounds the answer counts for the clocks even with a block that is new
 
-# The newest proposed block in the log, as "round stamp_ms", or nothing; a failed read gives nothing. The newest round is the highest
-# that can be read, digits in a string or a whole JSON number, whatever its stamp. If its stamp is not digits in a string, or the log
-# gives it two stamps, there is nothing: never an older round in its place. The read and the parse together get READ_S seconds, then
-# both are stopped. Its age is counted apart, by young().
+# The newest proposed block in the log, as "round stamp_ms", or nothing; a failed read gives nothing. A round is 1 to 15 digits in a
+# string, or a whole JSON number below 10^15 (not true or false); the newest round is the highest, whatever its stamp. If a proposed
+# block gives its round in another form, if a line gives a key twice, if the stamp of the newest round is not digits in a string, or if
+# the log gives that round two stamps, there is nothing: never an older round in its place. A later read may find one. A proposed block
+# without a round does not count. The read and the parse together get READ_S seconds, then both are stopped. Its age is counted apart,
+# by young().
 # No "-n" for journalctl: with --since it gives the first lines of the range on Ubuntu 22.04, not the last ones.
 read -r -d '' NEWEST <<'PY'
 import json, re, sys
-top, stamps = None, set()
+top, stamps, twice = None, set(), False
+def once(pairs):                                   # every object of a line: a key that comes twice makes the line say two things
+    global twice
+    twice = twice or len({k for k, _ in pairs}) < len(pairs); return dict(pairs)
 for line in sys.stdin:
-    try: f = json.loads(line).get("fields")
+    twice = False
+    try: f = json.loads(line, object_pairs_hook=once).get("fields")
     except Exception: continue
-    if not isinstance(f, dict) or f.get("message") != "proposed_block": continue
-    r, t = f.get("round"), f.get("block_ts_ms")
+    if twice: sys.exit()
+    if not isinstance(f, dict) or f.get("message") != "proposed_block" or "round" not in f: continue
+    r, t = f["round"], f.get("block_ts_ms")
     if isinstance(r, str) and re.fullmatch(r"[0-9]{1,15}", r): r = int(r)
-    elif type(r) is not int or not 0 <= r < 10 ** 15: continue        # true and false are no numbers here
+    elif type(r) is not int or not 0 <= r < 10 ** 15: sys.exit()     # another form, true and false too: it may be the newest round
     if top is None or r > top: top, stamps = r, set()
     if r == top: stamps.add(int(t) if isinstance(t, str) and re.fullmatch(r"[0-9]{1,15}", t) else None)
-if top is not None and len(stamps) == 1 and None not in stamps: print(top, *stamps)
+if len(stamps) == 1 and None not in stamps: print(top, *stamps)
 PY
 # The inner bash does not end on TERM, so timeout waits for it the 2 s of -k and then kills the whole group: a journalctl or python3
 # that does not stop on TERM does not outlive the read, nor keeps the script waiting for the end of its output.
@@ -72,7 +79,7 @@ fresh() { timeout -k 2 "$READ_S" bash -o pipefail -c 'trap : TERM; journalctl -u
 # ahead, both held in microseconds, before any rounding: a stamp 2000.9 ms ahead is refused. The clock of bash itself, so that no
 # outside command can hold the check. Asked right before every decision, so that the time of reading counts too. It leaves the age in
 # ms, for the last check, counted up from microseconds: a block 250.9 ms old is 251 ms old.
-young() { local us=${EPOCHREALTIME/[.,]/} age; (( age = us - $1 * 1000, age >= -AHEAD_MS * 1000 && age <= STALE_MS * 1000 )) && (( ms = age >= 0 ? (age + 999) / 1000 : -(-age / 1000), 1 )); }
+young() { local us=${EPOCHREALTIME/[.,]/} age; (( age = us - $1 * 1000, age >= -AHEAD_MS * 1000 && age <= STALE_MS * 1000 )) && (( ms = age >= 0 ? (age + 999) / 1000 : age / 1000, 1 )); }
 # The newest round of the log as "round stamp_ms" when the read worked and its block is fresh, else nothing
 look() { local g; g=$(fresh) && [ -n "$g" ] && young "${g#* }" && echo "$g"; }
 # Whole seconds since boot into up: a clock that never jumps. Built-in commands only, and no subshell, so the last check can use it too.

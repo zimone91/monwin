@@ -493,6 +493,10 @@ def main(args):
     if not r["in_set"]:
         sys.exit("Validator %d is not in the active set of %s that the public RPC gave for epoch %d, so there are no pauses for it. Check the number and the network." % (vid, net, r["epoch"]))
     rnd, tip, pace = r["round"], r["tip"], r["pace"]
+    # the dates of the page (dated in page.js): the newest block both servers had and the end of the schedule from 2017 to 2100, else the
+    # same refusal as there, before anything is printed
+    dates = "The times of the blocks from the RPC cannot be dates. MONwin gives no pauses from them."
+    if not all(1.5e9 < t < 4.1e9 for t in (r["tip_time"], r["tip_time"] + (r["known_until"] - tip) * pace)): sys.exit(dates)
     hm = lambda t: dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%H:%M")
     utc = lambda x: hm(r["tip_time"] + (x - tip) * pace)   # the time of the day of round x, from the newest block both servers had, as on the page
     # the two bounds of the newest round when this is printed, as the page counts them: early by the larger of the two clocks since each
@@ -505,13 +509,17 @@ def main(args):
     ahead = [(a, b) for a, b in r["pauses"] if a + CLEAR > late and b > early and lasts(a, b) >= short]
     good = ahead[:ROWS]
     takes = [p for p in ahead if p[1] - p[0] >= TAKES and p[0] > early][:ROWS]   # the ones that wait-for-pause.sh takes with NEED, as in the command of the page
-    print("%s, epoch %d: block %d in round %d at %s UTC; the newest block both servers had is in round %d. The schedule is known until about %s UTC."
-          % (net, r["epoch"], r["head"], rnd, hm(r["head_time"]), tip, utc(r["known_until"])))
-    print("Validator %d: at most %d of its rounds from block %d until then. %s of %d s and longer ahead by the forecast%s:" % (vid, r["turns"], r["head"], "No pause" if not good else "%d pause%s" % (len(good), "s" * (len(good) > 1)), short, ", the first %d" % ROWS if len(ahead) > ROWS else ""))
-    for a, b in good:                                        # when the countdown ends; the length rounded as on the page (Math.round)
-        s = int(lasts(a, b) + 0.5); print("  %s UTC  %2d min %02d s  %d-%d%s" % (utc(a + CLEAR), s // 60, s % 60, a, b, "  may have begun" if a + CLEAR <= early else ""))
-    if (early - late) * pace >= 1: print("The newest round is known only to %d s: PAUSES leaves out every pause that the fastest server may already have reached." % round((early - late) * pace))
-    if any(p not in takes for p in good): print("PAUSES holds only pauses of %d rounds or more whose first round is still ahead: with NEED=%d wait-for-pause.sh takes no other. Among the pauses of %d s and longer, it holds the first %d such pauses in the order of time." % (TAKES, NEED, short, ROWS))
-    print('PAUSES="%s"' % " ".join("%d-%d" % p for p in takes))
+    lines = []                                               # printed once all of them are made: a time that is no date prints nothing
+    try:
+        lines.append("%s, epoch %d: block %d in round %d at %s UTC; the newest block both servers had is in round %d. The schedule is known until about %s UTC."
+                     % (net, r["epoch"], r["head"], rnd, hm(r["head_time"]), tip, utc(r["known_until"])))
+        lines.append("Validator %d: at most %d of its rounds from block %d until then. %s of %d s and longer ahead by the forecast%s:" % (vid, r["turns"], r["head"], "No pause" if not good else "%d pause%s" % (len(good), "s" * (len(good) > 1)), short, ", the first %d" % ROWS if len(ahead) > ROWS else ""))
+        for a, b in good:                                    # when the countdown ends; the length rounded as on the page (Math.round)
+            s = int(lasts(a, b) + 0.5); lines.append("  %s UTC  %2d min %02d s  %d-%d%s" % (utc(a + CLEAR), s // 60, s % 60, a, b, "  may have begun" if a + CLEAR <= early else ""))
+    except (ValueError, OverflowError, OSError): sys.exit(dates)          # fromtimestamp: a time that is no date after all
+    if (early - late) * pace >= 1: lines.append("The newest round is known only to %d s: PAUSES leaves out every pause that the fastest server may already have reached." % round((early - late) * pace))
+    if any(p not in takes for p in good): lines.append("PAUSES holds only pauses of %d rounds or more whose first round is still ahead: with NEED=%d wait-for-pause.sh takes no other. Among the pauses of %d s and longer, it holds the first %d such pauses in the order of time." % (TAKES, NEED, short, ROWS))
+    lines.append('PAUSES="%s"' % " ".join("%d-%d" % p for p in takes))
+    print("\n".join(lines))
 
 if __name__ == "__main__": main(sys.argv[1:])

@@ -893,7 +893,7 @@ test('r7 2.2 the lead: the fastest server tells a round past the start of a paus
 // ---- 2.7 of the seventh review (Codex, 21 December): an error whose message is no string, and a call that the answer leaves out, are a
 // miss of that call alone, as an error is. A server gives a round of block H-2 that differs from the other's, and in the same answer such
 // an error, or no answer, for block H: what both gave is compared first, so the two are refused, and no reserve is asked
-const FORMS = { badmsg: 'an error whose message is no string', omitted: 'no answer at all' };
+const FORMS = { badmsg: 'an error whose message is no string', omitted: 'no answer at all', both: 'an error beside a right result' };
 for (const kind of Object.keys(FORMS)) {
   for (const first of [true, false]) {
     const bad = { by: MF, bad_slots: { [PLAIN.tip - 32]: PLAIN.tip - 32 + 160991 }, error_items: { [PLAIN.tip - 30]: kind } }, good = { by: GS };
@@ -910,7 +910,21 @@ for (const kind of Object.keys(FORMS)) {
   // on every server: the reading fails and says what the last server did, in the same words in both programs
   test(`r7 2.7 ${FORMS[kind]} for block H on every server: both programs refuse, with the same reason`, () =>
     scene({ ...PLAIN, servers: [MF, GS, MF].map((by) => ({ by, error_items: { [PLAIN.tip - 30]: kind } })) }, async (rpc) => {
-      const why = kind === 'badmsg' ? 'gives an error: no result' : 'gives no answer to one of the questions';
+      const why = { badmsg: 'gives an error: no result', omitted: 'gives no answer to one of the questions', both: 'gives an error: an error beside the result' }[kind];
       await refuse(rpc, 109, await run(rpc, 109, true), new RegExp(`^The public RPC does not answer: \\S+ ${why}\\. Try again in a few minutes\\.$`));
     }));
+}
+
+// ---- remainder 8 of the seventh review (Codex, 21 December): the reason why a server gave its place is in the message, as ask() gives
+// it. getEpoch gives an error on every server
+test('r7 2.11 getEpoch gives an error on every server: both programs refuse, and the message says what the last server gave', () =>
+  scene({ ...PLAIN, servers: [MF, GS, MF].map((by) => ({ by, error_items: { epoch: 'error' } })) }, async (rpc) =>
+    refuse(rpc, 109, await run(rpc, 109, true), /^The public RPC does not answer: \S+ gives an error: no epoch here\. Try again in a few minutes\.$/)));
+
+// the lead's check of commit 6: an answer with a repeated id, or with an id out of range, fails the whole request, as the message of commit
+// 6 says. On one server the reserve takes its place; on every server the reading fails, and both programs say why
+for (const [what, conf] of [['a repeated id', { duplicate_ids: true }], ['an id out of range', { far_id: true }]]) {
+  test(`r7 2.7 the lead: ${what} in every answer of every server: both programs refuse, and say so`, () =>
+    scene({ ...PLAIN, servers: [MF, GS, MF].map((by) => ({ by, ...conf })) }, async (rpc) =>
+      refuse(rpc, 109, await run(rpc, 109, true), /^The public RPC does not answer: \S+ gives an answer with a wrong or repeated id\. Try again in a few minutes\.$/)));
 }

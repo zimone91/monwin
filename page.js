@@ -68,7 +68,9 @@ function view() {
 async function readList(net, signal) {                              // 4 s at most, and called off with the reading that asks for it
   try { const res = await fetch(new URL(`validators-${net}.json`, import.meta.url), { cache: 'no-cache', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]) }); return res.ok ? await res.json() : null; } catch { return null; }
 }
-const entry = (id) => { const e = book?.validators?.[id]; return Array.isArray(e) ? e : []; };            // [name, does it run the expected version]
+// an entry only in the forms that validators.py writes, [name] or [name, does it run the expected version], a string and a boolean;
+// any other form is no entry
+const entry = (id) => { const e = book?.validators?.[id]; return Array.isArray(e) && typeof e[0] === 'string' && (e.length < 2 || typeof e[1] === 'boolean') ? e : []; };
 
 // ---- drawing
 function who() {                                                      // a name is text from a stranger: textContent, nothing else
@@ -77,12 +79,14 @@ function who() {                                                      // a name 
   // new reading of the same block does not make it younger than it was. By the blocks is the time of block H and the time since the
   // reading (see ago), so a clock set back after it does not make the list younger: the two then are as far apart as the clock moved.
   // Where they are DRIFT apart, neither is believed.
-  const byBlocks = shown.headTime + ago(shown.seenAt, shown.seen / 1000), sure = Math.abs(byBlocks - now()) < DRIFT, key = book && `${shown.net} ${book.at}`;
-  let age = Math.max(byBlocks, now()) - book?.at;
+  // the time of the list a number and the version a string, as validators.py writes them, else no version is shown
+  const listAt = typeof book?.at === 'number' ? book.at : NaN, version = typeof book?.expected === 'string' ? book.expected : '';
+  const byBlocks = shown.headTime + ago(shown.seenAt, shown.seen / 1000), sure = Math.abs(byBlocks - now()) < DRIFT, key = Number.isFinite(listAt) && `${shown.net} ${listAt}`;
+  let age = Math.max(byBlocks, now()) - listAt;
   if (key) { age = Math.max(age, aged.get(key) ?? -Infinity); aged.set(key, age); }
   $('name').textContent = name || `Validator ${shown.id}`;
   $('facts').textContent = `${name ? `Validator ${shown.id}. ` : ''}Stake ${stake} MON, ${share < 0.01 ? 'under 0.01' : share.toFixed(2)} % of the total. Commission ${Number((shown.commission * 100).toFixed(2))} %.`
-    + (typeof current === 'boolean' && sure && age > -DRIFT && age < OLD ? ` ${current ? 'Runs' : 'Not on'} ${book.expected}, the version the Foundation expects (seen at ${utc(book.at)} UTC).` : '');
+    + (typeof current === 'boolean' && version && sure && age > -DRIFT && age < OLD ? ` ${current ? 'Runs' : 'Not on'} ${version}, the version the Foundation expects (seen at ${utc(listAt)} UTC).` : '');
 }
 
 function absent({ net, id }, epoch) {                                   // the signs around the name keep one written from right to left in its place
@@ -92,7 +96,7 @@ function absent({ net, id }, epoch) {                                   // the s
 }
 
 // the times of the day are those of from + CLEAR, the round at which the countdown ends, on the card as in the table and on a bar
-function card(list = view()) {
+function card(list) {
   const p = list.on ?? list.rows[0], set = (what, clock, when) => { $('what').textContent = what; $('clock').textContent = clock; $('when').textContent = when; };
   if (!p) return set('No pause is left in the known schedule', 'Come back later', 'The schedule of the next epoch appears about 25 minutes before it starts.');
   const start = day(p.from + CLEAR), times = `at ${utc(start)} UTC, ${local(start)} your time`, end = span(byE(p.to)), u = spread(), w = lasts(p) - u;
@@ -119,8 +123,16 @@ const barsOf = (v) => [v.on, ...v.rows].filter(Boolean).filter((p) => byL(p.from
 // what a drawing of the view v holds: the pause on, the rows with their states, the bars, the caption, the hatching. A second that changes it
 // draws everything again (tick)
 const shape = (v) => JSON.stringify([v.on?.from ?? null, v.rows.slice(0, ROWS).map((p) => [p.from, maybe(p)]), barsOf(v).map((p) => p.from), v.caption, pos(byE(shown.knownUntil)) < 100]);
-function draw(v = shown && view()) {
-  if (!shown) return;
+/**
+ * The answer drawn whole, or nothing of it: when a part cannot be drawn, the answer goes, with a word that says so, and no part of it
+ * stays beside a part of another one. True when it was drawn.
+ */
+function whole(f) {
+  try { f(); return true; }
+  catch (e) { console.error(e); forget(true); clear(); say('MONwin could not draw this answer, so it shows none of it. Press Show pauses to read the chain again.', true); return false; }
+}
+function draw() { return !!shown && whole(() => paint(view())); }
+function paint(v) {
   const { on, rows, fit, caption } = v, list = rows.slice(0, ROWS), held = doc.activeElement?.dataset?.rw, end = pos(byE(shown.knownUntil)), bars = barsOf(v);
   drawn = shape(v);
   $('strip').replaceChildren(...bars.map((p) => {                      // a bar is no button: it shows a pause and its tip, nothing more
@@ -170,12 +182,14 @@ function tip() {                                                      // counted
 function tick() {
   if (!shown) return;
   if (!asks(shown)) return forget(true);                            // a field changed without an event: the answer goes, as at an edit
-  const v = view();
-  if (shape(v) !== drawn) return draw(v);                           // a pause began, may have begun or is over, a new one came within reach: all again
-  for (const tr of $('rows').children) if (tr.dataset.may !== '1') tr.children[2].textContent = span(byL(Number(tr.dataset.from) + CLEAR));
-  for (const b of $('strip').querySelectorAll('[data-rw]')) { place(b); b.setAttribute('aria-label', 'Pause of ' + describe(b.pause)); }
-  const u = $('strip').querySelector('u'); if (u) u.style.left = pos(byE(shown.knownUntil)) + '%';
-  card(v); tip(); who(); fresh(); showCommand(v.fit);             // the version only while the list is fresh, the command only while its first pause is ahead
+  whole(() => {
+    const v = view();
+    if (shape(v) !== drawn) return paint(v);                        // a pause began, may have begun or is over, a new one came within reach: all again
+    for (const tr of $('rows').children) if (tr.dataset.may !== '1') tr.children[2].textContent = span(byL(Number(tr.dataset.from) + CLEAR));
+    for (const b of $('strip').querySelectorAll('[data-rw]')) { place(b); b.setAttribute('aria-label', 'Pause of ' + describe(b.pause)); }
+    const u = $('strip').querySelector('u'); if (u) u.style.left = pos(byE(shown.knownUntil)) + '%';
+    card(v); tip(); who(); fresh(); showCommand(v.fit);           // the version only while the list is fresh, the command only while its first pause is ahead
+  });
 }
 
 // ---- asking the chain
@@ -234,9 +248,11 @@ async function load() {                                               // Show pa
     if (!asks(q)) return forget(true);                               // a field changed without an event while it read: not shown
     if (late() || ask.signal.aborted) throw new Error('late');
     if (r.inSet && !dated(r)) throw new Error('The times of the blocks from the RPC cannot be dates. MONwin gives no pauses from them.');
-    book = names ?? book;
+    book = names;                                                    // null since this reading began, as long as no file came
     if (!r.inSet) { clear(); unhash(); return say(absent(q, r.epoch)); }
-    shown = r; at = now(); atSteady = steady(); lateHeld = earlyHeld = -Infinity; agoHeld = 0; say(''); $('out').hidden = false; draw(); tip();
+    shown = r; at = now(); atSteady = steady(); lateHeld = earlyHeld = -Infinity; agoHeld = 0; say('');
+    if (!draw()) return;                                             // shown only once it is drawn whole (see whole)
+    $('out').hidden = false; tip();
     timer = setInterval(tick, 1000); history.replaceState(null, '', `#net=${q.net}&id=${q.id}&min=${$('min').value}`);   // after the #, so the web server does not see it
   } catch (err) {
     if (mine !== run) return;
