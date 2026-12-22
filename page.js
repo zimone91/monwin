@@ -24,15 +24,17 @@ const dated = (r) => [r.tipTime, r.tipTime + (r.knownUntil - r.tip) * r.pace].ev
 
 const now = () => Date.now() / 1000, steady = () => performance.now() / 1000;      // the clock of this computer, and one that does not jump
 // seconds since a moment taken on both clocks: the larger of the two, so that neither a clock set back nor a sleep of the computer makes
-// the time since look shorter, and a pause that is over look ahead. A clock set forward makes it look longer: pauses look begun earlier.
+// the time since look shorter, and a pause that is over look ahead. Both at once can: a sleep during which the clock is set back. A clock
+// set forward makes it look longer: pauses look begun earlier.
 const ago = (cal, mono) => Math.max(now() - cal, steady() - mono);
 // The two bounds of the newest round, now (bounds in chain.js). early: the highest round that the fastest server heard in this reading can
 // have reached; pauses leave the command and the list by it, and a pause on ends by it. late: the newest block both servers gave by its
 // number, counted on from the moment the later of the two had told it; the countdown to a start goes by it. The early one counts by the
-// shortest length of a round that the times of the blocks allow and the late one by the longest, so a chain that keeps its pace stays
-// between them: one that slows down after the reading can fall behind both, one that speeds up can get ahead of both. The page keeps the
-// highest late bound it has counted for this answer (lateHeld), and the highest early bound (earlyHeld): a clock set back, after one set
-// forward, takes back neither a start that has come nor a pause that has gone. roundE() and roundL() give them now.
+// shortest length of a round that the times of the blocks allow and the late one by the longest, so a chain that keeps the pace of those
+// blocks stays between them. One that has slowed down since, before the reading or after it, can fall behind both. One that has sped up
+// can get ahead of both, and so can one that had rounds without a block just before the reading. The page keeps the highest late bound it
+// has counted for this answer (lateHeld), and the highest early bound (earlyHeld): a clock set back, after one set forward, takes back
+// neither a start that has come nor a pause that has gone. roundE() and roundL() give them now.
 const both = () => bounds(shown.told, shown.pair, shown.tip, shown.latest, shown.pace, { at: now(), mono: performance.now() }, shown.fast, shown.slow);
 const roundE = () => (earlyHeld = Math.max(earlyHeld, both().early)), roundL = () => (lateHeld = Math.max(lateHeld, both().late));
 // seconds until each bound reaches round, each by its own length of a round: the early one by the shortest, the late one by the longest
@@ -45,7 +47,7 @@ const say = (text, bad) => { $('state').textContent = text; $('state').className
 const gone = (p) => byE(p.to) <= 0;                                  // over, even for the fastest server
 const isOn = (p) => byL(p.from + CLEAR) <= 0;                        // on by the forecast: the late bound is past its start
 const maybe = (p) => !isOn(p) && byE(p.from + CLEAR) <= 0;           // may have begun: the early bound is past its start, the late one not
-const describe = (p) => `${span(lasts(p))}, ${isOn(p) ? `on now by the forecast, ends in ${span(byE(p.to))}` : maybe(p) ? `may have begun, by the forecast it begins in ${span(byL(p.from + CLEAR))}` : `starts in ${span(byL(p.from + CLEAR))}, at ${utc(day(p.from + CLEAR))} UTC`}`;
+const describe = (p) => `${span(lasts(p))}, ${isOn(p) ? `on now by the forecast, ends in about ${span(byE(p.to))}` : maybe(p) ? `may have begun, by the forecast it begins in ${span(byL(p.from + CLEAR))}` : `starts in about ${span(byL(p.from + CLEAR))}, at about ${utc(day(p.from + CLEAR))} UTC`}`;
 
 /**
  * The pauses to show. on: the one that runs now, if it is long enough. rows: those ahead, and caption says what they are:
@@ -163,7 +165,7 @@ function command(fit = view().fit) {
   const code = fit.filter((p) => takes(p) && ahead(p)).slice(0, ROWS);
   // the first line says for which network and validator the list is, as the answer says: a list of another one has rounds of its own
   const text = code.length ? `# ${shown.net}, validator ${shown.id}\nPAUSES="${code.map((p) => `${p.from}-${p.to}`).join(' ')}"\nNEED=${NEED} bash wait-for-pause.sh "$PAUSES" && systemctl restart monad-bft monad-execution monad-rpc`
-    : fit.length ? `No pause of ${size} or longer has both the ${TAKES} rounds that wait-for-pause.sh needs with NEED=${NEED} and a first round still ahead, so there is no command.` : `No pause of ${size} or longer to wait for.`;
+    : fit.length ? `No pause of ${size} or longer has both the ${TAKES} rounds that wait-for-pause.sh needs with NEED=${NEED} and a first round still ahead by the forecast, so there is no command.` : `No pause of ${size} or longer to wait for.`;
   return { text, any: code.length > 0 };
 }
 function showCommand(fit) { const { text, any } = command(fit); if ($('code').textContent !== text) { $('code').textContent = text; uncopied(); } $('copy').hidden = !any; }

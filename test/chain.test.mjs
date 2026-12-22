@@ -523,7 +523,7 @@ test('r6 2.9 the command line lists the first 12 pauses ahead and says so; PAUSE
     // remainder 11: a pause of the list that PAUSES leaves out, and one beyond the list that it holds; its note then says the limit
     const listed = printed.map((l) => Number(l.match(/ (\d+)-\d+$/)[1])), { NEED, TAKES } = await import('../chain.js');
     assert.ok(listed.some((x) => !pairs.includes(x)) && pairs.some((x) => !listed.includes(x)), `the case of remainder 11 is not there: ${out}`);
-    const note = `PAUSES holds only pauses of ${TAKES} rounds or more whose first round is still ahead: with NEED=${NEED} wait-for-pause.sh takes no other, and it checks the one it takes again when it runs. Among the pauses of 180 s and longer, it holds the first ${said} such pauses in the order of time.`;
+    const note = `PAUSES holds only pauses whose first round is still ahead by the forecast and that hold ${TAKES} rounds or more, as wait-for-pause.sh needs with NEED=${NEED}. The script checks them again by the log of the node. Among the pauses of 180 s and longer, PAUSES holds the first ${said} such pauses in the order of time.`;
     assert.ok(out.split('\n').includes(note), `the command line does not print "${note}": ${out}`);
     const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
     for (const x of [`It lists the first ${said} pauses ahead`, `the first ${said} in the order of time`]) assert.ok(readme.includes(x), `README.md lacks "${x}"`);
@@ -808,13 +808,13 @@ test('r5 2.10 an answer whose Content-Length is over 4 MB: its body is not read,
       const out = await cli(rpc), pairs = pausesOf(out);
       assert.ok(pairs.length > 0, out); assert.ok(!pairs.includes(OVER), `PAUSES holds ${OVER}, which ended before the newest block of the faster server`);
       assert.equal(pairs[0], '131576549-131577465', out); assert.doesNotMatch(out, new RegExp(`  ${OVER}`), 'the list holds it');
-      const s = Number(out.match(/The newest round is uncertain by (\d+) s/)?.[1]); assert.ok(s >= 600 && s <= 620, out);
+      const s = Number(out.match(/The newest round is uncertain by (\d+) s or more\. PAUSES leaves out every pause that may have begun by the highest round a server named\./)?.[1]); assert.ok(s >= 600 && s <= 620, out);
     }));
   test('r7 2.2 sync15: a server 16 blocks and 5 s behind, the other already at the start of a pause: PAUSES leaves it out, and the list says it may have begun', () =>
     scene({ ...PLAIN, tip: 131448530, servers: [{ by: MF, lag: 16 }, { by: GS }] }, async (rpc) => {
       const out = await cli(rpc);
       assert.ok(!pausesOf(out).includes('131609516-131610596'), out); assert.match(out, /  131609516-131610596  may have begun\n/, out);
-      assert.match(out, /The newest round is uncertain by [45] s/, out);
+      assert.match(out, /The newest round is uncertain by [45] s or more\./, out);
     }));
   test('r7 2.2 sync15 with a faster server that gives no round for its newest block: the early bound takes the fewest rounds it can have, and PAUSES leaves the pause out', () =>
     scene({ ...PLAIN, tip: 131448530, servers: [{ by: MF, lag: 16 }, { by: GS, bad_slots: { 131448530: null } }] }, async (rpc) => {
@@ -836,7 +836,7 @@ test('r5 2.10 an answer whose Content-Length is over 4 MB: its body is not read,
     scene({ ...PLAIN, tip: 131406001, offsets: [[0, 160990], [131405972, 162990]], servers: [{ by: MF, new_by_number: 1, retreat: [1, 10] }, { by: GS, new_by_number: 1, retreat: [1, 10] }] }, async (rpc) => {
       const out = await cli(rpc);
       assert.match(out, /PAUSES="/, out); assert.match(out, /the newest block both servers had is in round 131568981\./, out);
-      assert.match(out, /The newest round is uncertain by [34] s/, out);
+      assert.match(out, /The newest round is uncertain by [34] s or more\./, out);
     }));
 }
 
@@ -943,3 +943,15 @@ test('r7 2.4 the lead: servers that keep rounds for 1022 blocks: both programs m
     }
     for (const k of ['fast', 'slow']) assert.ok(Math.abs(out.js[k] - out.py[k]) < 1e-12, `JS and Python differ in ${k}`);
   }));
+
+// 2.1 to 2.5 of the eighth review (Codex, 22 December): the command line forecasts too. It says so under the times it prints, and the doubt
+// about the newest round, 12 blocks of 0.3 s here, as "or more" in whole seconds rounded down; without a pause to list there is no time to warn of
+test('r8 2.4 the command line: under its times that they are a forecast and that the script says when, the doubt rounded down and "or more"; nothing of the times when it lists none', async () => {
+  const warn = /^These times are a forecast, to the minute\. Do not restart by them: wait-for-pause\.sh says when, by the round in the log of the node\.$/m;
+  const said = (rpc, id) => python({ net: 'mainnet', cli: [id], rpc: rpc.urls, by: rpc.by, fixed: true }).then((c) => c.out ?? JSON.stringify(c));
+  await scene({ ...PLAIN, tip: 131405100, servers: [{ by: MF, lag: 12 }, { by: GS }] }, async (rpc) => {
+    const out = await said(rpc, '109'), lines = out.split('\n'), last = lines.findLastIndex((l) => /^ {2}\d\d:\d\d UTC /.test(l));
+    assert.ok(last > 0, out); assert.match(lines[last + 1], warn, out); assert.match(lines[last + 2], /^The newest round is uncertain by 3 s or more\. /, out);
+  });
+  await scene(PLAIN, async (rpc) => { const out = await said(rpc, '97'); assert.match(out, /No pause of 240 s and longer/, out); assert.doesNotMatch(out, warn, out); });
+});

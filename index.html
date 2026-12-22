@@ -27,7 +27,7 @@
     <p id="rw-facts"></p>
     <div id="rw-next" class="rw-next">
       <span id="rw-what"></span><b id="rw-clock"></b><span id="rw-when"></span>
-      <p class="rw-card-note">The times are a forecast from the moment the page read the chain. The countdown runs to the latest start that the reading allows. If the chain slows down, it can reach 0 before the pause starts. If you restart by hand, without the script, press Show pauses again in the last five minutes before the pause. Only <code>wait-for-pause.sh</code> goes by the round itself, from the log of your node.</p>
+      <p class="rw-card-note">These times are a forecast from the moment the page read the chain. They can be off by seconds or by minutes: the chain can change its pace, and your computer can sleep or have its clock set. Do not restart by them. <code>wait-for-pause.sh</code> says when: it goes by the round itself, from the log of your node. How to use it is below, for a restart by hand too.</p>
     </div>
     <div class="rw-line"><div class="rw-strip" id="rw-strip"></div><div class="rw-tip" id="rw-tip" role="tooltip" hidden></div></div>
     <div class="rw-scale" aria-hidden="true"><span>now</span><span>+1 h</span><span>+2 h</span><span>+3 h</span></div>
@@ -46,11 +46,14 @@
     <ol>
       <li>Copy <a href="wait-for-pause.sh" download>wait-for-pause.sh</a> to the node. Read it first: it is short, and you will run it as root.</li>
       <li>Open tmux on the node. The wait can take an hour, and a lost connection can end it.</li>
-      <li>Paste the pauses and the command. Its first line names the network and the validator. Check them and where the list came from, because the script does not. The command holds only pauses of 657 rounds or more whose first round is still ahead, the only ones the script can take with <code>NEED=160</code>. With a smaller <code>NEED</code>, take shorter pauses from the table above, or from <code>pauses.py</code> where a narrow screen hides their rounds. For a plain restart:</li>
+      <li>Paste the pauses and the command. Its first line names the network and the validator. Check them and where the list came from, because the script does not. The command holds only pauses whose first round is still ahead by the forecast and that hold 657 rounds or more, as the script needs with <code>NEED=160</code>. With a smaller <code>NEED</code>, take shorter pauses from the table above, or from <code>pauses.py</code> where a narrow screen hides their rounds. For a plain restart:</li>
     </ol>
     <pre id="rw-code">Type your validator ID above, then the pauses stand here.</pre>
     <button id="rw-copy" class="rw-plain" type="button" hidden>Copy</button>
     <p>Leave out <code>monad-rpc</code> if your node does not run it.</p>
+    <p>To restart by hand, let the script tell you when. Paste the first two lines of the command, then this line instead of the third:</p>
+    <pre>NEED=180 bash wait-for-pause.sh "$PAUSES" &amp;&amp; printf '\aThe pause has begun: restart now\n'</pre>
+    <p>Stay at the terminal, and restart when "restart now" appears. Here <code>NEED</code> also has to hold the seconds you take to start. If the script stops with an error, "restart now" does not appear and there is nothing to start. If you were not there when it appeared, do not restart. Run the script again: it waits for the next pause of the list that is long enough.</p>
     <p><code>NEED</code> is how many seconds your command needs, from the moment the script returns until the node is in sync again. A plain restart of ours took 77 seconds, so 160 leaves room. An upgrade, a reboot or a long sync takes longer: measure it on your own node and set <code>NEED</code> to that. The script skips a pause that leaves less than <code>NEED</code> after its start. It assumes that a round takes at least 0.25 seconds and that the clocks differ by less than two seconds; no rule of the protocol says so. At the start it checks again, with the age of the newest round counted up, so a pause that only just fits can still be refused then. From that check to your command it allows a second at most.</p>
     <p><strong>What stands after <code>&amp;&amp;</code> runs by itself when the pause starts,</strong> maybe when you are away. So it has to bring the node back and check that it is in sync, without you. The plain restart above does not check that. A failed upgrade can leave the node stopped: try the way back on testnet first.</p>
     <p>For an upgrade, write a script that stops the node, installs the new version and starts it again. Try it on testnet and put it in place of the restart:</p>

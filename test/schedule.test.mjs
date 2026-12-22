@@ -98,7 +98,7 @@ test('the texts after the fourth review (Codex, 20 December): the conditions of 
     'nothing stops the script for more than a second'],
   'index.html': ['It needs Linux and bash 5 or later', 'when the length is 4 minutes'],
   'page.js': ['The next one starts at about'],
-  'pauses.py': ['at most %d of its rounds from block %d', 'NEED=160, 657 rounds or more'], 'wait-for-pause.sh': ['4 to 60 rounds past your last round', 'bash 5 or later, for EPOCHREALTIME'] };
+  'pauses.py': ['at most %d of its rounds from block %d', '657 rounds or more, as wait-for-pause.sh needs with NEED=160'], 'wait-for-pause.sh': ['4 to 60 rounds past your last round', 'bash 5 or later, for EPOCHREALTIME'] };
   for (const [name, list] of Object.entries(gone)) for (const g of list) assert.ok(!files[name].includes(g), `${name} still says "${g}"`);
   for (const [name, list] of Object.entries(kept)) for (const k of list) assert.ok(files[name].includes(k), `${name} lacks "${k}"`);
   // the numbers of the texts are those of the code: the script, and the pauses that the command holds (chain.js)
@@ -144,18 +144,18 @@ test('the texts after the sixth review (Codex, 21 December): nothing is left of 
     'index.html': ['sound', 'start signal', 'picked', 'Pick a pause to', 'rw-hint', 'rw-off'],
     'page.js': ['sound', 'picked', 'start signal', 'CustomEvent', 'reads the chain again every five minutes', 'visible or a pause'],
     'pauses.py': ['pause is picked'], 'page.css': ['rw-pick', 'rw-on', 'rw-sound'], 'chain.js': ['readAgain', 'roundNow', 'follows(', 'setWait', 'the watch'] };
-  const kept = { 'README.md': ['If you restart by hand, without the script', 'press Show pauses again in the last five minutes before the pause', 'goes by the round itself, from the log of the node',
-      'only when you press Show pauses', 'how long ago the reading was', 'Press Show pauses again', 'Keep it a page of its own'],
-    'index.html': ['If you restart by hand, without the script, press Show pauses again in the last five minutes before the pause', 'goes by the round itself, from the log of your node',
+  const kept = { 'README.md': ['To restart by hand, let the script tell you when', 'goes by the round itself, from the log of the node',
+      'only when you press Show pauses', 'when the reading ended and how long ago that was', 'Press Show pauses again', 'Keep it a page of its own'],
+    'index.html': ['To restart by hand, let the script tell you when', 'goes by the round itself, from the log of your node',
       'when the length is 4 minutes'],
     'page.js': ['ago. The page does not read the chain again by itself: press Show pauses for a new reading.'] };
   for (const [name, list] of Object.entries(gone)) for (const g of list) assert.ok(!files[name].includes(g), `${name} still says "${g}"`);
   for (const [name, list] of Object.entries(kept)) for (const k of list) assert.ok(files[name].includes(k), `${name} lacks "${k}"`);
 });
 
-// 1.3 and 2.9 of the sixth review and 1.6 of the seventh (Codex, 21 December), round 8: each text checked in its own place, in the order
-// of its parts, and with the numbers of the code, not anywhere in the file
-test('the texts of round 8: what is compared, the two bounds, what the script reads and needs, each in its place with the numbers of the code', () => {
+// 1.3 and 2.9 of the sixth review, 1.6 of the seventh (Codex, 21 December) and 2.1 to 2.7 of the eighth (22 December): each text checked in
+// its own place, in the order of its parts, and with the numbers of the code, not anywhere in the file
+test('the texts of round 9: a forecast on the page, the script that says when, what is compared, what the script reads and needs, each in its place with the numbers of the code', () => {
   const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
   const readme = read('README.md'), html = read('index.html'), sh = read('wait-for-pause.sh'), js = read('chain.js'), py = read('pauses.py'), page = read('page.js');
   const num = (src, re) => { const m = src.match(re); assert.ok(m, `no ${re}`); return Number(m[1]); };
@@ -165,57 +165,72 @@ test('the texts of round 8: what is compared, the two bounds, what the script re
   const inOrder = (where, text, parts) => { assert.ok(text, `no ${where}`); let at = 0; for (const x of parts) { const i = text.indexOf(x, at); assert.ok(i >= 0, `${where} lacks, or not in its order: "${x}"`); at = i + x.length; } };
   const lines = readme.split('\n'), line = (start) => lines.find((l) => l.startsWith(start)), tag = (has) => html.split('\n').find((l) => l.includes(has));
   inOrder('the row of pauses.py', line('| `pauses.py` |'), [`It lists the first ${ROWS} pauses ahead that are long enough in seconds, ${SHORT / 60} minutes by default`,
-    `the first ${ROWS} in the order of time with ${chain.TAKES} rounds or more whose first round is still ahead`, `the only ones that \`wait-for-pause.sh\` can take with \`NEED=${chain.NEED}\``,
+    `the first ${ROWS} in the order of time whose first round is still ahead by the forecast and that hold ${chain.TAKES} rounds or more, as \`wait-for-pause.sh\` needs with \`NEED=${chain.NEED}\``, 'The script checks them again by the log of the node',
     'With the same data, the same length of a round and the same length asked for', 'Each counts from its own reading', 'by a pause that starts within seconds',
     'by one whose length is right at the limit', 'or by one at the end of the known schedule']);
-  inOrder('the first step of Use it', line('1. Take the list of pauses'), [`${chain.TAKES} rounds or more whose first round is still ahead`, `the only ones the script can take with \`NEED=${chain.NEED}\``]);
+  inOrder('the first step of Use it', line('1. Take the list of pauses'), [`whose first round is still ahead by the forecast and that hold ${chain.TAKES} rounds or more, as the script needs with \`NEED=${chain.NEED}\``, 'The script checks for itself, by the log of the node']);
+  inOrder('the step of the page with the command', tag('<li>Paste the pauses and the command.'), [`whose first round is still ahead by the forecast and that hold ${chain.TAKES} rounds or more, as the script needs with <code>NEED=${chain.NEED}</code>`]);
   inOrder('the paragraph on NEED', line('`NEED` is how many seconds'), [`${HANDOFF + CLEAR + clocks} rounds more`, `${clocks} for the clocks (${two} seconds and a round)`, 'counted up to the next millisecond']);
   inOrder('the paragraph on NEED of the page', tag('<code>NEED</code> is how many seconds'), [`the clocks differ by less than ${two} seconds`, 'counted up']);
   inOrder('the paragraph on the script', line('The numbers are rounds'), ['It takes the highest round it can read there', 'A round is 1 to 15 digits, in a string or as a whole JSON number',
     'a time it cannot read, or two times', 'gives its round in another form', 'gives a key twice', 'does not fall back to an older one', 'A later read may find one', `round ${1000 + LATE + 1} is too late`]);
-  inOrder('the paragraph on a restart by hand', line('If you restart by hand'), ['press Show pauses again in the last five minutes before the pause', 'The countdown runs to the latest start that the reading allows',
-    'the card says by how much and leaves those seconds out of the length', 'the countdown can reach 0 before the pause starts', 'we tried 60,000 random moments',
-    'A countdown of five minutes ended before the validator\'s own last block', 'each time because the chain slowed down after the reading']);
+  // the recipe for a restart by hand, the same line on the page and in the README, and what stands around it
+  const RECIPE = `NEED=180 bash wait-for-pause.sh "$PAUSES" && printf '\\aThe pause has begun: restart now\\n'`, after = (start) => lines[lines.findIndex((l) => l.startsWith(start)) + 6];
+  assert.equal(lines[lines.findIndex((l) => l.startsWith('To restart by hand')) + 3], RECIPE, 'the recipe of the README'); assert.ok(html.includes(`<pre>${RECIPE.replaceAll('&', '&amp;')}</pre>`), 'the recipe of the page');
+  assert.ok(180 > chain.NEED, 'NEED of the recipe holds the seconds that a person takes to start');
+  for (const [where, text] of [['README.md', after('To restart by hand')], ['index.html', tag('<p>Stay at the terminal')]]) inOrder(`the paragraph under the recipe in ${where}`, text, ['Stay at the terminal', '"restart now" appears',
+    'also has to hold the seconds you take to start', 'stops with an error, "restart now" does not appear', 'If you were not there when it appeared, do not restart. Run the script again']);
+  // the numbers of the lead's check of 22 December on four weeks of our own blocks (KB monwin-check/r8-length/r8-drift-28days.txt)
+  inOrder('the paragraph on the times of the page', line('Do not restart by the times of the page'), ['They are a forecast', 'from 24 November to 22 December 2026, we tried 120,000 random moments.',
+    'A countdown of five minutes ended before the validator\'s own last block in 0.6 % of them, and one of an hour in 2.3 %.', 'its clock is set back meanwhile', 'the page may not notice', 'The script goes by the round itself, from the log of the node']);
   inOrder('the paragraph on where the data come from', line('The stakes come from the staking precompile'), ['Each server first names its newest block',
     `more than ${LAG} blocks or ${SKEW} seconds behind the other gives its place`, 'have to agree on their time, and on their round where both give one',
-    `${BEHIND} blocks behind the newest block of the slower server`, 'which both read by its number', 'have to match what each server said of that block as its newest',
+    `${BEHIND} blocks behind the newest block of the slower server`, 'That block stays when a server is replaced later', 'which both read by its number', 'have to match what each server said of that block as its newest',
     'makes both ask once more, and a second mismatch fails the reading', 'Each block has to add at least one round, and at one height the round never goes down',
     'including a server that then gave its place', 'The newest block is never older than the block read for the stakes',
-    'an error, an empty result or no answer at all in one call takes nothing from the others', 'compared first, before any server is asked again or replaced',
-    'gets a second try, then another one takes its place', 'both read those blocks again']);
+    'an error, an empty result or no answer at all in one call takes nothing from the others', 'The whole answer is refused when a part of it is not JSON-RPC 2.0, has a wrong id or repeats an id', 'compared first, before any server is asked again or replaced',
+    'gets a second try, then another one takes its place', 'no round where one is needed', 'both read those blocks again', 'for the ten blocks whose authors are checked and for the newest block', 'For the length of a round, a nearer block is taken instead']);
+  inOrder('the paragraph on the round of a block', line('The round of a block comes from the block itself'), ['it counts only when both servers give the same one', 'Only the early bound, which takes pauses away, goes by the word of one server']);
   inOrder('the paragraph on the next epoch', line('The next epoch starts'), ['5,000 rounds after the round of the boundary block']);
   const limits = lines.slice(lines.indexOf('## Limits')), bullet = (start) => limits.find((l) => l.startsWith(start));
-  inOrder('the bullet on comparing', bullet('- The schedule is computed'), ['catches a server that is wrong alone in what both are asked', 'the stakes and the epoch', 'and the newest block']);
+  inOrder('the bullet on comparing', bullet('- The schedule is computed'), ['catches a server that is wrong alone in what both are asked', 'the stakes and the epoch', 'and the newest block both have',
+    'A newer block that only one of them names cannot be compared', 'can only take pauses away', 'leaves no pauses at all']);
   inOrder('the bullet on the times', bullet('- The ends of a pause'), ['counted from the two bounds of the newest round', 'The times of the day go from the time of the newest block both servers had',
-    'only when you press Show pauses', 'only fills in the form']);
+    'only when you press Show pauses', 'only fills in the form', 'when the reading ended and how long ago that was']);
   inOrder('the bullet on the newest round', bullet('- The newest round has two bounds'), ['The late one is the round of the newest block both servers have',
     'read by its number and checked by the two servers against each other', 'not by the clock of your device', 'the later of the two servers first told a round as high', 'The countdown runs to it',
-    'The early one is the highest round that any answer of the reading allows', 'the round it named, moved on by the time since its question went out', 'A pause leaves the command and the list by it', 'widens the gap between the two bounds',
-    'the countdown is late by as much', 'the reading fails as a whole and gives no pauses at all']);
+    'The early one is the highest round that any answer of the reading allows', 'the round it named, moved on by the time since its question went out', 'counts with the lowest round that block can have', 'A pause leaves the command and the list by it', 'The card shows the gap between the two, for example as "uncertain by 3 s or more"',
+    'It does not hold what the page cannot see: a pace that has changed, rounds without a block just before the reading, or a sleep of the device during which its clock was set back',
+    'a pause in the command can have begun already, and the script then skips it by the log', 'the countdown is late by as much', 'the reading fails as a whole and gives no pauses at all']);
   inOrder('the bullet on the pace', bullet('- The length of a round is measured over'), [`over ${BACK} recent blocks`, 'in whole seconds', `over ${BACK} blocks the length is uncertain by about ${(100 / 0.3 / BACK).toFixed(1)} %`,
-    'the shortest length that these times allow and the late one with the longest', 'about a second later for every five minutes ahead', 'the countdown can still reach 0 before the pause starts',
-    'a pause can end before the time shown', 'the script then skips it by the log']);
-  inOrder('the bullet on the length', bullet('- The length of a pause'), ['the time after its countdown ends', `from ${CLEAR} rounds after your last round before it to your next round`,
-    'can only take pauses away', 'leaves no pauses at all']);
-  inOrder('the bullet on the clock', bullet('- A clock of your device set forward'), ['makes the pauses look begun earlier', 'does not bring them back']);
+    'the shortest length that these times allow and the late one with the longest', 'about a second later for every five minutes ahead', 'If the chain has slowed down since those blocks, the countdown can end before the pause starts',
+    'a pause can end before the time shown']);
+  inOrder('the bullet on the length', bullet('- The length of a pause'), [`from ${CLEAR} rounds after your last round before it to your next round`, 'the same on the card, in the table, on the strip and in `pauses.py`', 'a forecast too']);
+  inOrder('the bullet on the clock', bullet('- A clock of your device set forward'), ['makes the pauses look begun earlier', 'does not bring them back', 'sleeps and its clock is set back meanwhile', 'ends late, and the page may not notice']);
   inOrder('the bullet on a held terminal', bullet('- A terminal stopped with Ctrl-S'), ['keeps the script waiting before its last check', 'the command after `&&` does not run', 'stopped by a signal']);
-  inOrder('the note on the card', tag('class="rw-card-note"'), ['a forecast from the moment the page read the chain', 'The countdown runs to the latest start that the reading allows',
-    'it can reach 0 before the pause starts', 'press Show pauses again in the last five minutes before the pause']);
+  inOrder('the note on the card', tag('class="rw-card-note"'), ['a forecast from the moment the page read the chain', 'off by seconds or by minutes', 'Do not restart by them', '<code>wait-for-pause.sh</code> says when', 'for a restart by hand too']);
   inOrder('the paragraph of the terminal on the page', tag('the last line of <code>python3 pauses.py 109</code>'), [`when the length is ${SHORT / 60} minutes and both readings got the same data`,
     'Each counts from its own reading', 'A pause that began between the two readings, or starts within seconds, can be in one list and not in the other',
     'whose length is right at the limit', 'at the end of the known schedule']);
   inOrder('the header of the script', sh.slice(0, sh.indexOf('set -uo pipefail')).replace(/\n# ?/g, ' '), [
     `whose first round is still ahead and that holds NEED and ${CLEAR + clocks + HANDOFF} rounds more: ${CLEAR} after your last round, ${clocks} for the clocks and ${HANDOFF} for the step to your command`,
     'The list has to be the one for this network and this validator, which the script cannot check', 'read last and checked again to be fresh', `${CLEAR} to ${LATE} rounds past your last round`,
-    `differ by less than ${two} seconds`, 'from the round and block_ts_ms fields of its proposed_block lines', 'Nothing promises that format',
-    'A round is 1 to 15 digits, in a string or as a whole JSON number', 'that read finds no round', 'takes no older one in its place', 'A later read may find one']);
+    `as long as a round takes at least ${FAST / 1000} seconds and the clocks`, `differ by less than ${two} seconds`, 'holds the script for more than a second', 'from the round and block_ts_ms fields of its proposed_block lines', 'Nothing promises that format',
+    'A round is 1 to 15 digits, in a string or as a whole JSON number', 'has a time the script cannot read, or two', 'gives its round in another form', 'a line gives a key twice', 'that read finds no round', 'takes no older one in its place', 'A later read may find one']);
   inOrder('the docstring of pauses.py', py.split('\x22\x22\x22')[1].replace(/\s+/g, ' '), [`It lists the first ${ROWS} pauses ahead that are long enough in seconds by the forecast`,
-    `the first ${ROWS} in the order of time that wait-for-pause.sh can take with NEED=${chain.NEED}, ${chain.TAKES} rounds or more, whose first round is still ahead`,
+    `the first ${ROWS} in the order of time whose first round is still ahead by the forecast and that hold ${chain.TAKES} rounds or more, as wait-for-pause.sh needs with NEED=${chain.NEED}`,
     'With the same data, the same length of a round and the same length asked for', 'Each counts from its own reading', 'by a pause that starts within seconds',
-    'by one whose length is right at the limit', 'or by one at the end of the known schedule']);
+    'by one whose length is right at the limit', 'or by one at the end of the known schedule', 'checks the pauses again by the log of the node', 'Do not restart by the times printed here']);
+  // no place is left where a person acts by the times of the page: the advice of the earlier rounds, wherever it stood, and "at most" where the start of a pause is told
+  for (const [name, src] of [['README.md', readme], ['index.html', html], ['pauses.py', py], ['page.js', page]])
+    for (const g of [/by hand only/i, /reaches 0/, /reach 0/, /latest (start|moment)/, /wait for the next one, at/, /last five minutes/, /cannot time/, /without the script/])
+      assert.doesNotMatch(src, g, `${name} still tells a person to act by the page`);
+  const start = page.indexOf('function card('); assert.ok(start > 0); for (const [name, text] of [['the card', page.slice(start, page.indexOf('\nconst pos', start))], ['the note on the card', tag('class="rw-card-note"')],
+    ['the recipe', after('To restart by hand')], ['the paragraph on the times', line('Do not restart by the times')], ['the bullet on the two bounds', bullet('- The newest round has two bounds')], ['the bullet on the pace', bullet('- The length of a round')]])
+    assert.doesNotMatch(text, /\bat most\b/, `${name} promises a start`);
   for (const g of ['Whatever both servers give is compared first', 'counted from the newest round of their own reading', 'catches a server that is wrong alone. If',
     'from the moment the page asked for that block', 'makes it shorter, not longer', 'both read the chain at about the same time', 'counted from the moment the page read the chain',
-    'the ones the script takes with', 'the ones that `wait-for-pause.sh` takes with', 'shortly before the pause', 'Both bounds count with one length of a round'])
+    'the ones the script takes with', 'the ones that `wait-for-pause.sh` takes with', 'shortly before the pause', 'Both bounds count with one length of a round', 'each time because the chain slowed down', 'the only ones that'])
     assert.ok(!readme.includes(g), `README.md still says "${g}"`);
   for (const [name, src] of [['index.html', html], ['pauses.py', py], ['page.js', page], ['wait-for-pause.sh', sh]])
     for (const g of ['both read the chain at about the same time', 'known only to', 'the script finds no round and refuses', 'the ones the script takes with', 'shortly before the pause']) assert.ok(!src.includes(g), `${name} still says "${g}"`);

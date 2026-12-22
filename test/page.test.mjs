@@ -409,7 +409,7 @@ test('r5 2.6 a pause of exactly 657 rounds is in the command of both programs', 
   try {
     await p.ask(182); assert.equal(pairs(p.$('code').textContent)[0], '131567953-131568610', p.$('code').textContent);
     const said = cli(p.rpc, ['182', 'mainnet', '240']); assert.equal(pairs(said.out)[0], '131567953-131568610', said.out);
-    assert.match(said.out, /PAUSES holds only pauses of 657 rounds or more whose first round is still ahead: with NEED=160 /, said.out);
+    assert.match(said.out, /PAUSES holds only pauses whose first round is still ahead by the forecast and that hold 657 rounds or more, as wait-for-pause\.sh needs with NEED=160\. /, said.out);
   } finally { p.rpc.stop(); }
 });
 
@@ -495,7 +495,7 @@ test('r5 2.6 a pause left out of PAUSES only because it has begun: the command l
     const said = cli(rpc, ['109', 'mainnet', '2700']);
     assert.match(said.out, /  131567533-131568639\n/, said.out); assert.ok(!pairs(said.out).includes('131567533-131568639'), said.out);
     for (const m of said.out.matchAll(/  (\d+)-(\d+)\n/g)) assert.ok(m[2] - m[1] >= 657, `${m[1]}-${m[2]} is printed with fewer than 657 rounds`);
-    assert.match(said.out, /PAUSES holds only pauses of 657 rounds or more whose first round is still ahead/, said.out);
+    assert.match(said.out, /PAUSES holds only pauses whose first round is still ahead by the forecast and that hold 657 rounds or more, as wait-for-pause\.sh needs with NEED=160\. /, said.out);
   } finally { rpc.stop(); }
 });
 
@@ -596,7 +596,7 @@ test('r6 2.5 the edge of a minute: the time of a pause in the table, on the card
     assert.ok(tr && bar, `the pause ${pick.q.from} is not drawn`);
     const [, m, s] = tr.children[2].textContent.match(/^(\d+) min (\d+) s$/), end = Date.now() / 1000 + Number(m) * 60 + Number(s);
     assert.equal(tr.children[0].textContent, pick.want, 'the time in the table'); assert.equal(HM(end), pick.want, 'the minute in which the countdown ends');
-    assert.match(bar.getAttribute('aria-label'), new RegExp(`at ${pick.want} UTC`), bar.getAttribute('aria-label'));
+    assert.match(bar.getAttribute('aria-label'), new RegExp(`, at about ${pick.want} UTC$`), bar.getAttribute('aria-label'));
     assert.match(p.$('when').textContent, new RegExp(`^at about ${pick.want} UTC`), 'the card: ' + p.$('when').textContent);    // the first pause of this chain
   } finally { p.rpc.stop(); }
 });
@@ -812,7 +812,7 @@ test('r7 2.2, r8 2.3 the faster server 609 s ahead of the newest block both gave
     assert.equal(p.$('what').textContent, `The next pause of ${length} starts in about`); assert.equal(p.$('clock').textContent, tr.children[2].textContent);
     assert.match(p.$('when').textContent, /your time\. The start is uncertain by 10 min \d\d s or more\.$/, p.$('when').textContent); assert.ok(secs(length) < 600, length);
     const bar = p.$('strip').querySelectorAll('[data-rw]').find((b) => b.pause?.from === from); assert.ok(bar, 'no bar');
-    assert.ok(bar.getAttribute('aria-label').startsWith(`Pause of ${length}, starts in `), bar.getAttribute('aria-label'));
+    assert.ok(bar.getAttribute('aria-label').startsWith(`Pause of ${length}, starts in about `), bar.getAttribute('aria-label'));
     assert.ok(Math.abs(parseFloat(bar.style.width) - secs(length) / (3 * 3600) * 100) < 0.01, `the bar is ${bar.style.width} wide, for ${length}`);
     assert.ok(!pairs(p.$('code').textContent).includes('131567533-131568639'), p.$('code').textContent);
   } finally { p.rpc.stop(); }
@@ -903,14 +903,14 @@ test('r7 2.6 PLAIN, 109: 131567533-131568639 is on at +470 s and ends at +782.7 
     const bar = () => p.$('strip').querySelectorAll('[data-rw]').find((b) => b.pause?.from === 131567533);
     p.pass(470); p.tick();
     // the end by the early bound, as on the card (5 min 13 s by the newest block alone; the first answer of the reading is a little older)
-    const ends = () => `on now by the forecast, ends in ${p.$('clock').textContent}`;
+    const ends = () => `on now by the forecast, ends in about ${p.$('clock').textContent}`;
     assert.ok(bar(), 'no bar while it is on'); assert.match(p.$('what').textContent, /pause is on/); assert.ok(bar().getAttribute('aria-label').endsWith(ends()), bar().getAttribute('aria-label'));
     p.$('strip').dispatch('pointerover', { target: bar() }); assert.equal(p.$('tip').hidden, false, 'no tip');
     const before = p.$('clock').textContent; p.pass(100); p.tick();
     assert.notEqual(p.$('clock').textContent, before); assert.ok(bar().getAttribute('aria-label').endsWith(ends()), `the label of the bar a second on: ${bar().getAttribute('aria-label')}`);
     // a bar without its tip, 131576549-131577465: only the second counts its label again, as the table counts its row
     const other = p.$('strip').querySelectorAll('[data-rw]').find((b) => b.pause?.from === 131576549), row = p.$('rows').querySelectorAll('tr').find((tr) => tr.dataset.from === '131576549');
-    assert.ok(other && row, 'no bar or row of 131576549-131577465'); assert.ok(other.getAttribute('aria-label').includes(`starts in ${row.children[2].textContent}, `), `${other.getAttribute('aria-label')}; the table: ${row.children[2].textContent}`);
+    assert.ok(other && row, 'no bar or row of 131576549-131577465'); assert.ok(other.getAttribute('aria-label').includes(`starts in about ${row.children[2].textContent}, at about ${row.children[0].textContent} UTC`), `${other.getAttribute('aria-label')}; the table: ${row.children[2].textContent}`);
     assert.ok(other.getAttribute('aria-label').startsWith(`Pause of ${row.children[3].textContent}, `), `${other.getAttribute('aria-label')}; the length in the table: ${row.children[3].textContent}`);
     p.pass(300); p.tick();
     assert.ok(!bar(), `its bar stays: ${bar()?.getAttribute('aria-label')}`); assert.equal(p.$('tip').hidden, true, `its tip stays: ${p.$('tip').textContent}`);
@@ -1099,7 +1099,7 @@ test('r8 2.3 mainnet at the end of epoch 2646: one length for a pause, on the ca
       p.$('min').value = min; await p.ask(id); const from = Number(pair.split('-')[0]);
       assert.deepEqual([row(p)?.children[4].textContent, row(p)?.children[3].textContent], [pair, length], p.$('state').textContent);
       assert.equal(p.$('what').textContent, `The next pause of ${length} starts in about`); assert.equal(p.$('clock').textContent, row(p).children[2].textContent);
-      assert.ok(barOf(p, from).getAttribute('aria-label').startsWith(`Pause of ${length}, starts in `), barOf(p, from).getAttribute('aria-label'));
+      assert.ok(barOf(p, from).getAttribute('aria-label').startsWith(`Pause of ${length}, starts in about `), barOf(p, from).getAttribute('aria-label'));
     } finally { p.back(); }
   }
 });
