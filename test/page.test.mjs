@@ -3,6 +3,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { browser, fakeRpc, restore, PLAIN } from './dom.mjs';
 import { NETWORKS, findPauses } from '../chain.js';
 
@@ -104,7 +105,7 @@ test('8.4 an ID after the # that is not a whole number: no request at all', asyn
 });
 
 // ---- the second review of the fixes: О and Н
-const cli = (rpc, args, more = {}) => JSON.parse(execFileSync('python3', ['-I', new URL('./find.py', import.meta.url).pathname, JSON.stringify({ net: 'mainnet', cli: args, rpc: rpc.urls, by: rpc.by, ...more })], { encoding: 'utf8' }).trim().split('\n').at(-1));
+const cli = (rpc, args, more = {}) => JSON.parse(execFileSync('python3', ['-I', fileURLToPath(new URL('./find.py', import.meta.url)), JSON.stringify({ net: 'mainnet', cli: args, rpc: rpc.urls, by: rpc.by, ...more })], { encoding: 'utf8' }).trim().split('\n').at(-1));
 
 test('О the command line lists the pauses that the page puts into its command', async () => {
   const p = await page(PLAIN);
@@ -796,9 +797,10 @@ test('r7 2.4 one server holds its answer for the newest block 3 s: at most, the 
     assert.ok(full - shown >= 2 && full - shown <= 4, `${full} s, ${shown} s`);
     assert.ok(pairs(p.$('code').textContent).includes(`${from}-${to}`) || to - from < 657, p.$('code').textContent);
     p.pass(secs(tr.children[2].textContent) - 1.5); p.tick();           // past the start by the early bound, not by the late one
-    assert.match(p.$('what').textContent, /^The pause may have begun\. By the forecast it begins in$/, p.$('what').textContent);
+    assert.match(p.$('what').textContent, /^The pause of \d+ min \d\d s may have begun\. By the forecast it begins in$/, p.$('what').textContent);
     assert.match(p.$('when').textContent, /Restart by hand only when this reaches 0\. The command for the node no longer holds this pause\./, p.$('when').textContent);
     assert.equal(p.$('rows').children[0].children[2].textContent, 'may have begun'); assert.ok(!pairs(p.$('code').textContent).includes(`${from}-${to}`), p.$('code').textContent);
+    p.tick(); assert.equal(p.$('rows').children[0].children[2].textContent, 'may have begun', 'the next second');
     p.pass(3); p.tick();
     assert.match(p.$('what').textContent, /^By the forecast a pause is on\. It ends in about$/, p.$('what').textContent);
     const left = secs(p.$('clock').textContent), early = (to - from - 4) * 0.3 - 1.5 - 3;          // to the end by the early bound
@@ -826,4 +828,62 @@ test('r7 2.2 the clock of the computer set 30 s forward after a reading, or 30 s
       assert.ok(secs(p.$('clock').textContent) >= before - 1, `${step}: ${p.$('clock').textContent}, ${before} s before`);
     } finally { p.rpc.stop(); }
   }
+});
+
+// ---- 2.5 of the seventh review (Codex, 21 December): the length of a pause, the filter by length and the bar go from the start shown, its
+// first round + 4; a pair with no round after that start is no pause. The command line: chain.test.mjs
+test('r7 2.5 PLAIN, 228: 131579376-131580176 has 238.8 s from its start shown, so it is not a pause of 4 minutes or longer, and lasts 3 min 59 s among those of 3', async () => {
+  const p = await page(PLAIN);
+  try {
+    await p.ask(228); const row = () => p.$('rows').querySelectorAll('tr').find((tr) => tr.children[4].textContent === '131579376-131580176');
+    assert.ok(p.$('rows').children.length > 0, p.$('state').textContent); assert.ok(!row(), 'a pause of 4 minutes or longer');
+    p.$('min').value = '180'; p.$('min').dispatch('change');
+    assert.ok(row(), 'not among those of 3 minutes'); assert.equal(row().children[3].textContent, '3 min 59 s');
+  } finally { p.rpc.stop(); }
+});
+test('r7 2.5 PLAIN, 58: two own rounds in a row near the end of the schedule are no pause, not even under Longest', async () => {
+  const p = await page(PLAIN);
+  try {
+    // 131615936-131615937, two rounds of 58 in a row: 2 min before it, few pauses are left, and Longest shows them all
+    await p.ask(58); p.pass((131615936 + 4 - (PLAIN.tip + 160990)) * 0.3 - 120); p.tick(); p.$('longest').dispatch('click');
+    const rows = p.$('rows').querySelectorAll('tr').map((tr) => tr.children[4].textContent.split('-').map(Number));
+    assert.ok(rows.length > 0, p.$('state').textContent); assert.ok(rows.every(([a, b]) => b > a + 4), JSON.stringify(rows));
+    assert.ok(!p.$('rows').querySelectorAll('tr').some((tr) => tr.children[3].textContent === '0 s'), 'a row of 0 s');
+  } finally { p.rpc.stop(); }
+});
+test('r7 2.5 the bar of a pause begins where its countdown ends, at its first round + 4', async () => {
+  const p = await page(PLAIN);
+  try {
+    await p.ask(109);
+    const tr = p.$('rows').children[0], from = Number(tr.dataset.from), bar = p.$('strip').querySelectorAll('[data-rw]').find((b) => b.pause?.from === from);
+    const [, m, s] = tr.children[2].textContent.match(/^(\d+) min (\d+) s$/), left = (Number(m) * 60 + Number(s)) / (3 * 3600) * 100;
+    assert.ok(Math.abs(parseFloat(bar.style.left) - left) < 0.006, `${bar.style.left}, ${left}%`);
+  } finally { p.rpc.stop(); }
+});
+
+// ---- the lead's check of commit 3 (22 December): the order of the card, a new answer on the same page, every server that told
+test('r7 2.2 the lead: the clock 55 min forward, inside a pause by the early bound and before it by the late one: this reading cannot time it, though it may have begun', async () => {
+  const p = await page(PLAIN);
+  try {
+    await p.ask(109); p.jump(3300); p.tick();                     // 131576549-131577465 of 109: +3156.9 s to +3430.5 s
+    assert.equal(p.$('what').textContent, 'This reading cannot time the next pause by hand', p.$('what').textContent);
+  } finally { p.rpc.stop(); }
+});
+test('r7 2.2 the lead: a second answer on the same page counts from its own reading, not from the bound of the first', async () => {
+  const p = await pageAt(PLAIN, '');
+  try {
+    await p.ask(109, 'mainnet'); const first = secs(p.$('clock').textContent);
+    p.pass(120); p.tick(); await p.ask(109, 'testnet');
+    assert.ok(Math.abs(secs(p.$('clock').textContent) - first) <= 3, `${p.$('clock').textContent}, ${first} s the first time`);
+  } finally { p.rpc.stop(); }
+});
+test('r7 2.2 the lead: the fastest server tells a round past the start of a pause, then gives its place: the pause is not in the command', async () => {
+  // A at block 131406553 in round 131567543, past 131567533; B and C 60 blocks behind, their clocks 15 s ahead, so 3 s apart by the times
+  // of the blocks: 50 rounds, 15 s, before 131567533. A fails twice at block H, and C takes its place. The servers in the order given
+  const p = await page({ ...PLAIN, tip: 131406553, servers: [{ by: 'Foundation', fail_block: { 131406463: 2 } }, { by: 'other', lag: 60, time_shift: 15 }, { by: 'Foundation', lag: 60, time_shift: 15 }] });
+  const random = Math.random;
+  try {
+    Math.random = () => 0.999999; await p.ask(109); Math.random = random;
+    assert.equal(p.$('out').hidden, false, p.$('state').textContent); assert.ok(!pairs(p.$('code').textContent).includes('131567533-131568639'), p.$('code').textContent);
+  } finally { Math.random = random; p.rpc.stop(); }
 });

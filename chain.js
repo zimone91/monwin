@@ -205,8 +205,8 @@ export class Chain {
    * The newest block, as the slower of the two servers has it, and what each server says of its own newest block: { latest, low, high,
    * seenAt, seen }, low and high as { b, t, slot, sent }, slot null where a server gives no round. seenAt and seen are the moment the
    * earlier of the two questions went out, after any wait for the rate, by the clock of this computer and by one that does not jump
-   * (performance.now()). The countdown goes on from there: an answer is no older than its question, so an answer that is late on its way
-   * makes the countdown shorter, never longer. A higher block with an earlier time,
+   * (performance.now()); the page counts the age of its list of names from there (see bounds() for the countdowns). A higher block with an
+   * earlier time,
    * or one block with two times or two rounds, is refused. One further behind the other than LAG blocks, or than SKEW seconds by those two
    * times, gives its place: its newest round would already be an old one. tipOf() then holds the two to the block read by its number.
    * pair: the two servers that answered, as tipOf() needs them. What each told goes into told, before any of them gives its place.
@@ -390,7 +390,7 @@ export function unfit(all) {
  * highest round that any server told can have reached, each round counted on from the moment its question went out, by the larger of the
  * two clocks; an answer without a round counts as round tip of block latest and one round for each block above it, the fewest it can have.
  * late: round tip, counted on from the moment when the later of the two servers of pair had first told a round as high, by the smaller of
- * the two clocks. pace: seconds a round. The page holds late from going back (see late in page.js).
+ * the two clocks. pace: seconds a round. The page holds late from going back (see roundL in page.js).
  */
 export function bounds(told, pair, tip, latest, pace, now) {
   const larger = (o) => Math.max(now.at - o.sent.at, (now.mono - o.sent.mono) / 1000), smaller = (o) => Math.min(now.at - o.came.at, (now.mono - o.came.mono) / 1000);
@@ -440,7 +440,7 @@ async function tipOf(chain, top, head, round, headTime) {
  * Everything the page shows. pauses holds every gap between two rounds of the validator, { from, to }, in the order of time.
  *
  * Two clocks: seenAt is the moment, on the clock of this computer, when the chain was at block `latest`. headTime is the time written
- * in block `head`. Countdowns go by the first, so a wrong clock does not matter. Times of the day go by the second.
+ * in block `head`. The age of the list of names on the page goes by the first; countdowns go by bounds(). Times of the day go by the second.
  */
 export async function findPauses(network, id, say = () => {}, limit = {}) {
   const chain = new Chain(network); chain.limit = limit;           // signal: the page calls the reading off; until: the latest Date.now()

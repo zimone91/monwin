@@ -860,3 +860,32 @@ test('r7 2.2 bounds() on small examples', async () => {
   b = bounds([o('A', 10, 100, 0, 1), o('A', 10, 100, 2, 3), o('B', 10, 100, 0, 2)], ['A', 'B'], 100, 10, 0.5, { at: 4, mono: 4000 });
   near(b.late, 104, 'late: the first answer of each server, not its last');
 });
+
+// ---- 2.5 of the seventh review: the command line counts a length from the start shown, rounds it as the page does, and prints no pair
+// without a round after that start, nor one that is over
+{
+  const rows = (out) => [...out.matchAll(/^ {2}\d\d:\d\d UTC +(\d+) min (\d\d) s +(\d+)-(\d+)/gm)].map(([, m, s, a, b]) => ({ s: Number(m) * 60 + Number(s), a: Number(a), b: Number(b) }));
+  test('r7 2.5 PLAIN, 228: 131579376-131580176 is not a pause of 240 s; among those of 180 s it lasts 3 min 59 s, as on the page', () =>
+    scene(PLAIN, async (rpc) => {
+      for (const [short, has] of [['240', false], ['180', true]]) {
+        const out = (await python({ net: 'mainnet', cli: ['228', 'mainnet', short], rpc: rpc.urls, by: rpc.by, fixed: true })).out ?? '';
+        const row = rows(out).find((x) => x.a === 131579376 && x.b === 131580176);
+        assert.equal(Boolean(row), has, `${short}: ${out}`); if (row) assert.equal(row.s, 239, out);
+      }
+    }));
+  test('r7 2.5 4 s a round, 97, pauses of 1 s: no pair without a round after its start shown, and none that is over', () =>
+    scene({ ...PLAIN, tip: 131405206, round_seconds: 4 }, async (rpc) => {
+      const out = (await python({ net: 'mainnet', cli: ['97', 'mainnet', '1'], rpc: rpc.urls, by: rpc.by, fixed: true })).out ?? '', tip = await rpc.round(131405206);
+      assert.ok(rows(out).length > 0, out); assert.ok(rows(out).every((x) => x.b > x.a + 4 && x.b > tip), out);
+      assert.doesNotMatch(out, /131566195-131566196/, out);
+    }));
+}
+
+// the lead's check of commit 3: what a server told counts for the early bound also once it gave its place (the page: page.test.mjs)
+test('r7 2.2 the lead: the fastest server tells a round past the start of a pause, then gives its place: the pause is not in PAUSES', () =>
+  // as on the page: A 60 blocks ahead of B and C, whose clocks are 15 s ahead; their newest round 50 rounds, 15 s, before 131567533
+  scene({ ...PLAIN, tip: 131406553, servers: [{ by: MF, fail_block: { 131406463: 2 } }, { by: GS, lag: 60, time_shift: 15 }, { by: MF, lag: 60, time_shift: 15 }] }, async (rpc) => {
+    const out = (await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by, fixed: true })).out ?? '';
+    assert.match(out, /the newest block both servers had is in round 131567483\./, out);
+    assert.doesNotMatch(out.match(/PAUSES="[^"]*"/)?.[0] ?? '', /131567533-131568639/, out); assert.match(out, /  131567533-131568639  may have begun\n/, out);
+  }));

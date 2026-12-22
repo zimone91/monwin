@@ -35,7 +35,7 @@ const roundE = () => both().early, roundL = () => (lateHeld = Math.max(lateHeld,
 const byE = (round) => (round - roundE()) * shown.pace, byL = (round) => (round - roundL()) * shown.pace;     // seconds until each reaches round
 const spread = () => (roundE() - roundL()) * shown.pace;             // seconds that the start of every pause is unknown by
 const day = (round) => shown.tipTime + (round - shown.tip) * shown.pace;     // time of the day, by the blocks, from the newest one both servers had
-const lasts = (p) => (p.to - p.from) * shown.pace;
+const lasts = (p) => (p.to - p.from - CLEAR) * shown.pace;          // from the start shown, the first round + CLEAR, to the next own round
 const span = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? `${h} h ${two(m)} min` : m ? `${m} min ${two(s % 60)} s` : `${s} s`; };
 const utc = (t) => new Date(t * 1000).toISOString().slice(11, 16), local = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const say = (text, bad) => { $('state').textContent = text; $('state').className = bad ? 'rw-state rw-bad' : 'rw-state'; };
@@ -50,7 +50,8 @@ const describe = (p) => `${span(lasts(p))}, ${isOn(p) ? `on now by the forecast,
  * fit: the pauses ahead of the chosen length in the order of time, whatever the rows are: the command takes them.
  */
 function view() {
-  const left = shown.pauses.filter((p) => !gone(p)), ahead = left.filter((p) => !isOn(p)), size = `${$('min').value / 60} minutes or longer`, end = `until ${utc(day(shown.knownUntil))} UTC`;
+  // a pair with no round after the start shown is no pause, whatever the length chosen: it goes before the rows are chosen
+  const left = shown.pauses.filter((p) => p.to > p.from + CLEAR && !gone(p)), ahead = left.filter((p) => !isOn(p)), size = `${$('min').value / 60} minutes or longer`, end = `until ${utc(day(shown.knownUntil))} UTC`;
   const fits = (p) => lasts(p) >= Number($('min').value), fit = ahead.filter(fits), on = longest ? null : left.find((p) => isOn(p) && fits(p)), byLength = [...ahead].sort((a, b) => b.to - b.from - (a.to - a.from));
   if (!ahead.length) return { on, rows: [], fit, none: true, size, caption: `No pause is left ${end}` };
   if (longest) { const n = ahead.length; return { rows: byLength.slice(0, ROWS), fit, size, caption: n === 1 ? `The last pause ${end}` : `${n > ROWS ? `The ${ROWS} longest` : `All ${n}`} pauses ${end}, the longest first${byLength.slice(0, ROWS).some((p) => !fits(p)) ? `. The command takes only those of ${size}` : ''}` }; }
@@ -97,10 +98,11 @@ function card(list = view()) {
     set('By the forecast a pause is on. It ends in about', end, `The script on the node goes by the newest round proposed in its log. ${list.none ? `There is no other of ${list.size} until ${utc(day(shown.knownUntil))} UTC.` : `For a full restart, wait for the next one, at ${utc(day(list.rows[0].from + CLEAR))} UTC, if it is long enough for your restart.`}`);
     return;
   }
-  // the countdown always runs to the late bound. When the two are 1 s apart or more, it says "at most", and the length leaves those seconds out
-  if (maybe(p)) return set('The pause may have begun. By the forecast it begins in', span(byL(p.from + CLEAR)), 'if the chain keeps its pace. Restart by hand only when this reaches 0. The command for the node no longer holds this pause.');
+  // the countdown always runs to the late bound. When the two are 1 s apart or more, it says "at most", and the length leaves those seconds
+  // out. Bounds further apart than the pause is long come first: the pause would leave by the early bound before the countdown ends
   if (u >= 1 && w <= 0) return set('This reading cannot time the next pause by hand', '', `Its start is known only to ${span(u)}, more than the ${span(lasts(p))} of the pause. Press Show pauses again, or let wait-for-pause.sh wait for it on the node.`);
   const length = span(u < 1 ? lasts(p) : w), about = u < 1 ? 'about' : 'at most', clock = span(byL(p.from + CLEAR));
+  if (maybe(p)) return set(`The pause of ${length} may have begun. By the forecast it begins in`, clock, 'if the chain keeps its pace. Restart by hand only when this reaches 0. The command for the node no longer holds this pause.');
   const when = u < 1 ? times : `${times}. The start is known only to ${span(u)}: the countdown runs to the latest moment, and the length leaves those seconds out.`;
   if (longest) set(`The longest pause, ${length}, starts in ${about}`, clock, when);
   else if (list.none) set(`No pause of ${list.size} is left in the known schedule. The longest, ${length}, starts in ${about}`, clock, when);
@@ -108,12 +110,12 @@ function card(list = view()) {
 }
 
 const pos = (seconds) => Math.min(100, Math.max(0, (seconds / AHEAD) * 100));                         // place on the strip, per cent
-// a bar from the start by the late bound to the end by the early one: the part that both give
-const place = (b) => { const a = pos(byL(b.pause.from)), z = pos(byE(b.pause.to)); b.style.left = a + '%'; b.style.width = Math.max(0, z - a) + '%'; return b; };
+// a bar from the start shown (first round + CLEAR), by the late bound, to the end by the early one: the part that both give
+const place = (b) => { const a = pos(byL(b.pause.from + CLEAR)), z = pos(byE(b.pause.to)); b.style.left = a + '%'; b.style.width = Math.max(0, z - a) + '%'; return b; };
 function draw() {
   if (!shown) return;
   const v = view(), { on, rows, fit, caption } = v, list = rows.slice(0, ROWS), held = doc.activeElement?.dataset?.rw, end = pos(byE(shown.knownUntil));
-  const bars = [on, ...rows].filter(Boolean).filter((p) => byL(p.from) < AHEAD).sort((a, b) => a.from - b.from);
+  const bars = [on, ...rows].filter(Boolean).filter((p) => byL(p.from + CLEAR) < AHEAD).sort((a, b) => a.from - b.from);
   $('strip').replaceChildren(...bars.map((p) => {                      // a bar is no button: it shows a pause and its tip, nothing more
     const b = make('span', { className: 'rw-bar', tabIndex: 0 }); b.dataset.rw = 'bar-' + p.from; b.setAttribute('role', 'img'); b.setAttribute('aria-label', 'Pause of ' + describe(p));
     b.pause = p; return place(b);
