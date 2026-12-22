@@ -966,6 +966,7 @@ test('r7 2.8 a list of names in other forms: no entry, no version, and the answe
       [{ validators: { 97: [{ toString: null }, false] } }, '', false],                         // the file of Codex
       [{ at, expected: '0.17.1', validators: { 97: ['Node 97', 'yes'] } }, '', false],
       [{ at, expected: '0.17.1', validators: { 97: ['Node 97', null] } }, '', false],
+      [{ at, expected: '0.17.1', validators: { 97: ['Node 97', true, 1] } }, '', false],              // a third field: 2.6 of the eighth review
       [{ at, expected: '0.17.1', validators: { 97: { 0: 'Node 97', 1: true } } }, '', false],
       [{ at: { toString: null }, expected: '0.17.1', validators: { 97: ['Node 97', true] } }, 'Node 97', false],
       [{ at: String(at), expected: '0.17.1', validators: { 97: ['Node 97', true] } }, 'Node 97', false],
@@ -1136,9 +1137,27 @@ test('r8 2.3 the bar of a pause on ends where the card says it ends, by the earl
     assert.ok(Math.abs(before - after - 60) < 2, `${before} s, then ${after} s`); assert.ok(Math.abs(wide() - after) < 1.5, `${wide()} s, the card: ${after} s`);
   } finally { p.rpc.stop(); }
 });
-test('r8 2.3 the doubt in whole seconds, never more than the reading leaves open: 2.6 s is "2 s or more", and under a second nothing is said', async () => {
-  for (const [tip, want] of [[131405377, / your time\. The start is uncertain by 2 s or more\.$/], [131406440, /^at about \d\d:\d\d UTC, \d\d:\d\d your time$/]]) {      // 1170 and 107 rounds before 131567537, 2/900 s each
+test('r8 2.3 the doubt in whole seconds, never more than the reading leaves open: 2.6 s is "2 s or more", 1.4 s "1 s or more", and under a second nothing is said', async () => {
+  // 1170, 650 and 107 rounds before 131567537, 2/900 s each
+  for (const [tip, want] of [[131405377, / your time\. The start is uncertain by 2 s or more\.$/], [131405897, / your time\. The start is uncertain by 1 s or more\.$/], [131406440, /^at about \d\d:\d\d UTC, \d\d:\d\d your time$/]]) {
     const p = await page({ ...PLAIN, tip });
     try { await p.ask(109); assert.match(p.$('when').textContent, want, `${tip}: ${p.$('when').textContent}`); assert.match(p.$('what').textContent, /^The next pause of 5 min 31 s starts in about$/); } finally { p.rpc.stop(); }
   }
+});
+test('r8 2.4 the lead: a pause on and no other of its length: the card says that there is none, though the table shows the three longest', async () => {
+  const p = await page({ ...PLAIN, tip: 131417320 });                  // 6 rounds into 131578300-131580316, the only pause of 10 minutes that 109 has here
+  try {
+    p.$('min').value = '600'; await p.ask(109); assert.equal(p.$('rows').children.length, 3, p.$('state').textContent);
+    assert.match(said(p), /^By the forecast a pause is on\. It ends in about \| 9 min 5\d s \| wait-for-pause\.sh takes no pause that has begun\. There is no other of 10 minutes or longer until \d\d:\d\d UTC\.$/);
+  } finally { p.rpc.stop(); }
+});
+test('r8 2.3 the lead: "your time" is that of the computer, on the card and in the table, with a clock five and a half hours ahead of UTC', async () => {
+  const zone = process.env.TZ, min = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3)); process.env.TZ = 'Asia/Kolkata';
+  try {
+    const p = await page(PLAIN);
+    try {
+      await p.ask(109); const [, there, here] = p.$('when').textContent.match(/^at about (\d\d:\d\d) UTC, (\d\d:\d\d) your time/) ?? [];
+      assert.equal((min(here) - min(there) + 1440) % 1440, 330, p.$('when').textContent); assert.deepEqual([row(p).children[0].textContent, row(p).children[1].textContent], [there, here]);
+    } finally { p.rpc.stop(); }
+  } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
 });

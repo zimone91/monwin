@@ -177,9 +177,13 @@ test('the texts of round 9: a forecast on the page, the script that says when, w
   // the recipe for a restart by hand, the same line on the page and in the README, and what stands around it
   const RECIPE = `NEED=180 bash wait-for-pause.sh "$PAUSES" && printf '\\aThe pause has begun: restart now\\n'`, after = (start) => lines[lines.findIndex((l) => l.startsWith(start)) + 6];
   assert.equal(lines[lines.findIndex((l) => l.startsWith('To restart by hand')) + 3], RECIPE, 'the recipe of the README'); assert.ok(html.includes(`<pre>${RECIPE.replaceAll('&', '&amp;')}</pre>`), 'the recipe of the page');
-  assert.ok(180 > chain.NEED, 'NEED of the recipe holds the seconds that a person takes to start');
-  for (const [where, text] of [['README.md', after('To restart by hand')], ['index.html', tag('<p>Stay at the terminal')]]) inOrder(`the paragraph under the recipe in ${where}`, text, ['Stay at the terminal', '"restart now" appears',
-    'also has to hold the seconds you take to start', 'stops with an error, "restart now" does not appear', 'If you were not there when it appeared, do not restart. Run the script again']);
+  assert.ok(after('To restart by hand').includes(`: ${chain.NEED + 20} is our ${chain.NEED} and 20 more.`) && RECIPE.startsWith(`NEED=${chain.NEED + 20} `), 'NEED of the recipe is ours and the seconds that a person takes to start');
+  // the command that Copy takes ends with a line that restarts the node by itself: who wants to do it by hand is told to leave that line out
+  inOrder('the line above the recipe in README.md', line('To restart by hand'), ['Set `PAUSES` as above, but do not run the line with the restart: it restarts the node by itself when the pause starts. Run this line instead:']);
+  inOrder('the line above the recipe in index.html', tag('<p>To restart by hand'), ['Paste the first two lines of the command, not the third: that one restarts the node by itself when the pause starts. Then paste this line:']);
+  for (const [where, text, again] of [['README.md', after('To restart by hand'), 'it takes no pause that has begun, and waits for the next one of the list that is long enough.'], ['index.html', tag('<p>Stay at the terminal'), 'it waits for the next pause of the list that is long enough.']])
+    inOrder(`the paragraph under the recipe in ${where}`, text, ['Stay at the terminal', '"restart now" appears', 'also has to hold the seconds you take to start', 'stops with an error, "restart now" does not appear and there is nothing to start.',
+      `If you were not there when it appeared, do not restart. Run the script again: ${again}`]);
   // the numbers of the lead's check of 22 December on four weeks of our own blocks (KB monwin-check/r8-length/r8-drift-28days.txt)
   inOrder('the paragraph on the times of the page', line('Do not restart by the times of the page'), ['They are a forecast', 'from 24 November to 22 December 2026, we tried 120,000 random moments.',
     'A countdown of five minutes ended before the validator\'s own last block in 0.6 % of them, and one of an hour in 2.3 %.', 'its clock is set back meanwhile', 'the page may not notice', 'The script goes by the round itself, from the log of the node']);

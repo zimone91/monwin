@@ -431,7 +431,7 @@ def find_pauses(network, vid, say=lambda text: None):
     current round. Refused says why there is no answer."""
     chain = Chain(network); say("Reading the validators")
     for tries in range(3):
-        top = chain.height(); latest, _, _, seen_at, seen_mono, _ = top; H = latest - BEHIND
+        top = chain.height(); H = top[0] - BEHIND
         epoch, next_known = chain.epoch(H)
         if H - LOOK + 1 >= (epoch - 1) * EPOCH_BLOCKS + START_DELAY - 1: break      # from that block on, every block belongs to this epoch
         if tries == 2: raise Refused("Epoch %d has only just begun. Try again in a minute." % epoch)

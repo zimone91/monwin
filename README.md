@@ -44,7 +44,7 @@ NEED=300 bash wait-for-pause.sh "$PAUSES" && bash my-upgrade.sh
 
 Read the release notes, prepare the config and download the packages before the wait, so that the stop stays short.
 
-To restart by hand, let the script tell you when. Set `PAUSES` as above, then run this instead of the line with the restart:
+To restart by hand, let the script tell you when. Set `PAUSES` as above, but do not run the line with the restart: it restarts the node by itself when the pause starts. Run this line instead:
 
 ```bash
 NEED=180 bash wait-for-pause.sh "$PAUSES" && printf '\aThe pause has begun: restart now\n'

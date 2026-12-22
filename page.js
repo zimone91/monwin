@@ -73,7 +73,7 @@ async function readList(net, signal) {                              // 4 s at mo
 }
 // an entry only in the forms that validators.py writes, [name] or [name, does it run the expected version], a string and a boolean;
 // any other form is no entry
-const entry = (id) => { const e = book?.validators?.[id]; return Array.isArray(e) && typeof e[0] === 'string' && (e.length < 2 || typeof e[1] === 'boolean') ? e : []; };
+const entry = (id) => { const e = book?.validators?.[id]; return Array.isArray(e) && e.length <= 2 && typeof e[0] === 'string' && (e.length < 2 || typeof e[1] === 'boolean') ? e : []; };
 
 // ---- drawing
 function who() {                                                      // a name is text from a stranger: textContent, nothing else
@@ -126,7 +126,7 @@ const shape = (v) => JSON.stringify([v.on?.from ?? null, v.rows.slice(0, ROWS).m
  */
 function whole(f) {
   try { f(); return true; }
-  catch (e) { console.error(e); forget(true); clear(); say('MONwin could not draw this answer, so it shows none of it. Press Show pauses to read the chain again.', true); return false; }
+  catch (e) { console.error(e); forget(true); say('MONwin could not draw this answer, so it shows none of it. Press Show pauses to read the chain again.', true); return false; }
 }
 function draw() { return !!shown && whole(() => paint(view())); }
 function paint(v) {

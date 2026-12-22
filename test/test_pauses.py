@@ -113,4 +113,28 @@ class Pauses(unittest.TestCase):
         e, l = pauses.bounds([o("A", 10, 99, 0, 1), o("A", 10, 100, 2, 3), o("B", 10, 100, 0, 1)], ["A", "B"], 100, 10, 0.5, (4, 4)); near(l, 102, "the first answer as high")
         e, l = pauses.bounds([o("A", 10, 100, 0, 1), o("A", 10, 100, 2, 3), o("B", 10, 100, 0, 2)], ["A", "B"], 100, 10, 0.5, (4, 4)); near(l, 104, "the first answer of each server")
 
+    # ---- the eighth review (Codex, 22 December), 2.7: the moment of a question, the earlier of two, and the two lengths of a round in main()
+    def test_the_moment_of_a_question_is_after_the_wait_for_the_rate(self):
+        real = pauses.whole; pauses.whole = lambda request, seconds: b'[{"jsonrpc": "2.0", "id": 0, "result": "0x1"}]'
+        try: s = pauses.Server("http://127.0.0.1:9/", "x", 1); a, b = (s.post([("eth_blockNumber", [])]).sent for _ in range(2))
+        finally: pauses.whole = real
+        self.assertGreaterEqual(b[1] - a[1], 1, "by the clock that does not jump"); self.assertGreaterEqual(b[0] - a[0], 0.99, "by the clock of the computer")
+    def test_height_counts_from_the_earlier_question(self):
+        for first, second in (((100, 7), (101, 8)), ((101, 8), (100, 7))):
+            c = pauses.Chain("mainnet"); sent = dict(zip(c.pair, (first, second)))
+            c.one = lambda i, calls, read: read(pauses.Got([{"number": "0x3e8", "timestamp": hex(1797600000), "slotNumber": "0x1388"}], sent[c.pair[i]], (102, 9)))
+            self.assertEqual(c.height()[3:5], (100, 7), "the clock of the computer, and the one that does not jump")
+    def test_main_counts_by_the_shortest_round(self):   # Codex: the first round of 131609516-131610596 is 12 rounds ahead, 3.59 s ago: gone by 269/900 s a round, not by 0.3
+        import contextlib, io, re
+        T, told = 1797600000, [{"s": s, "b": 131448514, "slot": 131609504, "t": 0, "sent": (0, 0), "came": (0.1, 0.1)} for s in ("A", "B")]
+        r = {"net": "mainnet", "id": 109, "epoch": 2629, "in_set": True, "head": 131448484, "round": 131609474, "pace": 0.3, "fast": 269 / 900, "slow": 271 / 900, "tip": 131609504, "latest": 131448514, "head_time": T,
+             "tip_time": T, "told": told, "pair": ["A", "B"], "known_until": 131616000, "turns": 3, "pauses": [(131609516, 131610596), (131611000, 131612000)]}
+        real, out = (pauses.find_pauses, pauses.time), io.StringIO()
+        pauses.find_pauses, pauses.time = lambda *a: r, types.SimpleNamespace(time=lambda: 3.59, monotonic=lambda: 3.59)
+        try:
+            with contextlib.redirect_stdout(out): pauses.main(["109"])
+        finally: pauses.find_pauses, pauses.time = real
+        self.assertEqual(re.search('PAUSES="([^"]*)"', out.getvalue()).group(1), "131611000-131612000", out.getvalue())
+        self.assertIn("131609516-131610596\n", out.getvalue(), "in the list, as it has not come to its start")
+
 if __name__ == "__main__": unittest.main()

@@ -876,6 +876,12 @@ test('r7 2.2 bounds() on small examples', async () => {
         assert.equal(Boolean(row), has, `${short}: ${out}`); if (row) assert.equal(row.s, 239, out);
       }
     }));
+  test('r8 2.7 PLAIN, 221: 131613300-131614319 lasts 1015 rounds of 0.3 s, 304.5 s: 5 min 05 s, a half rounded up as on the page', () =>
+    scene(PLAIN, async (rpc) => {
+      const out = (await python({ net: 'mainnet', cli: ['221', 'mainnet', '300'], rpc: rpc.urls, by: rpc.by, fixed: true })).out ?? '', r = await js(rpc, 221, { fixed: true });
+      const p = r.pauses.find((x) => x.from === 131613300 && x.to === 131614319); assert.equal((p.to - p.from - 4) * r.pace, 304.5); assert.equal(Math.round(304.5), 305);      // span() of page.js
+      assert.equal(rows(out).find((x) => x.a === 131613300 && x.b === 131614319)?.s, 305, out);
+    }));
   test('r7 2.5 4 s a round, 97, pauses of 1 s: no pair without a round after its start shown, and none that is over', () =>
     scene({ ...PLAIN, tip: 131405206, round_seconds: 4 }, async (rpc) => {
       const out = (await python({ net: 'mainnet', cli: ['97', 'mainnet', '1'], rpc: rpc.urls, by: rpc.by, fixed: true })).out ?? '', tip = await rpc.round(131405206);
@@ -933,13 +939,14 @@ for (const [what, conf] of [['a repeated id', { duplicate_ids: true }], ['an id 
 }
 
 // the lead's check of 22 December: most servers keep the rounds of their newest ~1022 blocks, so the length of a round comes from 900 blocks
-// back, not from 1000, which a server never had and the reading then took from 400. 2 s over 900 rounds against 2 s over 400
-test('r7 2.4 the lead: servers that keep rounds for 1022 blocks: both programs measure the length of a round over 900 blocks, and agree on it', () =>
-  scene({ ...PLAIN, servers: [{ by: MF, slots: 1022 }, { by: GS, slots: 1022 }, { by: MF, slots: 1022 }] }, async (rpc) => {
+// back, not from 1000, which a server never had and the reading then took from 400. And 2.7 of the eighth review: from 400 where the servers
+// keep 500, from 150 where they keep 200: the two lengths that whole seconds allow are 2 s apart over the rounds measured
+for (const [slots, n] of [[1022, 900], [500, 400], [200, 150]]) test(`r7 2.4 the lead, r8 2.7: servers that keep rounds for ${slots} blocks: both programs measure the length of a round over ${n} blocks, and agree on it`, () =>
+  scene({ ...PLAIN, servers: [{ by: MF, slots }, { by: GS, slots }, { by: MF, slots }] }, async (rpc) => {
     const out = await run(rpc, 109, true);
     for (const [who, r] of Object.entries(out)) {
       assert.ok(!r.error, `${who}: ${r.error}`); assert.ok(r.fast < r.pace && r.pace < r.slow, `${who}: ${r.fast}, ${r.pace}, ${r.slow}`);
-      assert.ok(r.slow - r.fast < 2 / 800, `${who}: ${r.slow - r.fast}, from fewer than 800 rounds`);
+      assert.ok(Math.abs(r.slow - r.fast - 2 / n) < 1e-9, `${who}: the two lengths are ${r.slow - r.fast} s apart, not 2 s over ${n} rounds`);
     }
     for (const k of ['fast', 'slow']) assert.ok(Math.abs(out.js[k] - out.py[k]) < 1e-12, `JS and Python differ in ${k}`);
   }));
@@ -954,4 +961,25 @@ test('r8 2.4 the command line: under its times that they are a forecast and that
     assert.ok(last > 0, out); assert.match(lines[last + 1], warn, out); assert.match(lines[last + 2], /^The newest round is uncertain by 3 s or more\. /, out);
   });
   await scene(PLAIN, async (rpc) => { const out = await said(rpc, '97'); assert.match(out, /No pause of 240 s and longer/, out); assert.doesNotMatch(out, warn, out); });
+});
+
+// 2.7 of the eighth review: the moment of a question is taken after the wait for the rate, on both clocks, and height() counts from the
+// earlier of its two questions on the clock that does not jump as well. test_pauses.py has the same two for the command line
+test('r8 2.7 two questions in a row at one call a second: the moment of the second is that of its request, a second after the first, on both clocks', async () => {
+  const { Chain, NETWORKS } = await import('../chain.js'), net = { ...NETWORKS.mainnet };
+  await scene(PLAIN, async (rpc) => {
+    rpc.use(NETWORKS); NETWORKS.mainnet.rate = 1; const c = new Chain('mainnet'); await c.height(); await c.height();
+    for (const s of new Set(c.told.map((o) => o.s))) {
+      const [a, b] = c.told.filter((o) => o.s === s).map((o) => o.sent);
+      assert.ok(b.mono - a.mono >= 1000, `${b.mono - a.mono} ms apart by the clock that does not jump`); assert.ok(b.at - a.at >= 0.99, `${b.at - a.at} s apart by the clock of the computer`);
+    }
+  }).finally(() => Object.assign(NETWORKS.mainnet, net));
+});
+test('r8 2.7 one server answers only the second try, a second later: height() counts from the question to the other one on both clocks', async () => {
+  const { Chain, NETWORKS } = await import('../chain.js'), net = { ...NETWORKS.mainnet };
+  await scene({ ...PLAIN, servers: [{ by: MF, fail_first: 1 }, { by: GS }] }, async (rpc) => {
+    rpc.use(NETWORKS); const c = new Chain('mainnet'), h = await c.height(), sent = c.told.map((o) => o.sent);
+    assert.equal(sent.length, 2); assert.ok(Math.abs(sent[0].mono - sent[1].mono) > 900, `${sent[0].mono - sent[1].mono} ms`);
+    assert.equal(h.seen, Math.min(...sent.map((x) => x.mono))); assert.equal(h.seenAt, Math.min(...sent.map((x) => x.at)));
+  }).finally(() => Object.assign(NETWORKS.mainnet, net));
 });
