@@ -11,7 +11,8 @@ const NOTHING = $('code').textContent;
 // address with an ID after the # only fills the form in. Nothing reads it again in the background.
 let asked = null, shown = null, at = 0, run = 0, timer = 0, longest = false;      // run counts the readings: only the last one counts
 let atSteady = 0;                                                     // at on the clock that does not jump, see ago()
-let lateHeld = -Infinity;                                             // the highest late bound counted for the answer shown, see roundL()
+let lateHeld = -Infinity, earlyHeld = -Infinity, agoHeld = 0;      // the highest bounds and age counted for the answer shown: none goes back
+let drawn = '';                                                       // what the last drawing holds, see shape()
 let tipped = null;                                                    // the pause whose bar has the pointer or the focus
 let book = null;                                                      // names and versions of all validators, written by validators.py
 const aged = new Map();                                               // the greatest age that a list of names has had, by network and stamp: a file that does not come forgets nothing
@@ -29,9 +30,10 @@ const ago = (cal, mono) => Math.max(now() - cal, steady() - mono);
 // have reached; pauses leave the command and the list by it, and a pause on ends by it. late: the newest block both servers gave by its
 // number, counted on from the moment the later of the two had told it; the countdown to a start goes by it. Both at the pace of this
 // reading: a chain that slows down after it is behind both, one that speeds up ahead of both. The page keeps the highest late bound it has
-// counted for this answer (lateHeld): a clock set back does not take back a start that has come. roundE() and roundL() give them now.
+// counted for this answer (lateHeld), and the highest early bound (earlyHeld): a clock set back, after one set forward, takes back neither a
+// start that has come nor a pause that has gone. roundE() and roundL() give them now.
 const both = () => bounds(shown.told, shown.pair, shown.tip, shown.latest, shown.pace, { at: now(), mono: performance.now() });
-const roundE = () => both().early, roundL = () => (lateHeld = Math.max(lateHeld, both().late));
+const roundE = () => (earlyHeld = Math.max(earlyHeld, both().early)), roundL = () => (lateHeld = Math.max(lateHeld, both().late));
 const byE = (round) => (round - roundE()) * shown.pace, byL = (round) => (round - roundL()) * shown.pace;     // seconds until each reaches round
 const spread = () => (roundE() - roundL()) * shown.pace;             // seconds that the start of every pause is unknown by
 const day = (round) => shown.tipTime + (round - shown.tip) * shown.pace;     // time of the day, by the blocks, from the newest one both servers had
@@ -112,10 +114,15 @@ function card(list = view()) {
 const pos = (seconds) => Math.min(100, Math.max(0, (seconds / AHEAD) * 100));                         // place on the strip, per cent
 // a bar from the start shown (first round + CLEAR), by the late bound, to the end by the early one: the part that both give
 const place = (b) => { const a = pos(byL(b.pause.from + CLEAR)), z = pos(byE(b.pause.to)); b.style.left = a + '%'; b.style.width = Math.max(0, z - a) + '%'; return b; };
-function draw() {
+// the pauses on the strip: the one on and the rows, those that start within AHEAD
+const barsOf = (v) => [v.on, ...v.rows].filter(Boolean).filter((p) => byL(p.from + CLEAR) < AHEAD).sort((a, b) => a.from - b.from);
+// what a drawing of the view v holds: the pause on, the rows with their states, the bars, the caption, the hatching. A second that changes it
+// draws everything again (tick)
+const shape = (v) => JSON.stringify([v.on?.from ?? null, v.rows.slice(0, ROWS).map((p) => [p.from, maybe(p)]), barsOf(v).map((p) => p.from), v.caption, pos(byE(shown.knownUntil)) < 100]);
+function draw(v = shown && view()) {
   if (!shown) return;
-  const v = view(), { on, rows, fit, caption } = v, list = rows.slice(0, ROWS), held = doc.activeElement?.dataset?.rw, end = pos(byE(shown.knownUntil));
-  const bars = [on, ...rows].filter(Boolean).filter((p) => byL(p.from + CLEAR) < AHEAD).sort((a, b) => a.from - b.from);
+  const { on, rows, fit, caption } = v, list = rows.slice(0, ROWS), held = doc.activeElement?.dataset?.rw, end = pos(byE(shown.knownUntil)), bars = barsOf(v);
+  drawn = shape(v);
   $('strip').replaceChildren(...bars.map((p) => {                      // a bar is no button: it shows a pause and its tip, nothing more
     const b = make('span', { className: 'rw-bar', tabIndex: 0 }); b.dataset.rw = 'bar-' + p.from; b.setAttribute('role', 'img'); b.setAttribute('aria-label', 'Pause of ' + describe(p));
     b.pause = p; return place(b);
@@ -133,10 +140,10 @@ function draw() {
   // in the set, which is the only one that gets this far
   const share = `one round in ${Math.round(1 / shown.share)} is yours, on average one every ${span(shown.pace / shown.share)}`;
   $('known').textContent = `Epoch ${shown.epoch}${shown.shareEpoch === shown.epoch ? `: ${share}` : `. From epoch ${shown.shareEpoch}, ${share.replace('is yours', 'will be yours')}`}. The schedule is known until about ${utc(day(shown.knownUntil))} UTC.${end < 100 ? ' The hatched part is not known yet.' : ''}`;
-  fresh(); showCommand(fit); card(v);                                // one view() for the whole drawing
+  fresh(); showCommand(fit); card(v); tip();                         // one view() for the whole drawing; a tip of a bar that is gone goes
 }
 /** How old the answer is, counted again every second: the page does not read the chain again by itself. */
-function fresh() { $('fresh').textContent = `Calculated at ${utc(at)} UTC, ${span(ago(at, atSteady))} ago. The page does not read the chain again by itself: press Show pauses for a new reading.`; }
+function fresh() { $('fresh').textContent = `Calculated at ${utc(at)} UTC, ${span(agoHeld = Math.max(agoHeld, ago(at, atSteady)))} ago. The page does not read the chain again by itself: press Show pauses for a new reading.`; }
 
 /**
  * The command for the node, counted anew every second and before Copy, not only when the page is drawn: only pauses whose first round is
@@ -163,13 +170,12 @@ function tip() {                                                      // counted
 function tick() {
   if (!shown) return;
   if (!asks(shown)) return forget(true);                            // a field changed without an event: the answer goes, as at an edit
-  for (const tr of $('rows').children) {                             // a row whose pause has begun, or may have begun, is drawn anew
-    const start = Number(tr.dataset.from) + CLEAR, left = byL(start), may = byE(start) <= 0;
-    if (left <= 0 || may !== (tr.dataset.may === '1')) return draw();
-    if (!may) tr.children[2].textContent = span(left);
-  }
-  for (const b of $('strip').querySelectorAll('[data-rw]')) place(b);
-  const v = view(); card(v); tip(); who(); fresh(); showCommand(v.fit);      // the version only while the list is fresh, the command only while its first pause is ahead
+  const v = view();
+  if (shape(v) !== drawn) return draw(v);                           // a pause began, may have begun or is over, a new one came within reach: all again
+  for (const tr of $('rows').children) if (tr.dataset.may !== '1') tr.children[2].textContent = span(byL(Number(tr.dataset.from) + CLEAR));
+  for (const b of $('strip').querySelectorAll('[data-rw]')) { place(b); b.setAttribute('aria-label', 'Pause of ' + describe(b.pause)); }
+  const u = $('strip').querySelector('u'); if (u) u.style.left = pos(byE(shown.knownUntil)) + '%';
+  card(v); tip(); who(); fresh(); showCommand(v.fit);             // the version only while the list is fresh, the command only while its first pause is ahead
 }
 
 // ---- asking the chain
@@ -230,7 +236,7 @@ async function load() {                                               // Show pa
     if (r.inSet && !dated(r)) throw new Error('The times of the blocks from the RPC cannot be dates. MONwin gives no pauses from them.');
     book = names ?? book;
     if (!r.inSet) { clear(); unhash(); return say(absent(q, r.epoch)); }
-    shown = r; at = now(); atSteady = steady(); lateHeld = -Infinity; say(''); $('out').hidden = false; draw(); tip();
+    shown = r; at = now(); atSteady = steady(); lateHeld = earlyHeld = -Infinity; agoHeld = 0; say(''); $('out').hidden = false; draw(); tip();
     timer = setInterval(tick, 1000); history.replaceState(null, '', `#net=${q.net}&id=${q.id}&min=${$('min').value}`);   // after the #, so the web server does not see it
   } catch (err) {
     if (mine !== run) return;

@@ -372,7 +372,7 @@ test('r5 2.6 the first round of a pause is now: it is in the table until 4 round
     assert.ok(tr, 'the pause is not in the table'); assert.ok(pairs(p.$('code').textContent).length > 0, p.$('code').textContent);
     assert.ok(!pairs(p.$('code').textContent).includes(OVER), p.$('code').textContent);
     const said = cli(p.rpc, ['109']);                                // the command line lists it, and leaves it out of PAUSES
-    assert.match(said.out, /  131567533-131568639\n/, said.out); assert.ok(!pairs(said.out).includes(OVER), said.out);
+    assert.match(said.out, /  131567533-131568639(  may have begun)?\n/, said.out); assert.ok(!pairs(said.out).includes(OVER), said.out);
     assert.match(said.out, /whose first round is still ahead/, said.out);
   } finally { p.rpc.stop(); }
 });
@@ -793,11 +793,12 @@ test('r7 2.4 one server holds its answer for the newest block 3 s: at most, the 
     assert.match(p.$('when').textContent, /The start is known only to 3 s: the countdown runs to the latest moment, and the length leaves those seconds out\./, p.$('when').textContent);
     const tr = p.$('rows').children[0], from = Number(tr.dataset.from), to = Number(tr.children[4].textContent.split('-')[1]);
     assert.equal(p.$('clock').textContent, tr.children[2].textContent, 'the card and the table count to the same moment');
-    const shown = secs(p.$('what').textContent.match(/of (.*) starts/)[1]), full = secs(tr.children[3].textContent);
-    assert.ok(full - shown >= 2 && full - shown <= 4, `${full} s, ${shown} s`);
+    const shown = secs(p.$('what').textContent.match(/of (.*) starts/)[1]), full = secs(tr.children[3].textContent), u = secs(p.$('when').textContent.match(/known only to (.*?):/)[1]);
+    assert.ok([0, -1].includes(shown - (full - u)), `${shown} s on the card, ${full} s in the table, ${u} s in doubt`);       // both rounded, the doubt a little over u
     assert.ok(pairs(p.$('code').textContent).includes(`${from}-${to}`) || to - from < 657, p.$('code').textContent);
     p.pass(secs(tr.children[2].textContent) - 1.5); p.tick();           // past the start by the early bound, not by the late one
     assert.match(p.$('what').textContent, /^The pause of \d+ min \d\d s may have begun\. By the forecast it begins in$/, p.$('what').textContent);
+    assert.match(p.$('clock').textContent, /^[12] s$/, 'the countdown by the late bound, 1.5 s away');
     assert.match(p.$('when').textContent, /Restart by hand only when this reaches 0\. The command for the node no longer holds this pause\./, p.$('when').textContent);
     assert.equal(p.$('rows').children[0].children[2].textContent, 'may have begun'); assert.ok(!pairs(p.$('code').textContent).includes(`${from}-${to}`), p.$('code').textContent);
     p.tick(); assert.equal(p.$('rows').children[0].children[2].textContent, 'may have begun', 'the next second');
@@ -886,4 +887,61 @@ test('r7 2.2 the lead: the fastest server tells a round past the start of a paus
     Math.random = () => 0.999999; await p.ask(109); Math.random = random;
     assert.equal(p.$('out').hidden, false, p.$('state').textContent); assert.ok(!pairs(p.$('code').textContent).includes('131567533-131568639'), p.$('code').textContent);
   } finally { Math.random = random; p.rpc.stop(); }
+});
+
+// ---- 2.6 of the seventh review (Codex, 21 December): every second the page compares what the strip and the table hold with the same view
+// and draws everything again when it changed; the labels of the bars are counted again; nothing that the page counted goes back
+test('r7 2.6 PLAIN, 109: 131567533-131568639 is on at +470 s and ends at +782.7 s; at +870 s its bar and its tip are gone, and the caption is that of a new drawing', async () => {
+  const p = await page(PLAIN);
+  try {
+    await p.ask(109);
+    const bar = () => p.$('strip').querySelectorAll('[data-rw]').find((b) => b.pause?.from === 131567533);
+    p.pass(470); p.tick();
+    // the end by the early bound, as on the card (5 min 13 s by the newest block alone; the first answer of the reading is a little older)
+    const ends = () => `on now by the forecast, ends in ${p.$('clock').textContent}`;
+    assert.ok(bar(), 'no bar while it is on'); assert.match(p.$('what').textContent, /pause is on/); assert.ok(bar().getAttribute('aria-label').endsWith(ends()), bar().getAttribute('aria-label'));
+    p.$('strip').dispatch('pointerover', { target: bar() }); assert.equal(p.$('tip').hidden, false, 'no tip');
+    const before = p.$('clock').textContent; p.pass(100); p.tick();
+    assert.notEqual(p.$('clock').textContent, before); assert.ok(bar().getAttribute('aria-label').endsWith(ends()), `the label of the bar a second on: ${bar().getAttribute('aria-label')}`);
+    // a bar without its tip, 131576549-131577465: only the second counts its label again, as the table counts its row
+    const other = p.$('strip').querySelectorAll('[data-rw]').find((b) => b.pause?.from === 131576549), row = p.$('rows').querySelectorAll('tr').find((tr) => tr.dataset.from === '131576549');
+    assert.ok(other && row, 'no bar or row of 131576549-131577465'); assert.ok(other.getAttribute('aria-label').includes(`starts in ${row.children[2].textContent}, `), `${other.getAttribute('aria-label')}; the table: ${row.children[2].textContent}`);
+    assert.ok(other.getAttribute('aria-label').startsWith(`Pause of ${row.children[3].textContent}, `), `${other.getAttribute('aria-label')}; the length in the table: ${row.children[3].textContent}`);
+    p.pass(300); p.tick();
+    assert.ok(!bar(), `its bar stays: ${bar()?.getAttribute('aria-label')}`); assert.equal(p.$('tip').hidden, true, `its tip stays: ${p.$('tip').textContent}`);
+    const caption = p.$('caption').textContent; p.$('longest').dispatch('click'); p.$('longest').dispatch('click');
+    assert.equal(p.$('caption').textContent, caption, 'the caption before a new drawing');
+  } finally { p.rpc.stop(); }
+});
+// the schedule of PLAIN is known until about +4.16 h: from about +4188 s the end of the strip is hatched; from +4286 s to +6977 s nothing
+// else on the page changes
+test('r7 2.6 PLAIN, 109: the hatched part moves on every second, as a new drawing would place it', async () => {
+  const p = await page(PLAIN);
+  try {
+    await p.ask(109); const hatch = () => p.$('strip').querySelector('u')?.style.left;
+    p.pass(4400); p.tick(); const at = hatch(); assert.ok(at, 'no hatching');
+    p.pass(30); p.tick(); const ticked = hatch(); assert.notEqual(ticked, at, 'the hatching stays where it was');
+    p.$('longest').dispatch('click'); p.$('longest').dispatch('click');          // a moment later: the early bound has moved on a little
+    assert.ok(Math.abs(parseFloat(hatch()) - parseFloat(ticked)) < 0.001, `a new drawing puts it at ${hatch()}, not ${ticked}`);
+  } finally { p.rpc.stop(); }
+});
+// 131604765-131605913 of 109 comes within the 3 h of the strip at +821.7 s, and nothing else on the page changes for 12 s around it
+test('r7 2.6 PLAIN, 109: a pause that comes within three hours while nothing else changes gets its bar at the next second', async () => {
+  const p = await page(PLAIN);
+  try {
+    await p.ask(109); const bar = () => p.$('strip').querySelectorAll('[data-rw]').some((b) => b.pause?.from === 131604765);
+    p.pass(821.7 - 5); p.tick(); assert.ok(!bar(), 'a bar 5 s early');
+    p.pass(10); p.tick(); assert.ok(bar(), 'no bar 5 s after it came within reach');
+  } finally { p.rpc.stop(); }
+});
+test('r7 2.6 the clock of the computer set past the end of the first pause of the command, then back, the other clock still: the pause does not come back', async () => {
+  const p = await page(PLAIN);
+  try {
+    await p.ask(109); const first = pairs(p.$('code').textContent)[0];
+    p.jump(900); p.tick(); assert.ok(!pairs(p.$('code').textContent).includes(first), p.$('code').textContent);
+    p.jump(-900); p.tick();
+    assert.ok(!pairs(p.$('code').textContent).includes(first), `back in the command: ${p.$('code').textContent}`);
+    assert.ok(!p.$('rows').querySelectorAll('tr').some((tr) => tr.children[4].textContent === first), 'back in the table');
+    assert.match(p.$('fresh').textContent, /, 15 min 0\d s ago\./, `the age went back: ${p.$('fresh').textContent}`);
+  } finally { p.rpc.stop(); }
 });
