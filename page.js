@@ -7,8 +7,8 @@ const STUCK = 180;                                                    // seconds
 const doc = document, $ = (id) => doc.getElementById('rw-' + id), two = (n) => String(n).padStart(2, '0'), make = (tag, set = {}) => Object.assign(doc.createElement(tag), set);
 const NOTHING = $('code').textContent;
 
-// ---- what the page knows: asked is the question, shown the answer. The chain is read only when somebody asks: Show pauses, or an
-// address with an ID after the #. Nothing reads it again in the background.
+// ---- what the page knows: asked is the question, shown the answer. The chain is read only when somebody presses Show pauses: an
+// address with an ID after the # only fills the form in. Nothing reads it again in the background.
 let asked = null, shown = null, at = 0, run = 0, timer = 0, longest = false;      // run counts the readings: only the last one counts
 let atSteady = 0;                                                     // at on the clock that does not jump, see ago()
 let tipped = null;                                                    // the pause whose bar has the pointer or the focus
@@ -140,6 +140,7 @@ function tip() {                                                      // counted
 
 function tick() {
   if (!shown) return;
+  if (!asks(shown)) return forget(true);                            // a field changed without an event: the answer goes, as at an edit
   for (const tr of $('rows').children) { const left = until(Number(tr.dataset.from) + CLEAR); if (left <= 0) return draw(); tr.children[2].textContent = span(left); }
   for (const b of $('strip').querySelectorAll('[data-rw]')) place(b);
   const v = view(); card(v); tip(); who(); fresh(); showCommand(v.fit);      // the version only while the list is fresh, the command only while its first pause is ahead
@@ -154,13 +155,37 @@ function clear() {
 /** "Copied" speaks of the text that was copied: a new command puts "Copy" back. */
 function uncopied() { clearTimeout(copied); $('copy').textContent = 'Copy'; }
 /**
- * The form no longer asks what the page shows or reads: another ID or network typed or chosen, not asked yet, or a field that the browser
- * does not accept (always: true). Nothing of that answer stays, and a reading on its way is not written. The field counts as it is typed:
- * "109 " is not 109, and the browser would not send it.
+ * Whether the form, as it is now, asks for the answer r ({ net, id }): the fields themselves, so that a value changed without an event
+ * counts too, as when a browser fills a page in again after Back. The field counts as it is typed: "109 " is not 109, and the browser
+ * would not send it.
+ */
+const asks = (r) => !!r && $('id').value === String(r.id) && $('net').value === r.net;
+/** The address keeps the network and the ID only while the page shows their answer: a change of the form or a refusal takes them out. */
+function unhash() { const min = location.hash.match(/min=\d+/); history.replaceState(null, '', min ? `#${min[0]}` : location.pathname + location.search); }
+/**
+ * The form no longer asks what the page shows or reads: another ID or network typed or chosen, not asked yet, a field changed without
+ * an event, or a field that the browser does not accept (always: true). Nothing of that answer stays, a reading on its way is not
+ * written, and the address loses the network and the ID.
  */
 function forget(always) {
-  if (!asked || (always !== true && $('id').value === String(asked.id) && $('net').value === asked.net)) return;
-  run++; clear(); asked = null; $('go').disabled = false; say('');
+  if (asked && always !== true && asks(asked)) return;
+  drop(); unhash();
+}
+/** The answer, or the reading on its way, goes: nothing of it stays, and a reading on its way is not written. The address stays. */
+function drop() { if (asked) { run++; clear(); asked = null; $('go').disabled = false; say(''); } }
+/**
+ * The address after the # fills the form in, when the page opens and when only that part of it changes in the same tab, as another
+ * bookmark, or Back between two such addresses, does: the length if the list has it. An address with a valid ID asks a question, and
+ * sets the ID and the network, mainnet if it names none of the list, as when the page first opens: the form never mixes two questions.
+ * Returns that question, { net, id }, or null. The chain is read only when Show pauses is pressed.
+ */
+function fromHash() {
+  const q = new URLSearchParams(location.hash.slice(1)), min = q.get('min') ?? '', id = q.get('id') ?? '';
+  const listed = (field, value) => [...$(field).options].some((o) => o.value === value);
+  if (listed('min', min) && $('min').value !== min) { $('min').value = min; longest = false; }
+  if (!ID.test(id)) return null;
+  const net = listed('net', q.get('net') ?? '') ? q.get('net') : 'mainnet';
+  $('net').value = net; $('id').value = id; return { net, id };
 }
 
 async function load() {                                               // Show pauses: a new reading takes the old answer away at once
@@ -174,16 +199,17 @@ async function load() {                                               // Show pa
   try {
     const r = await findPauses(q.net, q.id, (t) => { if (mine === run) say(t + '…'); }, { signal: ask.signal, until }), names = await file;
     if (mine !== run || q !== asked) return;                         // a newer load has begun
+    if (!asks(q)) return forget(true);                               // a field changed without an event while it read: not shown
     if (late() || ask.signal.aborted) throw new Error('late');
     if (r.inSet && !dated(r)) throw new Error('The times of the blocks from the RPC cannot be dates. MONwin gives no pauses from them.');
     book = names ?? book;
-    if (!r.inSet) { clear(); return say(absent(q, r.epoch)); }
+    if (!r.inSet) { clear(); unhash(); return say(absent(q, r.epoch)); }
     shown = r; at = now(); atSteady = steady(); say(''); $('out').hidden = false; draw(); tip();
     timer = setInterval(tick, 1000); history.replaceState(null, '', `#net=${q.net}&id=${q.id}&min=${$('min').value}`);   // after the #, so the web server does not see it
   } catch (err) {
     if (mine !== run) return;
     const slow = late() || ask.signal.aborted;                        // only its own three minutes call this reading off here
-    say(slow ? 'The public RPC took too long to answer. Try again in a few minutes.' : err.message, true);
+    say(slow ? 'The public RPC took too long to answer. Try again in a few minutes.' : err.message, true); unhash();
   } finally {
     // however the reading ends, what it still has on its way ends with it: the other server, the file of names. Its own controller only:
     // a newer reading has one of its own
@@ -196,7 +222,7 @@ const idOf = (e) => Number(e.target.closest?.('[data-rw]')?.dataset.rw.split('-'
 const ID = /^[1-9][0-9]{0,8}$/;                                       // a validator ID: a whole number from 1, small enough to be exact
 $('form').addEventListener('submit', (e) => {
   e.preventDefault(); const id = String($('id').value).trim();
-  if (!ID.test(id)) { clear(); asked = null; return say('A validator ID is a whole number, for example 109.', true); }
+  if (!ID.test(id)) { clear(); asked = null; unhash(); return say('A validator ID is a whole number, for example 109.', true); }
   asked = { net: $('net').value, id: Number(id) }; load();
 });
 for (const [what, type] of [['id', 'input'], ['net', 'change']]) $(what).addEventListener(type, forget);
@@ -205,16 +231,22 @@ $('min').addEventListener('change', () => { longest = false; history.replaceStat
 $('longest').addEventListener('click', () => { longest = !longest; draw(); });
 for (const [type, show] of [['pointerover', true], ['focusin', true], ['pointerout', false], ['focusout', false]]) $('strip').addEventListener(type, (e) => { tipped = show ? idOf(e) : null; tip(); });
 doc.addEventListener('visibilitychange', tick);                       // back in the tab: the countdown and the command at once
+// shown again, after Back or from the memory of the browser: the browser may have filled the fields in without an event
+globalThis.addEventListener?.('pageshow', () => { if (asked && !asks(asked)) forget(true); });
+// another address after the # in the same tab: the form follows it, and an answer that it does not name goes, as after a change of the
+// form, but the address stays: it is the question now. replaceState sends no hashchange, so what the page writes there comes not back
+globalThis.addEventListener?.('hashchange', () => {
+  const q = fromHash();
+  if (asked && !(q && q.net === asked.net && q.id === String(asked.id))) drop(); else draw();
+});
 $('copy').addEventListener('click', async () => {
+  if (!shown || !asks(shown)) return forget(true);                  // only the answer that the form, as it is now, asks for
   const before = $('code').textContent; showCommand(); const text = $('code').textContent;     // counted again: a pause may have begun since the last second
-  if ($('copy').hidden || asked?.net !== shown?.net || asked?.id !== shown?.id) return;     // only the answer that the form still asks for
+  if ($('copy').hidden) return;
   if (text !== before) { $('copy').textContent = 'The command changed. Copy it again'; clearTimeout(copied); copied = setTimeout(() => ($('copy').textContent = 'Copy'), 4000); return; }
   try { await navigator.clipboard.writeText(text); $('copy').textContent = $('code').textContent === text ? 'Copied' : 'The command changed meanwhile. Copy it again'; }
   catch { $('copy').textContent = 'The browser does not let the page copy: select the text and copy it by hand'; }
   clearTimeout(copied); copied = setTimeout(() => ($('copy').textContent = 'Copy'), 4000);
 });
 if (CODE_URL) { const a = $('source').querySelector('a'); a.href = CODE_URL; a.textContent = CODE_URL.replace('https://', ''); $('source').hidden = false; }
-const q = new URLSearchParams(location.hash.slice(1));
-if (q.get('net') in { mainnet: 1, testnet: 1 }) $('net').value = q.get('net');
-if ([...$('min').options].some((o) => o.value === q.get('min'))) $('min').value = q.get('min');
-if (ID.test(q.get('id') || '')) { $('id').value = q.get('id'); $('form').requestSubmit(); }
+fromHash();                                                           // the form only: the page reads when Show pauses is pressed

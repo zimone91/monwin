@@ -664,3 +664,119 @@ test('r6 the same stamp of the list of names in two networks: the age that one r
     await p.ask(109, 'testnet'); assert.match(p.$('facts').textContent, /Runs 0\.17\.1/, 'testnet: its list of the same stamp is 1750 s old by its own reading');
   } finally { globalThis.fetch = real; p.rpc.stop(); }
 });
+
+// ---- the seventh review (Codex, 21 December), 2.1: the form and the address. A browser may fill the fields in again after Back without
+// an event, and the address held a question of its own: the page goes by the fields as they are, and the address only fills them in
+async function pageAt(scenario, hash) {                               // page() for an address with something after the #
+  const rpc = await fakeRpc(scenario); rpc.use(NETWORKS); rpc.use(NETWORKS, 'testnet');
+  const b = browser((await rpc.time()) + 1); current = b; location.hash = hash; await import(`../page.js?page=${++n}`); await settle();
+  return { ...b, rpc };
+}
+const posts = async (rpc) => (await rpc.hits(0)) + (await rpc.hits(1));
+
+test('r7 2.1 an address with an ID after the # fills the form in and reads nothing: the chain is read only when Show pauses is pressed', async () => {
+  const p = await pageAt(PLAIN, '#net=testnet&id=109&min=300');
+  try {
+    await settle(); assert.equal(await posts(p.rpc), 0, 'requests before Show pauses');
+    assert.deepEqual([p.$('id').value, p.$('net').value, p.$('min').value, p.$('out').hidden], ['109', 'testnet', '300', true]);
+    await p.ask(109, 'testnet'); assert.equal(p.$('out').hidden, false, 'Show pauses reads');
+  } finally { p.rpc.stop(); }
+});
+
+test('r7 2.1 a field changed without an event while a reading is on its way, as a browser fills a page in: that answer is not shown', async () => {
+  for (const [field, value] of [['net', 'testnet'], ['id', '109 ']]) {
+    const p = await page(PLAIN);
+    try {
+      p.$('id').value = '109'; p.$('net').value = 'mainnet'; p.$('form').requestSubmit();
+      p.$(field).value = value;                                       // no event
+      for (let i = 0; i < 600 && p.$('go').disabled; i++) await settle();
+      assert.equal(p.$('out').hidden, true, `${field}=${JSON.stringify(value)}: the answer of mainnet 109 is shown`); assert.equal(p.$('copy').hidden, true);
+      assert.equal(p.$('state').textContent, '', `${field}=${JSON.stringify(value)}: the state line`); assert.equal(p.$('go').disabled, false, 'Show pauses');
+    } finally { p.rpc.stop(); }
+  }
+});
+
+test('r7 2.1 after an answer a field changes without an event: the next second, the page shown again and Copy each take the answer away, and nothing is copied', async () => {
+  let clip = null; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { clip = t; } }, configurable: true });
+  try {
+    for (const [field, value, how] of [['id', '109 ', 'tick'], ['net', 'testnet', 'show'], ['net', 'testnet', 'copy'], ['id', '97', 'copy']]) {
+      const p = await page(PLAIN), what = `${field}=${JSON.stringify(value)}, ${how}`;
+      try {
+        await p.ask(109); assert.equal(p.$('out').hidden, false, `${what}: no answer to begin with`);
+        p.$(field).value = value;                                     // no event
+        if (how === 'tick') p.tick(); else if (how === 'show') p.show(); else { p.$('copy').dispatch('click'); await settle(); }
+        assert.equal(p.$('out').hidden, true, `${what}: the answer stays`); assert.equal(clip, null, `${what}: copied ${clip}`);
+      } finally { p.rpc.stop(); }
+    }
+  } finally { delete navigator.clipboard; }
+});
+
+test('r7 2.1 a change of the form, and a refusal, take the network and the ID out of the address; the length stays', async () => {
+  const p = await page(PLAIN);
+  try {
+    await p.ask(109); assert.equal(location.hash, '#net=mainnet&id=109&min=240');
+    p.$('id').value = '10'; p.$('id').dispatch('input'); assert.equal(location.hash, '#min=240', 'after an edit');
+    await p.ask(109); await p.ask(999); assert.match(p.$('state').textContent, /not in the active set/); assert.equal(location.hash, '#min=240', 'after a validator not in the set');
+    await p.ask(109); await p.ask('1e3'); assert.match(p.$('state').textContent, /whole number/); assert.equal(location.hash, '#min=240', 'after an ID that is no number');
+  } finally { p.rpc.stop(); }
+  for (const [field, value, type] of [['id', '10', 'input'], ['net', 'mainnet', 'change']]) {     // opened with an address, nothing asked yet
+    const r = await pageAt(PLAIN, '#net=testnet&id=109&min=300');
+    try { r.$(field).value = value; r.$(field).dispatch(type); assert.equal(location.hash, '#min=300', `an edit of ${field} before anything was asked`); }
+    finally { r.rpc.stop(); }
+  }
+  const q = await pageAt({ ...PLAIN, servers: [{ dead: true }, { by: 'other', dead: true }] }, '#net=mainnet&id=109&min=240');
+  try {
+    await q.ask(109); assert.match(q.$('state').textContent, /does not answer|took too long/, q.$('state').textContent);
+    assert.equal(location.hash, '#min=240', 'after a refusal');
+  } finally { q.rpc.stop(); }
+});
+
+// the lead (22 December): another address after the # in the same tab, as another bookmark, or Back between two such addresses, does
+const quiet = async (rpc) => { for (let i = 0, was = -1, now; i < 600; i++) { now = await posts(rpc); if (now === was) return; was = now; await new Promise((r) => setTimeout(r, 200)); } };
+test('r7 2.1 another address after the # in the same tab: the form follows it, an answer that it does not name goes, nothing is read, and the address stays', async () => {
+  for (const [hash, fields, stays] of [
+    ['#net=testnet&id=132&min=240', ['132', 'testnet', '240'], false],   // another question
+    ['#id=109&net=mainnet&min=240', ['109', 'mainnet', '240'], true],    // the same question in another order: the answer stays
+    ['#net=mainnet&id=109&min=300', ['109', 'mainnet', '300'], true],    // the same question, another length: the answer stays, drawn again
+    ['#net=mainnet&id=97&min=240', ['97', 'mainnet', '240'], false],     // another ID in the same network
+    ['#net=testnet&id=109&min=240', ['109', 'testnet', '240'], false],   // the same ID in another network
+    ['#net=testnet&id=1e3&min=240', ['109', 'mainnet', '240'], false],   // an ID that is no number: no field changes, and the answer goes
+    ['#net=mainnet&id=1e3&min=240', ['109', 'mainnet', '240'], false],   // the same, in the network of the answer
+    ['#id=109&min=240', ['109', 'mainnet', '240'], true],                // no network: mainnet, as when the page first opens, so the same question
+    ['#net=other&id=109&min=240', ['109', 'mainnet', '240'], true],      // a network not in the list: the same
+    ['#net=toString&id=109&min=240', ['109', 'mainnet', '240'], true],   // a name that every object has is no network either
+    ['', ['109', 'mainnet', '240'], false],                              // nothing after the #
+  ]) {
+    const p = await page(PLAIN), what = JSON.stringify(hash);
+    try {
+      await p.ask(109); assert.equal(p.$('out').hidden, false, `${what}: no answer to begin with`); const before = await posts(p.rpc);
+      p.hash(hash); await settle();
+      assert.deepEqual([p.$('id').value, p.$('net').value, p.$('min').value], fields, `${what}: the form`);
+      assert.equal(p.$('out').hidden, !stays, `${what}: the answer`); assert.equal(p.$('copy').hidden, !stays, `${what}: Copy`);
+      if (stays) assert.match(p.$('caption').textContent, new RegExp(`${fields[2] / 60} minutes or longer`), `${what}: ${p.$('caption').textContent}`);
+      assert.equal(location.hash, hash, `${what}: the address`); assert.equal(await posts(p.rpc), before, `${what}: requests`);
+    } finally { p.rpc.stop(); }
+  }
+});
+test('r7 2.1 another address after the # in the same tab, no answer shown: an address without a network of the list sets mainnet, and Longest goes with a new length', async () => {
+  const p = await page(PLAIN);
+  try {
+    p.$('net').value = 'testnet'; p.$('id').value = '132';             // a form for testnet, not asked yet
+    for (const [hash, net] of [['#id=109', 'mainnet'], ['#net=testnet&id=132', 'testnet'], ['#net=toString&id=109', 'mainnet']]) {
+      p.hash(hash); assert.deepEqual([p.$('id').value, p.$('net').value], [hash.match(/id=(\d+)/)[1], net], hash);
+    }
+    assert.equal(await posts(p.rpc), 0, 'requests');
+    await p.ask(109); p.$('longest').dispatch('click'); assert.equal(p.$('longest').getAttribute('aria-pressed'), 'true');
+    p.hash('#net=mainnet&id=109&min=300');
+    assert.equal(p.$('longest').getAttribute('aria-pressed'), 'false', 'Longest after a new length'); assert.match(p.$('caption').textContent, /5 minutes or longer/, p.$('caption').textContent);
+  } finally { p.rpc.stop(); }
+});
+test('r7 2.1 another address after the # in the same tab while a reading is on its way: that answer is not shown, the form follows the address, and the address stays', async () => {
+  const p = await page(PLAIN);
+  try {
+    p.$('id').value = '109'; p.$('net').value = 'mainnet'; p.$('form').requestSubmit(); await settle();
+    p.hash('#net=testnet&id=132&min=240'); await quiet(p.rpc); await settle();
+    assert.equal(p.$('out').hidden, true, 'the answer of mainnet 109 is shown'); assert.equal(p.$('copy').hidden, true);
+    assert.deepEqual([p.$('id').value, p.$('net').value], ['132', 'testnet']); assert.equal(location.hash, '#net=testnet&id=132&min=240');
+  } finally { p.rpc.stop(); }
+});

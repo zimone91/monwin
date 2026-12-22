@@ -51,7 +51,9 @@ export function browser(start = REAL_NOW() / 1000) {
     getElementById: (id) => byId.get(id) ?? null, createElement: (tag) => new Element(tag), querySelector: () => null,
     addEventListener: (type, f) => { (listeners[type] ??= []).push(f); }, dispatchEvent: (e) => { for (const f of listeners[e.type] ?? []) f(e); },
   };
-  globalThis.history = { replaceState() {} }; globalThis.location = { hash: '' };
+  // the address after the # follows replaceState, as in a browser; the window hears pageshow and hashchange
+  globalThis.location = { hash: '', pathname: '/', search: '' }; globalThis.history = { replaceState: (s, t, url) => { location.hash = String(url).startsWith('#') ? String(url) : ''; } };
+  const shows = [], hashes = []; globalThis.addEventListener = (type, f) => { if (type === 'pageshow') shows.push(f); if (type === 'hashchange') hashes.push(f); };
   globalThis.setInterval = (f) => { ticks.push(f); return ticks.length; }; globalThis.clearInterval = () => {};
   const zero = performance.now(); let skew = 0; Date.now = () => Math.floor((start + skew) * 1000 + performance.now() - zero);   // this page's own clock
   const $ = (id) => byId.get('rw-' + id);
@@ -62,6 +64,8 @@ export function browser(start = REAL_NOW() / 1000) {
     // if the test had waited so long. Timers do not fire sooner for it.
     pass: (seconds) => { const was = performance.now.bind(performance); Object.defineProperty(performance, 'now', { value: () => was() + seconds * 1000, configurable: true, writable: true }); },
     tick: () => ticks.at(-1)?.(),
+    show: () => { for (const f of shows) f({ type: 'pageshow', persisted: true }); },     // the page shown again, after Back
+    hash: (h) => { location.hash = h; for (const f of hashes) f({ type: 'hashchange' }); },   // another address after the # in the same tab
     async ask(id, net = 'mainnet') {                                 // types the ID, presses the button and waits for the answer
       $('id').value = String(id); $('net').value = net; $('form').requestSubmit();
       for (let i = 0; i < 600 && ($('go').disabled || $('state').textContent.endsWith('…')); i++) await new Promise((r) => setTimeout(r, 50));
