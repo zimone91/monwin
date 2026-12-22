@@ -780,3 +780,50 @@ test('r7 2.1 another address after the # in the same tab while a reading is on i
     assert.deepEqual([p.$('id').value, p.$('net').value], ['132', 'testnet']); assert.equal(location.hash, '#net=testnet&id=132&min=240');
   } finally { p.rpc.stop(); }
 });
+
+// ---- 2.2 and 2.4 of the seventh review (Codex, 21 December): the card in its five states. The countdown to a start runs to the late bound;
+// the list and the command go by the early one; the two are U apart (plan7)
+const secs = (t) => { const [, h, m, s] = t.match(/^(?:(\d+) h )?(?:(\d+) min)?\s?(?:(\d+) s)?$/) ?? []; return (Number(h ?? 0) * 3600) + (Number(m ?? 0) * 60) + Number(s ?? 0); };
+test('r7 2.4 one server holds its answer for the newest block 3 s: at most, the start known only to 3 s, the length 3 s shorter; then may have begun, out of the command; then on, to the early end', async () => {
+  const p = await page({ ...PLAIN, servers: [{ by: 'Foundation', hold_latest: 3 }, { by: 'other' }] });
+  try {
+    await p.ask(109);
+    assert.match(p.$('what').textContent, /^The next pause of \d+ min \d+ s starts in at most$/, p.$('what').textContent);
+    assert.match(p.$('when').textContent, /The start is known only to 3 s: the countdown runs to the latest moment, and the length leaves those seconds out\./, p.$('when').textContent);
+    const tr = p.$('rows').children[0], from = Number(tr.dataset.from), to = Number(tr.children[4].textContent.split('-')[1]);
+    assert.equal(p.$('clock').textContent, tr.children[2].textContent, 'the card and the table count to the same moment');
+    const shown = secs(p.$('what').textContent.match(/of (.*) starts/)[1]), full = secs(tr.children[3].textContent);
+    assert.ok(full - shown >= 2 && full - shown <= 4, `${full} s, ${shown} s`);
+    assert.ok(pairs(p.$('code').textContent).includes(`${from}-${to}`) || to - from < 657, p.$('code').textContent);
+    p.pass(secs(tr.children[2].textContent) - 1.5); p.tick();           // past the start by the early bound, not by the late one
+    assert.match(p.$('what').textContent, /^The pause may have begun\. By the forecast it begins in$/, p.$('what').textContent);
+    assert.match(p.$('when').textContent, /Restart by hand only when this reaches 0\. The command for the node no longer holds this pause\./, p.$('when').textContent);
+    assert.equal(p.$('rows').children[0].children[2].textContent, 'may have begun'); assert.ok(!pairs(p.$('code').textContent).includes(`${from}-${to}`), p.$('code').textContent);
+    p.pass(3); p.tick();
+    assert.match(p.$('what').textContent, /^By the forecast a pause is on\. It ends in about$/, p.$('what').textContent);
+    const left = secs(p.$('clock').textContent), early = (to - from - 4) * 0.3 - 1.5 - 3;          // to the end by the early bound
+    assert.ok(Math.abs(left - early) <= 2, `${left} s, ${early} s`);
+  } finally { p.rpc.stop(); }
+});
+test('r7 2.2 the faster server 609 s ahead of the newest block both gave: this reading cannot time the next pause by hand, and the command holds no pause that is over', async () => {
+  // two servers only: the page puts its servers in a random order, and with a third one the two at block 131406000 could make the pair
+  const p = await page({ ...PLAIN, tip: 131406000, offsets: [[0, 160990], [131405971, 162990]], servers: [{ by: 'Foundation', lag: 30 }, { by: 'other', latest_shift: -609 }] });
+  try {
+    await p.ask(109);
+    assert.equal(p.$('what').textContent, 'This reading cannot time the next pause by hand', p.$('what').textContent); assert.equal(p.$('clock').textContent, '');
+    assert.match(p.$('when').textContent, /^Its start is known only to 10 min \d\d s, more than the \d+ min \d\d s of the pause\. Press Show pauses again, or let wait-for-pause\.sh wait for it on the node\.$/, p.$('when').textContent);
+    assert.ok(!pairs(p.$('code').textContent).includes('131567533-131568639'), p.$('code').textContent);
+  } finally { p.rpc.stop(); }
+});
+test('r7 2.2 the clock of the computer set 30 s forward after a reading, or 30 s back and 30 s go by: the start is then known only to 30 s, and the countdown has not gone on', async () => {
+  for (const step of [30, -30]) {
+    const p = await page(PLAIN);
+    try {
+      await p.ask(109); assert.match(p.$('what').textContent, /starts in about$/, p.$('what').textContent);
+      const before = secs(p.$('clock').textContent);
+      p.jump(step); if (step < 0) p.pass(-step); p.tick();              // back: the late bound waits until the clock is where it was
+      assert.match(p.$('what').textContent, /starts in at most$/, `${step}: ${p.$('what').textContent}`); assert.match(p.$('when').textContent, /known only to (29|30|31) s/, `${step}: ${p.$('when').textContent}`);
+      assert.ok(secs(p.$('clock').textContent) >= before - 1, `${step}: ${p.$('clock').textContent}, ${before} s before`);
+    } finally { p.rpc.stop(); }
+  }
+});

@@ -478,7 +478,8 @@ const HM = (t) => new Date(t * 1000).toISOString().slice(11, 16);
 test('r6 2.5 one server keeps its answer for the newest block 12 s: the command line holds no pause that began meanwhile', () =>
   scene({ ...PLAIN, tip: 131406515, servers: [{ by: MF, hold_latest: 12 }, { by: GS }] }, async (rpc) => {
     const cli = await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by, fixed: true });
-    assert.match(cli.out ?? '', /PAUSES="/, JSON.stringify(cli)); assert.doesNotMatch(cli.out, /131567533-131568639/, cli.out);
+    assert.match(cli.out ?? '', /PAUSES="/, JSON.stringify(cli)); assert.doesNotMatch(cli.out.match(/PAUSES="[^"]*"/)[0], /131567533-131568639/, cli.out);
+    assert.match(cli.out, /  131567533-131568639  may have begun\n/, cli.out);         // in the list as one that may have begun, as in the table of the page
   }));
 test('r6 2.5 the last 30 blocks each 4 s later than the one before: the command line counts the times of the day from the newest block', () => {
   const late = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [131406471 + i, 4 * (i + 1)]));
@@ -794,3 +795,68 @@ test('r5 2.10 an answer whose Content-Length is over 4 MB: its body is not read,
       assert.ok(!r.error, `${who}: ${r.error}`); assert.equal(r.tip, await rpc.round(131405990), `${who}: the newest round`);
     }));
 }
+
+// ---- 2.2 and 2.4 of the seventh review (Codex, 21 December): every newest round told in a reading counts, each in its own direction. The
+// early bound, from the highest of them, takes pauses out of the list and the command; the late bound, from the newest block that both
+// servers gave by its number, runs the countdown. The command line here, the page in page.test.mjs
+{
+  const AFTER = { ...PLAIN, tip: 131406000, offsets: [[0, 160990], [131405971, 162990]] }, OVER = '131567533-131568639';
+  const cli = async (rpc) => (await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by, fixed: true })).out ?? '';
+  const pausesOf = (out) => out.match(/PAUSES="([^"]*)"/)?.[1].split(' ').filter(Boolean) ?? [];
+  test('r7 2.2 a server 30 blocks behind that gives its block right, the other its newest block 609 s early where it is asked for "latest": no pause that is over in PAUSES, and a line says how far the round is unknown', () =>
+    scene({ ...AFTER, servers: [{ by: MF, lag: 30 }, { by: GS, latest_shift: -609 }, { by: MF }] }, async (rpc) => {
+      const out = await cli(rpc), pairs = pausesOf(out);
+      assert.ok(pairs.length > 0, out); assert.ok(!pairs.includes(OVER), `PAUSES holds ${OVER}, which ended before the newest block of the faster server`);
+      assert.equal(pairs[0], '131576549-131577465', out); assert.doesNotMatch(out, new RegExp(`  ${OVER}`), 'the list holds it');
+      const s = Number(out.match(/The newest round is known only to (\d+) s/)?.[1]); assert.ok(s >= 600 && s <= 620, out);
+    }));
+  test('r7 2.2 sync15: a server 16 blocks and 5 s behind, the other already at the start of a pause: PAUSES leaves it out, and the list says it may have begun', () =>
+    scene({ ...PLAIN, tip: 131448530, servers: [{ by: MF, lag: 16 }, { by: GS }] }, async (rpc) => {
+      const out = await cli(rpc);
+      assert.ok(!pausesOf(out).includes('131609516-131610596'), out); assert.match(out, /  131609516-131610596  may have begun\n/, out);
+      assert.match(out, /The newest round is known only to [45] s/, out);
+    }));
+  test('r7 2.2 sync15 with a faster server that gives no round for its newest block: the early bound takes the fewest rounds it can have, and PAUSES leaves the pause out', () =>
+    scene({ ...PLAIN, tip: 131448530, servers: [{ by: MF, lag: 16 }, { by: GS, bad_slots: { 131448530: null } }] }, async (rpc) => {
+      const out = await cli(rpc);
+      assert.ok(!pausesOf(out).includes('131609516-131610596'), out); assert.match(out, /  131609516-131610596  may have begun\n/, out);
+    }));
+  // the lead's mutants of commit 2 found that every case C had the server in the first place give way; here the second one does
+  test('r7 2.3 C, the second place: a server of a pair 30 blocks behind, in the second place, gives its place at block H: the newest block is read again with the new pair, ahead', async () => {
+    const scenario = { ...AFTER, servers: [{ by: MF, lag: 30 }, { by: GS, lag: 30, fail_block: { 131405940: 2 } }, { by: MF }, { by: 'other 2' }] };
+    for (const who of ['js', 'py']) await scene(scenario, async (rpc) => {
+      const r = who === 'js' ? await js(rpc, 109, { fixed: true }) : await python({ net: 'mainnet', id: 109, rpc: rpc.urls, by: rpc.by, fixed: true });
+      assert.ok(!r.error, `${who}: ${r.error}`); assert.equal(r.tip, await rpc.round(131406000), `${who}: the newest round`);
+    });
+    await scene(scenario, async (rpc) => { const out = await cli(rpc); assert.ok(!pausesOf(out).includes(OVER), out); assert.equal(pausesOf(out)[0], '131576549-131577465', out); });
+  });
+  // 2.3 A of the review above block H: both servers step back 10 blocks at the second question, still above block H. No refusal, but the
+  // early bound keeps the round told at the first question, and the line says so
+  test('r7 2.3 A above block H: both servers step back 10 blocks at the second question: the reading holds, and the newest round is known only to some seconds', () =>
+    scene({ ...PLAIN, tip: 131406001, offsets: [[0, 160990], [131405972, 162990]], servers: [{ by: MF, new_by_number: 1, retreat: [1, 10] }, { by: GS, new_by_number: 1, retreat: [1, 10] }] }, async (rpc) => {
+      const out = await cli(rpc);
+      assert.match(out, /PAUSES="/, out); assert.match(out, /the newest block both servers had is in round 131568981\./, out);
+      assert.match(out, /The newest round is known only to [34] s/, out);
+    }));
+}
+
+// bounds() on small examples (test_pauses.py has the same): early from the highest round counted on from its question by the larger clock,
+// an answer without a round as the fewest it can have; late from the later of the two servers of the pair to tell a round as high as the
+// newest block, counted on from that answer by the smaller clock
+test('r7 2.2 bounds() on small examples', async () => {
+  const { bounds } = await import('../chain.js');
+  const o = (s, b, slot, sent, came) => ({ s, b, slot, t: 0, sent: { at: sent, mono: sent * 1000 }, came: { at: came, mono: came * 1000 } });
+  const near = (x, y, what) => assert.ok(Math.abs(x - y) < 1e-6, `${what}: ${x}, not ${y}`);
+  let b = bounds([o('A', 10, 100, 0, 1), o('B', 10, 100, 0, 2)], ['A', 'B'], 100, 10, 0.5, { at: 3, mono: 3000 });
+  near(b.early, 106, 'early from the question, 3 s'); near(b.late, 102, 'late from the later answer, 1 s');
+  b = bounds([o('A', 10, 100, 0, 1), o('B', 12, null, 0, 1), o('B', 10, 100, 1, 2)], ['A', 'B'], 100, 10, 0.5, { at: 3, mono: 3000 });
+  near(b.early, 108, 'an answer without a round: 100 + 2 blocks, counted on 3 s'); near(b.late, 102, 'not in late');
+  b = bounds([o('A', 10, 100, 0, 1), o('B', 10, 100, 0, 1), o('C', 15, 200, 0, 1)], ['A', 'B'], 100, 10, 0.5, { at: 1, mono: 1000 });
+  near(b.early, 202, 'a server not in the pair counts for early'); near(b.late, 100, 'and not for late');
+  b = bounds([o('A', 10, 100, 0, 1), o('B', 10, 100, 0, 1)], ['A', 'B'], 100, 10, 0.5, { at: 11, mono: 3000 });
+  near(b.early, 122, 'early by the larger clock: 11 s'); near(b.late, 104, 'late by the smaller clock: 2 s');
+  b = bounds([o('A', 10, 99, 0, 1), o('A', 10, 100, 2, 3), o('B', 10, 100, 0, 1)], ['A', 'B'], 100, 10, 0.5, { at: 4, mono: 4000 });
+  near(b.late, 102, 'late: the first answer of A as high as the newest block, the later of the two servers');
+  b = bounds([o('A', 10, 100, 0, 1), o('A', 10, 100, 2, 3), o('B', 10, 100, 0, 2)], ['A', 'B'], 100, 10, 0.5, { at: 4, mono: 4000 });
+  near(b.late, 104, 'late: the first answer of each server, not its last');
+});

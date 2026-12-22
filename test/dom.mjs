@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 class Element {
   constructor(tag, id = '') {
     Object.assign(this, { tagName: tag.toUpperCase(), id, children: [], parent: null, own: '', className: '', hidden: false, disabled: false, value: '', type: '' });
-    Object.assign(this, { dataset: {}, style: {}, attributes: {}, listeners: {}, options: [], offsetWidth: 600, offsetLeft: 0 });
+    Object.assign(this, { dataset: new Proxy({}, { set: (o, k, v) => { o[k] = String(v); return true; } }), style: {}, attributes: {}, listeners: {}, options: [], offsetWidth: 600, offsetLeft: 0 });
   }
   get textContent() { return this.children.length ? this.children.map((c) => (typeof c === 'string' ? c : c.textContent)).join('') : this.own; }
   set textContent(v) { this.children = []; this.own = String(v); }

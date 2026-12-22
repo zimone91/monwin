@@ -193,7 +193,7 @@ class Chain:
         self.pool = [Server(u, (net.get("by") or net["rpc"])[i], net.get("rate", 15)) for i, u in enumerate(net["rpc"])]
         random.shuffle(self.pool)                                                    # none gets all the requests
         self.pair = [self.pool[0], None]; self.pair[1] = self.pick(self.pair[0])
-        self.told = []      # what the servers told of their newest blocks in this reading, as told in chain.js: dicts b, slot, t, s, sent, came
+        self.told = []      # what the servers told of their newest blocks in this reading, as told in chain.js: dicts b, slot (None: no round), t, s, sent, came
     def pick(self, other):
         """a server that is not in use and has not failed, of another provider than `other` if there is one"""
         free = [s for s in self.pool if not s.out and s not in self.pair]
@@ -240,8 +240,7 @@ class Chain:
             get = lambda i: self.one(i, [("eth_getBlockByNumber", ["latest", False])], lambda x: newest(x, i))
             with ThreadPoolExecutor(2) as ex: x, y = ex.map(get, (0, 1))
             seen_at, seen_mono = min(x[3][0], y[3][0]), min(x[3][1], y[3][1])      # the earlier question: an answer is no older than it
-            for z in (x, y):
-                if z[2] is not None: self.told.append({"b": z[0], "slot": z[2], "t": z[1], "s": z[5], "sent": z[3], "came": z[4]})
+            for z in (x, y): self.told.append({"b": z[0], "slot": z[2], "t": z[1], "s": z[5], "sent": z[3], "came": z[4]})
             if (y[0] - x[0]) * (y[1] - x[1]) < 0 or (x[0] == y[0] and x[1] != y[1]): raise self.differ("the times of their newest blocks")
             if x[0] == y[0] and None not in (x[2], y[2]) and x[2] != y[2]: raise self.differ("the rounds of their newest blocks")
             lo = 0 if x[0] <= y[0] else 1; low, high = (x, y)[lo], (x, y)[1 - lo]
@@ -327,7 +326,7 @@ class Chain:
                 put, at = puts[k + j]; row = rows[at]
                 if isinstance(x, Missing): row["why"] = row.get("why") or x.why; continue      # nothing to compare, and the side is short
                 f = put(x, bs[at]); w = f.pop("why"); row.update(f); row["why"] = row.get("why") or w
-                if told and put is header and type(f.get("slot")) is int and type(f.get("t")) is int:
+                if told and put is header and (type(f.get("slot")) is int or f.get("slot", 0) is None) and type(f.get("t")) is int:
                     self.told.append({"b": bs[at], "slot": f["slot"], "t": f["t"], "s": s, "sent": out.sent, "came": out.came})
         return s, rows, why
 
@@ -371,10 +370,11 @@ def check(blocks, fits):
         if slot < b or (i and slot <= blocks[i - 1][2]): raise Refused("The rounds of %s from the RPC cannot be right. MONwin gives no pauses from them." % where)
         if not fits(slot, author): raise Refused("The authors of %s do not fit the schedule from the validators that the RPC gives. MONwin gives no pauses from it. Try again in a few minutes." % where)
 
-def unfit(told):
+def unfit(every):
     """two things the servers told of their newest blocks in this reading that cannot both be right, as unfit() in chain.js: (earlier,
     later, at once), or None. A block has a round more for each block more than a lower one; at one block no round is lower than one told
     before it, by the clock that does not jump; two answers whose times overlap give one block one round"""
+    told = [o for o in every if o["slot"] is not None]               # an answer without a round says nothing of rounds
     for k, x in enumerate(told):
         for y in told[k + 1:]:
             once = not (x["came"][1] < y["sent"][1] or y["came"][1] < x["sent"][1])
@@ -382,6 +382,17 @@ def unfit(told):
             lo, hi = (x, y) if x["b"] <= y["b"] else (y, x)
             if (hi["slot"] - lo["slot"] < hi["b"] - lo["b"]) if lo["b"] < hi["b"] else (x["slot"] != y["slot"]) if once else (b["slot"] < a["slot"]): return a, b, once
     return None
+
+def bounds(told, pair, tip, latest, pace, now):
+    """the two bounds of the newest round at the moment now, (time.time(), time.monotonic()), as bounds() in chain.js: (early, late). early:
+    the highest round that any server told can have reached, each counted on from the moment its question went out by the larger of the
+    two clocks, an answer without a round as round tip of block latest and one round for each block above it; late: round tip counted on
+    from the moment when the later of the two servers of pair had first told a round as high, by the smaller of the two clocks"""
+    larger = lambda o: max(now[0] - o["sent"][0], now[1] - o["sent"][1])
+    early = max((o["slot"] if o["slot"] is not None else tip + (o["b"] - latest)) + larger(o) / pace for o in told)
+    heard = lambda s: min((o for o in told if o["s"] == s and o["slot"] is not None and o["slot"] >= tip), key=lambda o: o["came"][1])
+    last = max((heard(s) for s in pair), key=lambda o: o["came"][1])
+    return early, tip + min(now[0] - last["came"][0], now[1] - last["came"][1]) / pace
 
 def tip_of(chain, top, H, rnd, head_time):
     """the round and the time of block `latest` (top, from height()), read by its number from both servers, as tipOf() in chain.js:
@@ -465,6 +476,7 @@ def find_pauses(network, vid, say=lambda text: None):
         mine += [r for r in range(first, last_start) if now.leader(r) == vid or nxt.leader(r) == vid] + nxt.rounds_of(vid, last_start, end)
     sset = now if now.has(vid) else nxt; me = next(r for r in sset.rows if r[1] == vid)   # as it counts in this epoch, or in the next one
     return {"net": network, "id": vid, "epoch": epoch, "next_known": next_known, "in_set": True, "head": H, "round": rnd, "pace": pace, "head_time": head_time,
+            "latest": latest, "told": [dict(o, s=o["s"].url) for o in chain.told], "pair": [s.url for s in chain.pair],   # what bounds() needs
             "tip": tip, "tip_time": tip_time, "seen_at": seen_at, "seen_mono": seen_mono, "starts": starts, "servers": [s.host for s in chain.pair], "stake": me[2] / 1e18, "commission": me[3] / 1e18,
             "known_until": end, "share": me[2] / sset.total, "share_epoch": epoch if sset is now else epoch + 1, "turns": sum(1 for r in mine if r >= rnd),
             "pauses": [(a, b) for a, b in zip(mine, mine[1:]) if b > rnd]}
@@ -480,16 +492,18 @@ def main(args):
     rnd, tip, pace = r["round"], r["tip"], r["pace"]
     hm = lambda t: dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%H:%M")
     utc = lambda x: hm(r["tip_time"] + (x - tip) * pace)   # the time of the day of round x, from the newest block both servers had, as on the page
-    # the round when this is printed, as the page counts it when it shows it: by the larger of the two clocks, so that a clock set back
-    # does not make a pause that is over look ahead
-    now = tip + max(time.time() - r["seen_at"], time.monotonic() - r["seen_mono"]) / pace
-    ahead = [(a, b) for a, b in r["pauses"] if a + CLEAR > now and (b - a) * pace >= short]   # ahead of that round and long enough, as on the page
+    # the two bounds of the newest round when this is printed, as the page counts them: early by the larger of the two clocks since each
+    # question of the reading, late by the smaller since the answers that gave the newest block. A pause leaves the list once the early bound
+    # is past its end, and PAUSES once it is past its first round; one past its start by the early bound only may have begun
+    early, late = bounds(r["told"], r["pair"], tip, r["latest"], pace, (time.time(), time.monotonic()))
+    ahead = [(a, b) for a, b in r["pauses"] if a + CLEAR > late and b > early and (b - a) * pace >= short]   # not on by the forecast, not over, long enough: the rows of the page
     good = ahead[:ROWS]
-    takes = [p for p in ahead if p[1] - p[0] >= TAKES and p[0] > now][:ROWS]   # the ones that wait-for-pause.sh takes with NEED, as in the command of the page
+    takes = [p for p in ahead if p[1] - p[0] >= TAKES and p[0] > early][:ROWS]   # the ones that wait-for-pause.sh takes with NEED, as in the command of the page
     print("%s, epoch %d: block %d in round %d at %s UTC; the newest block both servers had is in round %d. The schedule is known until about %s UTC."
           % (net, r["epoch"], r["head"], rnd, hm(r["head_time"]), tip, utc(r["known_until"])))
     print("Validator %d: at most %d of its rounds from block %d until then. %s of %d s and longer ahead by the forecast%s:" % (vid, r["turns"], r["head"], "No pause" if not good else "%d pause%s" % (len(good), "s" * (len(good) > 1)), short, ", the first %d" % ROWS if len(ahead) > ROWS else ""))
-    for a, b in good: print("  %s UTC  %2d min %02d s  %d-%d" % (utc(a + CLEAR), (b - a) * pace // 60, (b - a) * pace % 60, a, b))   # when the countdown ends
+    for a, b in good: print("  %s UTC  %2d min %02d s  %d-%d%s" % (utc(a + CLEAR), (b - a) * pace // 60, (b - a) * pace % 60, a, b, "  may have begun" if a + CLEAR <= early else ""))   # when the countdown ends
+    if (early - late) * pace >= 1: print("The newest round is known only to %d s: PAUSES leaves out every pause that the fastest server may already have reached." % round((early - late) * pace))
     if any(p not in takes for p in good): print("PAUSES holds only pauses of %d rounds or more whose first round is still ahead: with NEED=%d wait-for-pause.sh takes no other. Among the pauses of %d s and longer, it holds the first %d such pauses in the order of time." % (TAKES, NEED, short, ROWS))
     print('PAUSES="%s"' % " ".join("%d-%d" % p for p in takes))
 

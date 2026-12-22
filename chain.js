@@ -166,7 +166,8 @@ export class Chain {
     for (let i = this.pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [this.pool[i], this.pool[j]] = [this.pool[j], this.pool[i]]; }  // none gets all the requests
     this.out = new Set(); this.misses = new Map();                     // servers that failed, and misses of a server, in this reading
     // what the servers told of their newest blocks in this reading, from its first height() on, also a server that then gave its place, and
-    // every header of the newest block read by its number, also from a request that came back short: { b, slot, t, s, sent, came }
+    // every header of the newest block read by its number, also from a request that came back short: { b, slot, t, s, sent, came }; slot is
+    // null for an answer without a round, which counts only for the early bound (see bounds)
     this.told = [];
     this.pair = [this.pool[0], null]; this.pair[1] = this.pick(this.pair[0]);
     this.limit = {};                                                   // { signal, until } of the reading that runs now, see findPauses
@@ -220,7 +221,7 @@ export class Chain {
         return { b, t, slot: h.slotNumber == null ? null : num(h.slotNumber, 'a round'), sent: got.sent, came: got.came, s: this.pair[i] };
       });
       const [x, y] = await Promise.all([get(0), get(1)]), seenAt = Math.min(x.sent.at, y.sent.at), seen = Math.min(x.sent.mono, y.sent.mono);
-      for (const z of [x, y]) if (z.slot !== null) this.told.push({ b: z.b, slot: z.slot, t: z.t, s: z.s, sent: z.sent, came: z.came });
+      for (const z of [x, y]) this.told.push({ b: z.b, slot: z.slot, t: z.t, s: z.s, sent: z.sent, came: z.came });
       const blocks = Math.abs(x.b - y.b), seconds = Math.abs(x.t - y.t);
       if (Math.sign(x.b - y.b) * Math.sign(x.t - y.t) < 0 || (x.b === y.b && x.t !== y.t)) throw this.differ('the times of their newest blocks');
       if (x.b === y.b && x.slot !== null && y.slot !== null && x.slot !== y.slot) throw this.differ('the rounds of their newest blocks');
@@ -316,7 +317,7 @@ export class Chain {
         const [put, at] = puts[k + j], row = rows[at];
         if (x instanceof Missing) { row.why ||= x.why; return; }       // nothing to compare, and the side is short
         const { why: w, ...f } = put(x, bs[at]); Object.assign(row, f); row.why ||= w;
-        if (told && put === header && typeof f.slot === 'number' && typeof f.t === 'number') this.told.push({ b: bs[at], slot: f.slot, t: f.t, s, sent: out.sent, came: out.came });
+        if (told && put === header && (typeof f.slot === 'number' || f.slot === null) && typeof f.t === 'number') this.told.push({ b: bs[at], slot: f.slot, t: f.t, s, sent: out.sent, came: out.came });
       });
     }
     return { s, rows, why };
@@ -373,13 +374,30 @@ function check(blocks, fits) {
  * Which came first goes by the clock that does not jump: an answer is before another when it came before the other was asked. Two
  * answers whose times overlap are told at once, and then one block has one round. [earlier, later, at once].
  */
-export function unfit(told) {
+export function unfit(all) {
+  const told = all.filter((o) => o.slot !== null);                   // an answer without a round says nothing of rounds
   for (const [k, x] of told.entries()) for (const y of told.slice(k + 1)) {
     const once = !(x.came.mono < y.sent.mono || y.came.mono < x.sent.mono), [a, b] = !once && y.came.mono < x.sent.mono ? [y, x] : [x, y];
     const [lo, hi] = x.b <= y.b ? [x, y] : [y, x];
     if (lo.b < hi.b ? hi.slot - lo.slot < hi.b - lo.b : once ? x.slot !== y.slot : b.slot < a.slot) return [a, b, once];
   }
   return null;
+}
+
+/**
+ * The two bounds of the newest round at the moment now ({ at, mono }: seconds on the clock of this computer, milliseconds on one that does
+ * not jump), from what the servers told in a reading (told, see Chain; s may be any mark of a server, its URL in an answer). early: the
+ * highest round that any server told can have reached, each round counted on from the moment its question went out, by the larger of the
+ * two clocks; an answer without a round counts as round tip of block latest and one round for each block above it, the fewest it can have.
+ * late: round tip, counted on from the moment when the later of the two servers of pair had first told a round as high, by the smaller of
+ * the two clocks. pace: seconds a round. The page holds late from going back (see late in page.js).
+ */
+export function bounds(told, pair, tip, latest, pace, now) {
+  const larger = (o) => Math.max(now.at - o.sent.at, (now.mono - o.sent.mono) / 1000), smaller = (o) => Math.min(now.at - o.came.at, (now.mono - o.came.mono) / 1000);
+  const early = Math.max(...told.map((o) => (o.slot ?? tip + (o.b - latest)) + larger(o) / pace));
+  const heard = (s) => told.filter((o) => o.s === s && o.slot !== null && o.slot >= tip).reduce((a, o) => (o.came.mono < a.came.mono ? o : a));
+  const last = pair.map(heard).reduce((a, o) => (o.came.mono > a.came.mono ? o : a));
+  return { early, late: tip + smaller(last) / pace };
 }
 
 /**
@@ -485,6 +503,8 @@ export async function findPauses(network, id, say = () => {}, limit = {}) {
   const set = now.has(id) ? now : next, self = set.list.find((v) => v.id === id);
   return {
     net: network, id, epoch, nextKnown, inSet: true, head: H, latest, round, pace, headTime, tip, tipTime, seenAt, seen, starts, servers: chain.pair.map((s) => s.host),
+    // what bounds() needs, the servers by their URL: everything told in this reading, and the pair that the reading ended with
+    told: chain.told.map((o) => ({ ...o, s: o.s.url })), pair: chain.pair.map((s) => s.url),
     stake: Number(self.stake) / 1e18, commission: Number(self.commission) / 1e18,                // in MON, and as a part of 1
     knownUntil: end, share: set.share(id), shareEpoch: set === now ? epoch : epoch + 1, pauses: pauses(mine, 1).filter((p) => p.to > round),
   };

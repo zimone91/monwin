@@ -1,5 +1,5 @@
 // The page itself. The calculation is in schedule.js, the reading of the chain in chain.js.
-import { findPauses, NEED, TAKES, CLEAR } from './chain.js';
+import { findPauses, bounds, NEED, TAKES, CLEAR } from './chain.js';
 const CODE_URL = 'https://github.com/zimone91/monwin';                // the repository on GitHub
 const AHEAD = 3 * 3600, ROWS = 12, OLD = 1800;                       // seconds on the strip, rows in the table, seconds that a version is worth showing
 const STUCK = 180;                                                    // seconds after which a reading that has not come back counts as lost
@@ -11,6 +11,7 @@ const NOTHING = $('code').textContent;
 // address with an ID after the # only fills the form in. Nothing reads it again in the background.
 let asked = null, shown = null, at = 0, run = 0, timer = 0, longest = false;      // run counts the readings: only the last one counts
 let atSteady = 0;                                                     // at on the clock that does not jump, see ago()
+let lateHeld = -Infinity;                                             // the highest late bound counted for the answer shown, see roundL()
 let tipped = null;                                                    // the pause whose bar has the pointer or the focus
 let book = null;                                                      // names and versions of all validators, written by validators.py
 const aged = new Map();                                               // the greatest age that a list of names has had, by network and stamp: a file that does not come forgets nothing
@@ -24,13 +25,24 @@ const now = () => Date.now() / 1000, steady = () => performance.now() / 1000;   
 // seconds since a moment taken on both clocks: the larger of the two, so that neither a clock set back nor a sleep of the computer makes
 // the time since look shorter, and a pause that is over look ahead. A clock set forward makes it look longer: pauses look begun earlier.
 const ago = (cal, mono) => Math.max(now() - cal, steady() - mono);
-const until = (round) => (round - shown.tip) * shown.pace - ago(shown.seenAt, shown.seen / 1000);      // countdown, from the moment the chain was read
+// The two bounds of the newest round, now (bounds in chain.js). early: the highest round that the fastest server heard in this reading can
+// have reached; pauses leave the command and the list by it, and a pause on ends by it. late: the newest block both servers gave by its
+// number, counted on from the moment the later of the two had told it; the countdown to a start goes by it. Both at the pace of this
+// reading: a chain that slows down after it is behind both, one that speeds up ahead of both. The page keeps the highest late bound it has
+// counted for this answer (lateHeld): a clock set back does not take back a start that has come. roundE() and roundL() give them now.
+const both = () => bounds(shown.told, shown.pair, shown.tip, shown.latest, shown.pace, { at: now(), mono: performance.now() });
+const roundE = () => both().early, roundL = () => (lateHeld = Math.max(lateHeld, both().late));
+const byE = (round) => (round - roundE()) * shown.pace, byL = (round) => (round - roundL()) * shown.pace;     // seconds until each reaches round
+const spread = () => (roundE() - roundL()) * shown.pace;             // seconds that the start of every pause is unknown by
 const day = (round) => shown.tipTime + (round - shown.tip) * shown.pace;     // time of the day, by the blocks, from the newest one both servers had
 const lasts = (p) => (p.to - p.from) * shown.pace;
 const span = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? `${h} h ${two(m)} min` : m ? `${m} min ${two(s % 60)} s` : `${s} s`; };
 const utc = (t) => new Date(t * 1000).toISOString().slice(11, 16), local = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const say = (text, bad) => { $('state').textContent = text; $('state').className = bad ? 'rw-state rw-bad' : 'rw-state'; };
-const isOn = (p) => until(p.from + CLEAR) <= 0, describe = (p) => `${span(lasts(p))}, ${isOn(p) ? `on now by the forecast, ends in ${span(until(p.to))}` : `starts in ${span(until(p.from + CLEAR))}, at ${utc(day(p.from + CLEAR))} UTC`}`;
+const gone = (p) => byE(p.to) <= 0;                                  // over, even for the fastest server
+const isOn = (p) => byL(p.from + CLEAR) <= 0;                        // on by the forecast: the late bound is past its start
+const maybe = (p) => !isOn(p) && byE(p.from + CLEAR) <= 0;           // may have begun: the early bound is past its start, the late one not
+const describe = (p) => `${span(lasts(p))}, ${isOn(p) ? `on now by the forecast, ends in ${span(byE(p.to))}` : maybe(p) ? `may have begun, by the forecast it begins in ${span(byL(p.from + CLEAR))}` : `starts in ${span(byL(p.from + CLEAR))}, at ${utc(day(p.from + CLEAR))} UTC`}`;
 
 /**
  * The pauses to show. on: the one that runs now, if it is long enough. rows: those ahead, and caption says what they are:
@@ -38,7 +50,7 @@ const isOn = (p) => until(p.from + CLEAR) <= 0, describe = (p) => `${span(lasts(
  * fit: the pauses ahead of the chosen length in the order of time, whatever the rows are: the command takes them.
  */
 function view() {
-  const left = shown.pauses.filter((p) => until(p.to) > 0), ahead = left.filter((p) => !isOn(p)), size = `${$('min').value / 60} minutes or longer`, end = `until ${utc(day(shown.knownUntil))} UTC`;
+  const left = shown.pauses.filter((p) => !gone(p)), ahead = left.filter((p) => !isOn(p)), size = `${$('min').value / 60} minutes or longer`, end = `until ${utc(day(shown.knownUntil))} UTC`;
   const fits = (p) => lasts(p) >= Number($('min').value), fit = ahead.filter(fits), on = longest ? null : left.find((p) => isOn(p) && fits(p)), byLength = [...ahead].sort((a, b) => b.to - b.from - (a.to - a.from));
   if (!ahead.length) return { on, rows: [], fit, none: true, size, caption: `No pause is left ${end}` };
   if (longest) { const n = ahead.length; return { rows: byLength.slice(0, ROWS), fit, size, caption: n === 1 ? `The last pause ${end}` : `${n > ROWS ? `The ${ROWS} longest` : `All ${n}`} pauses ${end}, the longest first${byLength.slice(0, ROWS).some((p) => !fits(p)) ? `. The command takes only those of ${size}` : ''}` }; }
@@ -80,20 +92,28 @@ function absent({ net, id }, epoch) {                                   // the s
 function card(list = view()) {
   const p = list.on ?? list.rows[0], set = (what, clock, when) => { $('what').textContent = what; $('clock').textContent = clock; $('when').textContent = when; };
   if (!p) return set('No pause is left in the known schedule', 'Come back later', 'The schedule of the next epoch appears about 25 minutes before it starts.');
-  const start = day(p.from + CLEAR), times = `at ${utc(start)} UTC, ${local(start)} your time`, length = span(lasts(p)), end = span(until(p.to));
+  const start = day(p.from + CLEAR), times = `at ${utc(start)} UTC, ${local(start)} your time`, end = span(byE(p.to)), u = spread(), w = lasts(p) - u;
   if (list.on) {
     set('By the forecast a pause is on. It ends in about', end, `The script on the node goes by the newest round proposed in its log. ${list.none ? `There is no other of ${list.size} until ${utc(day(shown.knownUntil))} UTC.` : `For a full restart, wait for the next one, at ${utc(day(list.rows[0].from + CLEAR))} UTC, if it is long enough for your restart.`}`);
-  } else if (longest) set(`The longest pause, ${length}, starts in about`, span(until(p.from + CLEAR)), times);
-  else if (list.none) set(`No pause of ${list.size} is left in the known schedule. The longest, ${length}, starts in about`, span(until(p.from + CLEAR)), times);
-  else set(`The next pause of ${length} starts in about`, span(until(p.from + CLEAR)), times);
+    return;
+  }
+  // the countdown always runs to the late bound. When the two are 1 s apart or more, it says "at most", and the length leaves those seconds out
+  if (maybe(p)) return set('The pause may have begun. By the forecast it begins in', span(byL(p.from + CLEAR)), 'if the chain keeps its pace. Restart by hand only when this reaches 0. The command for the node no longer holds this pause.');
+  if (u >= 1 && w <= 0) return set('This reading cannot time the next pause by hand', '', `Its start is known only to ${span(u)}, more than the ${span(lasts(p))} of the pause. Press Show pauses again, or let wait-for-pause.sh wait for it on the node.`);
+  const length = span(u < 1 ? lasts(p) : w), about = u < 1 ? 'about' : 'at most', clock = span(byL(p.from + CLEAR));
+  const when = u < 1 ? times : `${times}. The start is known only to ${span(u)}: the countdown runs to the latest moment, and the length leaves those seconds out.`;
+  if (longest) set(`The longest pause, ${length}, starts in ${about}`, clock, when);
+  else if (list.none) set(`No pause of ${list.size} is left in the known schedule. The longest, ${length}, starts in ${about}`, clock, when);
+  else set(`The next pause of ${length} starts in ${about}`, clock, when);
 }
 
-const left = (round) => Math.min(100, Math.max(0, (until(round) / AHEAD) * 100));                       // place on the strip, per cent
-const place = (b) => { b.style.left = left(b.pause.from) + '%'; b.style.width = left(b.pause.to) - left(b.pause.from) + '%'; return b; };
+const pos = (seconds) => Math.min(100, Math.max(0, (seconds / AHEAD) * 100));                         // place on the strip, per cent
+// a bar from the start by the late bound to the end by the early one: the part that both give
+const place = (b) => { const a = pos(byL(b.pause.from)), z = pos(byE(b.pause.to)); b.style.left = a + '%'; b.style.width = Math.max(0, z - a) + '%'; return b; };
 function draw() {
   if (!shown) return;
-  const v = view(), { on, rows, fit, caption } = v, list = rows.slice(0, ROWS), held = doc.activeElement?.dataset?.rw, end = left(shown.knownUntil);
-  const bars = [on, ...rows].filter(Boolean).filter((p) => until(p.from) < AHEAD).sort((a, b) => a.from - b.from);
+  const v = view(), { on, rows, fit, caption } = v, list = rows.slice(0, ROWS), held = doc.activeElement?.dataset?.rw, end = pos(byE(shown.knownUntil));
+  const bars = [on, ...rows].filter(Boolean).filter((p) => byL(p.from) < AHEAD).sort((a, b) => a.from - b.from);
   $('strip').replaceChildren(...bars.map((p) => {                      // a bar is no button: it shows a pause and its tip, nothing more
     const b = make('span', { className: 'rw-bar', tabIndex: 0 }); b.dataset.rw = 'bar-' + p.from; b.setAttribute('role', 'img'); b.setAttribute('aria-label', 'Pause of ' + describe(p));
     b.pause = p; return place(b);
@@ -101,8 +121,8 @@ function draw() {
   if (end < 100) { const u = make('u'); u.style.left = end + '%'; $('strip').append(u); }                 // hatched: not known yet
   $('caption').textContent = caption;
   $('rows').replaceChildren(...list.map((p) => {
-    const at = day(p.from + CLEAR), tr = make('tr'), cells = [utc(at), local(at), span(until(p.from + CLEAR)), span(lasts(p)), `${p.from}-${p.to}`].map((x) => make('td', { textContent: x }));
-    tr.dataset.from = p.from; tr.append(...cells); return tr;
+    const at = day(p.from + CLEAR), tr = make('tr'), cells = [utc(at), local(at), maybe(p) ? 'may have begun' : span(byL(p.from + CLEAR)), span(lasts(p)), `${p.from}-${p.to}`].map((x) => make('td', { textContent: x }));
+    tr.dataset.from = p.from; tr.dataset.may = maybe(p) ? '1' : ''; tr.append(...cells); return tr;
   }));
   if (held) doc.querySelector(`.rw [data-rw="${held}"]`)?.focus({ preventScroll: true });
   $('longest').setAttribute('aria-pressed', longest);
@@ -123,7 +143,7 @@ function fresh() { $('fresh').textContent = `Calculated at ${utc(at)} UTC, ${spa
  * the longest shown for want of others.
  */
 function command(fit = view().fit) {
-  const size = `${$('min').value / 60} minutes`, ahead = (p) => until(p.from) > 0, takes = (p) => p.to - p.from >= TAKES;
+  const size = `${$('min').value / 60} minutes`, ahead = (p) => byE(p.from) > 0, takes = (p) => p.to - p.from >= TAKES;     // ahead even of the fastest server
   const code = fit.filter((p) => takes(p) && ahead(p)).slice(0, ROWS);
   // the first line says for which network and validator the list is, as the answer says: a list of another one has rounds of its own
   const text = code.length ? `# ${shown.net}, validator ${shown.id}\nPAUSES="${code.map((p) => `${p.from}-${p.to}`).join(' ')}"\nNEED=${NEED} bash wait-for-pause.sh "$PAUSES" && systemctl restart monad-bft monad-execution monad-rpc`
@@ -141,7 +161,11 @@ function tip() {                                                      // counted
 function tick() {
   if (!shown) return;
   if (!asks(shown)) return forget(true);                            // a field changed without an event: the answer goes, as at an edit
-  for (const tr of $('rows').children) { const left = until(Number(tr.dataset.from) + CLEAR); if (left <= 0) return draw(); tr.children[2].textContent = span(left); }
+  for (const tr of $('rows').children) {                             // a row whose pause has begun, or may have begun, is drawn anew
+    const start = Number(tr.dataset.from) + CLEAR, left = byL(start), may = byE(start) <= 0;
+    if (left <= 0 || may !== (tr.dataset.may === '1')) return draw();
+    if (!may) tr.children[2].textContent = span(left);
+  }
   for (const b of $('strip').querySelectorAll('[data-rw]')) place(b);
   const v = view(); card(v); tip(); who(); fresh(); showCommand(v.fit);      // the version only while the list is fresh, the command only while its first pause is ahead
 }
@@ -204,7 +228,7 @@ async function load() {                                               // Show pa
     if (r.inSet && !dated(r)) throw new Error('The times of the blocks from the RPC cannot be dates. MONwin gives no pauses from them.');
     book = names ?? book;
     if (!r.inSet) { clear(); unhash(); return say(absent(q, r.epoch)); }
-    shown = r; at = now(); atSteady = steady(); say(''); $('out').hidden = false; draw(); tip();
+    shown = r; at = now(); atSteady = steady(); lateHeld = -Infinity; say(''); $('out').hidden = false; draw(); tip();
     timer = setInterval(tick, 1000); history.replaceState(null, '', `#net=${q.net}&id=${q.id}&min=${$('min').value}`);   // after the #, so the web server does not see it
   } catch (err) {
     if (mine !== run) return;

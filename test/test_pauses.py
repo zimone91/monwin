@@ -101,4 +101,15 @@ class Pauses(unittest.TestCase):
                                  ([o(20, 120, 0, 1), o(10, 110, 2, 3)], None, "a step back of 10 blocks with 10 rounds")):
             self.assertEqual(said(told), want, what)
 
+    # ---- the seventh review: bounds() on small examples, as in chain.test.mjs
+    def test_bounds_small_examples(self):
+        o = lambda s, b, slot, sent, came: {"s": s, "b": b, "slot": slot, "t": 0, "sent": (sent, sent), "came": (came, came)}
+        near = lambda x, y, what: self.assertAlmostEqual(x, y, 6, what)
+        e, l = pauses.bounds([o("A", 10, 100, 0, 1), o("B", 10, 100, 0, 2)], ["A", "B"], 100, 10, 0.5, (3, 3)); near(e, 106, "early from the question"); near(l, 102, "late from the later answer")
+        e, l = pauses.bounds([o("A", 10, 100, 0, 1), o("B", 12, None, 0, 1), o("B", 10, 100, 1, 2)], ["A", "B"], 100, 10, 0.5, (3, 3)); near(e, 108, "no round: 100 + 2 blocks"); near(l, 102, "not in late")
+        e, l = pauses.bounds([o("A", 10, 100, 0, 1), o("B", 10, 100, 0, 1), o("C", 15, 200, 0, 1)], ["A", "B"], 100, 10, 0.5, (1, 1)); near(e, 202, "not in the pair: early"); near(l, 100, "not late")
+        e, l = pauses.bounds([o("A", 10, 100, 0, 1), o("B", 10, 100, 0, 1)], ["A", "B"], 100, 10, 0.5, (11, 3)); near(e, 122, "the larger clock"); near(l, 104, "the smaller clock")
+        e, l = pauses.bounds([o("A", 10, 99, 0, 1), o("A", 10, 100, 2, 3), o("B", 10, 100, 0, 1)], ["A", "B"], 100, 10, 0.5, (4, 4)); near(l, 102, "the first answer as high")
+        e, l = pauses.bounds([o("A", 10, 100, 0, 1), o("A", 10, 100, 2, 3), o("B", 10, 100, 0, 2)], ["A", "B"], 100, 10, 0.5, (4, 4)); near(l, 104, "the first answer of each server")
+
 if __name__ == "__main__": unittest.main()
