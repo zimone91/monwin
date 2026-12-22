@@ -889,3 +889,28 @@ test('r7 2.2 the lead: the fastest server tells a round past the start of a paus
     assert.match(out, /the newest block both servers had is in round 131567483\./, out);
     assert.doesNotMatch(out.match(/PAUSES="[^"]*"/)?.[0] ?? '', /131567533-131568639/, out); assert.match(out, /  131567533-131568639  may have begun\n/, out);
   }));
+
+// ---- 2.7 of the seventh review (Codex, 21 December): an error whose message is no string, and a call that the answer leaves out, are a
+// miss of that call alone, as an error is. A server gives a round of block H-2 that differs from the other's, and in the same answer such
+// an error, or no answer, for block H: what both gave is compared first, so the two are refused, and no reserve is asked
+const FORMS = { badmsg: 'an error whose message is no string', omitted: 'no answer at all' };
+for (const kind of Object.keys(FORMS)) {
+  for (const first of [true, false]) {
+    const bad = { by: MF, bad_slots: { [PLAIN.tip - 32]: PLAIN.tip - 32 + 160991 }, error_items: { [PLAIN.tip - 30]: kind } }, good = { by: GS };
+    test(`r7 2.7 a round of H-2 that differs, and ${FORMS[kind]} for H in the same answer${first ? '' : ', in the other order'}: both programs refuse, and no reserve is asked`, () =>
+      scene({ ...PLAIN, servers: [...(first ? [bad, good] : [good, bad]), { by: MF }] }, async (rpc) => {
+        await refuse(rpc, 109, await run(rpc, 109, true), /disagree about blocks/); assert.equal(await rpc.hits(2), 0, 'a reserve was asked');
+      }));
+  }
+  // with nothing else wrong it is a miss: the server has its second try, then gives its place, and the answer is right
+  test(`r7 2.7 ${FORMS[kind]} for block H alone, in every answer of one server: it has its second try, then gives its place, and the answer is right`, () =>
+    scene({ ...PLAIN, servers: [{ by: MF, error_items: { [PLAIN.tip - 30]: kind } }, { by: GS }, { by: MF }] }, async (rpc) => {
+      await holds(rpc, 109, await run(rpc, 109, true)); assert.ok((await rpc.hits(2)) > 0, 'the reserve was not asked');
+    }));
+  // on every server: the reading fails and says what the last server did, in the same words in both programs
+  test(`r7 2.7 ${FORMS[kind]} for block H on every server: both programs refuse, with the same reason`, () =>
+    scene({ ...PLAIN, servers: [MF, GS, MF].map((by) => ({ by, error_items: { [PLAIN.tip - 30]: kind } })) }, async (rpc) => {
+      const why = kind === 'badmsg' ? 'gives an error: no result' : 'gives no answer to one of the questions';
+      await refuse(rpc, 109, await run(rpc, 109, true), new RegExp(`^The public RPC does not answer: \\S+ ${why}\\. Try again in a few minutes\\.$`));
+    }));
+}

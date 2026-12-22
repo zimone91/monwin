@@ -29,7 +29,8 @@ BEHIND, LAG = 30, 60                                 # blocks between the newest
 BATCH, PAGES = 10, 10                                # calls in one request (two of the public servers take no more); pages of the list of validators
 BAD = object()                                       # a field that a server gives but that cannot be read: it differs from any that can
 class Missing:
-    """one call of an answer that came, which itself gave an error or no result: it takes nothing from the other calls of that answer"""
+    """one call of an answer that came, which itself gave an error or no result, or was left out: it takes nothing from the other calls of that
+    answer"""
     def __init__(self, why): self.why = why
 class Got(list):
     """the results of a question; sent: when its first request went out, came: when its last answer had come and was read, each as
@@ -163,8 +164,8 @@ class Server:
         came = (time.time(), time.monotonic())                # the whole answer has come and is read
         try: out = json.loads(raw)
         except ValueError: raise ValueError("gives an answer that is not JSON")
-        if not isinstance(out, list) or len(out) != len(calls): raise ValueError("gives %s answers to %d questions" % (len(out) if isinstance(out, list) else "no list of", len(calls)))
-        got = {}
+        if not isinstance(out, list): raise ValueError("gives no list of answers to %d questions" % len(calls))
+        got = {}                                              # every answer that came is checked, a question without one is a miss (see chain.js)
         for x in out:
             if not isinstance(x, dict) or x.get("jsonrpc") != "2.0": raise ValueError("gives an answer that is not JSON-RPC 2.0")
             i = x.get("id")
@@ -172,8 +173,10 @@ class Server:
             got[i] = x
         res = Got(sent=sent, came=came)                       # no older than its request, no younger than its answer (see height, tip_of)
         for i in range(len(calls)):
-            e = got[i].get("error")
-            res.append(Missing("gives an error: %s" % str(e.get("message", "no result") if isinstance(e, dict) else "no result")[:100]) if e is not None or got[i].get("result") is None else got[i]["result"])
+            x = got.get(i)
+            if x is None: res.append(Missing("gives no answer to one of the questions")); continue
+            e = x.get("error"); m = e.get("message") if isinstance(e, dict) else None      # the reason of an error: its message only if a string
+            res.append(Missing("gives an error: %s" % (m if isinstance(m, str) else "no result")[:100]) if e is not None or x.get("result") is None else x["result"])
         return res
     def ask(self, calls):
         """never more calls in one request than the rate allows in a second (a whole number from 1); a call without its result makes the
@@ -312,8 +315,8 @@ class Chain:
             if again: time.sleep(1)
     def side(self, i, bs, parts, told=False):
         """what the server in place i gives about blocks bs, as side() in chain.js: (server, rows, why). The calls go in requests of BATCH as
-        before, the headers first: a request that fails takes nothing away from one that came, nor a call that gives an error or no result
-        from the other calls of its answer. A row keeps what came for its block, BAD for a field that cannot be read, and no field when its
+        before, the headers first: a request that fails takes nothing away from one that came, nor a call that gives an error, no result or
+        no answer at all from the other calls of its answer. A row keeps what came for its block, BAD for a field that cannot be read, and no field when its
         call or its request failed; nothing is raised before blocks() has compared both sides."""
         s = self.pair[i]
         if s is None: raise Refused("The public RPC does not answer: %s. Try again in a few minutes." % self.why)

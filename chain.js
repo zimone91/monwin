@@ -23,7 +23,7 @@ const LOOK = 10;                                  // blocks whose authors are re
 const BEHIND = 30, LAG = 60;                      // blocks between the newest one and the one that is read; a server further behind is not used
 const BATCH = 10, PAGES = 10;                     // calls in one request (two of the public servers take no more); pages of the list of validators
 const BAD = Symbol('BAD');                        // a field that a server gives but that cannot be read: it differs from any that can
-/** one call of an answer that came, which itself gave an error or no result: it takes nothing from the other calls of that answer */
+/** one call of an answer that came, which itself gave an error or no result, or was left out: it takes nothing from the other calls of that answer */
 class Missing { constructor(why) { this.why = why; } }
 const BACK = [1000, 400, 150];                    // blocks back for the length of a round: most servers give rounds only for the newest ~1000 blocks
 const TIMES = [1.5e9, 4.1e9];                     // seconds: the time of a block is from 2017 to 2100, else it is no date
@@ -136,15 +136,19 @@ class Server {
       try { out = JSON.parse(text); } catch { throw new Error('gives an answer that is not JSON'); }
     } finally { clearTimeout(limit); signal?.removeEventListener('abort', off); stop.abort(); }   // a body that is not read to its end is called off
     const came = { at: clock(), mono: performance.now() };            // the whole answer has come and is read
-    if (!Array.isArray(out) || out.length !== calls.length) throw new Error(`gives ${Array.isArray(out) ? out.length : 'no list of'} answers to ${calls.length} questions`);
-    const got = [];
+    if (!Array.isArray(out)) throw new Error(`gives no list of answers to ${calls.length} questions`);
+    // every answer that came is JSON-RPC 2.0 and has the id of a question that no other answer has, else the whole request fails. A
+    // question left without an answer is a miss of that call alone, as one that gives an error is: got holds every question, null for that
+    const got = calls.map(() => null);
     for (const x of out) {
       if (x?.jsonrpc !== '2.0') throw new Error('gives an answer that is not JSON-RPC 2.0');
       if (!Number.isInteger(x.id) || x.id < 0 || x.id >= calls.length || got[x.id]) throw new Error('gives an answer with a wrong or repeated id'); got[x.id] = x;
     }
     // an answer is no older than the moment its request went out and no younger than the moment it came: both go with it, as sent and
     // came (see height, tipOf), which no comparison sees
-    return Object.defineProperties(got.map((x) => (x.error != null || x.result == null ? new Missing(`gives an error: ${String(x.error?.message ?? 'no result').slice(0, 100)}`) : x.result)), { sent: { value: went }, came: { value: came } });
+    // the reason of an error is its message only when that is a string
+    const why = (x) => (x === null ? 'gives no answer to one of the questions' : `gives an error: ${(typeof x.error?.message === 'string' ? x.error.message : 'no result').slice(0, 100)}`);
+    return Object.defineProperties(got.map((x) => (x === null || x.error != null || x.result == null ? new Missing(why(x)) : x.result)), { sent: { value: went }, came: { value: came } });
   }
   /**
    * in requests of at most BATCH calls, and never more calls in one request than the rate allows in a second (a whole number from 1);
@@ -301,8 +305,8 @@ export class Chain {
   }
   /**
    * What the server in place i gives about blocks bs: { s, rows, why }. The calls go in requests of BATCH as before, the headers first: a
-   * request that fails takes nothing away from one that came, and a call that gives an error or no result takes nothing away from the
-   * other calls of its answer. A row keeps what came for its block: a value, BAD for a field that cannot be read (with why), slot null
+   * request that fails takes nothing away from one that came, and a call that gives an error, no result or no answer at all takes nothing
+   * away from the other calls of its answer. A row keeps what came for its block: a value, BAD for a field that cannot be read (with why), slot null
    * for a header without a round, no field when its call gave an error or no result (with why), or no field when its request failed (why
    * of the side says what failed).
    * Nothing is thrown before blocks() has compared the two sides, unless the reading is over.

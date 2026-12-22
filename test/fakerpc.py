@@ -25,9 +25,9 @@ and rounds added to its newest block only where it is asked for as "latest"), st
 block where it is asked for by its number: an older version of it), old_latest (n: its first n answers for "latest" give an older version
 of its newest block, a second earlier and a round lower), new_by_number (n: its first n answers for its newest block asked for by its
 number give a newer version, a second later and a round higher), climb ([k, d]: the first time a server is asked for its newest block by
-its number, the chain grows by k blocks with only d rounds more, once for all servers), error_items ({block: "error" or "null"}: where
-the header of that block is asked for by its number, that one call gives an error, or no result, and the other calls of the answer are
-right), hold_latest (seconds that it keeps back a ready answer that holds its newest block asked for as "latest": the answer says what
+its number, the chain grows by k blocks with only d rounds more, once for all servers), error_items ({block: "error", "null", "badmsg" or "omitted"}: where
+the header of that block is asked for by its number, that one call gives an error, no result, an error whose message is no string, or no
+answer at all, and the other calls of the answer are right), hold_latest (seconds that it keeps back a ready answer that holds its newest block asked for as "latest": the answer says what
 the chain was when it was asked), fail_first (n: its first n requests answer HTTP 500), retreat ([n, k]: after its first n answers for
 "latest" its newest block is k blocks lower, as a node behind the same address that lags; blocks above it are not there), author_errors
 ({block: n}: its first n calls for the author of that block give an error, the other calls of the answer are right), first_latest ([n,
@@ -122,6 +122,8 @@ class Server:
             if p[0] != "latest" and b == self.height() and self.c.get("climb"): climb(*self.c["climb"])     # the answer for b stays as it was
             kind = None if p[0] == "latest" else self.c.get("error_items", {}).get(str(b))
             if kind == "error": raise ValueError("no such block here")             # do_POST makes it an error of this call alone
+            if kind == "badmsg": raise BadMessage()
+            if kind == "omitted": raise Omitted()
             if kind == "null": return None
             out = {"number": hex(b), "timestamp": hex(time_of(b) + self.c.get("time_shift", 0) + int(self.c.get("bad_times", {}).get(str(b), 0)))}
             reach = self.c.get("slots", 1500)
@@ -157,6 +159,9 @@ class Server:
             return out
         if m == "eth_call": return self.call(p)
         raise ValueError(m)
+
+class BadMessage(Exception): """error_items "badmsg": the call gives an error whose message is an object, not a string"""
+class Omitted(Exception): """error_items "omitted": the answer leaves the call out"""
 
 @functools.lru_cache(None)
 def far_rounds(k):                                            # rounds that the authors of the ten blocks around the border lead, far ahead
@@ -202,6 +207,8 @@ def handler(srv):
             out = []
             for q in qs:
                 try: out.append({"jsonrpc": "2.0", "id": q["id"], "result": srv.answer(q)})
+                except Omitted: pass
+                except BadMessage: out.append({"jsonrpc": "2.0", "id": q["id"], "error": {"code": -32000, "message": {"toString": None}}})
                 except Exception as e: out.append({"jsonrpc": "2.0", "id": q["id"], "error": {"code": -32000, "message": str(e)}})
             if srv.c.get("duplicate_ids") and len(out) > 1: out[1]["id"] = out[0]["id"]
             if srv.c.get("no_jsonrpc"):
