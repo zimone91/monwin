@@ -597,7 +597,7 @@ test('r6 2.5 the edge of a minute: the time of a pause in the table, on the card
     const [, m, s] = tr.children[2].textContent.match(/^(\d+) min (\d+) s$/), end = Date.now() / 1000 + Number(m) * 60 + Number(s);
     assert.equal(tr.children[0].textContent, pick.want, 'the time in the table'); assert.equal(HM(end), pick.want, 'the minute in which the countdown ends');
     assert.match(bar.getAttribute('aria-label'), new RegExp(`at ${pick.want} UTC`), bar.getAttribute('aria-label'));
-    assert.match(p.$('when').textContent, new RegExp(`^at ${pick.want} UTC`), 'the card: ' + p.$('when').textContent);    // the first pause of this chain
+    assert.match(p.$('when').textContent, new RegExp(`^at about ${pick.want} UTC`), 'the card: ' + p.$('when').textContent);    // the first pause of this chain
   } finally { p.rpc.stop(); }
 });
 test('r6 2.5 the edge of a minute while a pause is on: the card says when the next one starts as the table does, for its first round + 4', async () => {
@@ -612,7 +612,7 @@ test('r6 2.5 the edge of a minute while a pause is on: the card says when the ne
     await p.ask(109);
     p.pass((q1.from + 4 - r.tip) * r.pace + 10); p.tick();            // 10 s into the first pause
     assert.match(p.$('what').textContent, /pause is on/, p.$('what').textContent);
-    assert.match(p.$('when').textContent, new RegExp(`wait for the next one, at ${want} UTC`), p.$('when').textContent);
+    assert.equal(p.$('when').textContent, `wait-for-pause.sh takes no pause that has begun. The next one starts at about ${want} UTC.`);
     assert.equal([...p.$('rows').children].find((t) => Number(t.dataset.from) === q2.from)?.children[0].textContent, want, 'the table');
   } finally { p.rpc.stop(); }
 });
@@ -778,44 +778,42 @@ test('r7 2.1 another address after the # in the same tab while a reading is on i
   } finally { p.rpc.stop(); }
 });
 
-// ---- 2.2 and 2.4 of the seventh review (Codex, 21 December): the card in its five states. The countdown to a start runs to the late bound;
-// the list and the command go by the early one; the two are U apart (plan7)
+// ---- 2.2 and 2.4 of the seventh review (Codex, 21 December): the card in its states. The countdown to a start runs to the late bound;
+// the list and the command go by the early one; the two are U apart, and since the eighth review the card says "U or more" and one length
 const secs = (t) => { const [, h, m, s] = t.match(/^(?:(\d+) h )?(?:(\d+) min)?\s?(?:(\d+) s)?$/) ?? []; return (Number(h ?? 0) * 3600) + (Number(m ?? 0) * 60) + Number(s ?? 0); };
-test('r7 2.4 one server holds its answer for the newest block 3 s: at most, the start uncertain by those 3 s and by the length of a round, the length shorter by as much and more; then may have begun, out of the command; then on, to the early end', async () => {
+test('r7 2.4 one server holds its answer for the newest block 3 s: the start uncertain by those 3 s and by the length of a round, or more; then may have begun, as uncertain, out of the command; then on, to the early end', async () => {
   const p = await page({ ...PLAIN, servers: [{ by: 'Foundation', hold_latest: 3 }, { by: 'other' }] });
   try {
     await p.ask(109);
-    assert.match(p.$('what').textContent, /^The next pause of \d+ min \d+ s starts in at most$/, p.$('what').textContent);
-    assert.match(p.$('when').textContent, /The start is uncertain by [67] s, so the countdown runs to the latest moment and the length leaves those seconds out\./, p.$('when').textContent);   // 3 s and 3.35 s
+    assert.match(p.$('what').textContent, /^The next pause of \d+ min \d+ s starts in about$/, p.$('what').textContent);
+    assert.match(p.$('when').textContent, /your time\. The start is uncertain by [67] s or more\.$/, p.$('when').textContent);   // 3 s and 3.35 s
     const tr = p.$('rows').children[0], from = Number(tr.dataset.from), to = Number(tr.children[4].textContent.split('-')[1]);
     assert.equal(p.$('clock').textContent, tr.children[2].textContent, 'the card and the table count to the same moment');
-    const shown = secs(p.$('what').textContent.match(/of (.*) starts/)[1]), full = secs(tr.children[3].textContent), u = secs(p.$('when').textContent.match(/uncertain by (.*?), so/)[1]);
-    // the window, from the late start to the early end, is the row less the doubt and less a little more: the length of the pause itself
-    // by the shortest round (the exact numbers: the test of the window below)
-    assert.ok(shown <= full - u && shown >= full - u - 3, `${shown} s on the card, ${full} s in the table, ${u} s in doubt`);
+    const length = p.$('what').textContent.match(/of (.*) starts/)[1], full = secs(length), u = secs(p.$('when').textContent.match(/uncertain by (.*?) or more/)[1]);
+    assert.equal(length, tr.children[3].textContent, 'the length on the card and in the table');
     assert.ok(pairs(p.$('code').textContent).includes(`${from}-${to}`) || to - from < 657, p.$('code').textContent);
     p.pass(secs(tr.children[2].textContent) - 1.5); p.tick();           // past the start by the early bound, not by the late one
-    assert.match(p.$('what').textContent, /^The pause of \d+ min \d\d s may have begun\. By the forecast it begins in$/, p.$('what').textContent);
+    assert.equal(p.$('what').textContent, `The pause of ${length} may have begun. By the forecast it begins in`);
     assert.match(p.$('clock').textContent, /^[12] s$/, 'the countdown by the late bound, 1.5 s away');
-    assert.match(p.$('when').textContent, /Restart by hand only when this reaches 0\. The command for the node no longer holds this pause\./, p.$('when').textContent);
+    assert.match(p.$('when').textContent, new RegExp(`^The start is uncertain by ${u} s or more\\. The command for the node no longer holds this pause\\.$`), p.$('when').textContent);
     assert.equal(p.$('rows').children[0].children[2].textContent, 'may have begun'); assert.ok(!pairs(p.$('code').textContent).includes(`${from}-${to}`), p.$('code').textContent);
     p.tick(); assert.equal(p.$('rows').children[0].children[2].textContent, 'may have begun', 'the next second');
     p.pass(3); p.tick();
     assert.match(p.$('what').textContent, /^By the forecast a pause is on\. It ends in about$/, p.$('what').textContent);
-    const left = secs(p.$('clock').textContent);                     // to the end by the early bound: the window less the 1.5 s since the late start
-    assert.ok(Math.abs(left - (shown - 1.5)) <= 1.5, `${left} s, ${shown - 1.5} s`);
+    // to the end by the early bound: the length by the shortest round, 1102 of 1/900 s less, without the doubt and the 1.5 s since the late start
+    const left = secs(p.$('clock').textContent), want = full - 1102 / 900 - u - 1.5; assert.ok(Math.abs(left - want) <= 2, `${left} s, ${want.toFixed(1)} s`);
   } finally { p.rpc.stop(); }
 });
-test('r7 2.2 the faster server 609 s ahead of the newest block both gave: this reading cannot time the next pause by hand, and the command holds no pause that is over', async () => {
+test('r7 2.2, r8 2.3 the faster server 609 s ahead of the newest block both gave: the start in more doubt than the pause is long, the card, the row and the bar say the same, and the command holds no pause that is over', async () => {
   // two servers only: the page puts its servers in a random order, and with a third one the two at block 131406000 could make the pair
   const p = await page({ ...PLAIN, tip: 131406000, offsets: [[0, 160990], [131405971, 162990]], servers: [{ by: 'Foundation', lag: 30 }, { by: 'other', latest_shift: -609 }] });
   try {
-    await p.ask(109);
-    assert.equal(p.$('what').textContent, 'This reading cannot time the next pause by hand', p.$('what').textContent); assert.equal(p.$('clock').textContent, '');
-    assert.match(p.$('when').textContent, /^Its start is uncertain by 10 min \d\d s, more than the \d+ min \d\d s of the pause\. Press Show pauses again, or let wait-for-pause\.sh wait for it on the node\.$/, p.$('when').textContent);
-    // the shortest length that the pause can have, by the shortest round: less than the length in the table, by pace
-    const short = secs(p.$('when').textContent.match(/more than the (.*) of the pause/)[1]), table = secs(p.$('rows').children[0].children[3].textContent);
-    assert.ok(short < table && short >= table - 3, `${short} s, and ${table} s in the table`);
+    await p.ask(109); const tr = p.$('rows').children[0], from = Number(tr.dataset.from), length = tr.children[3].textContent;
+    assert.equal(p.$('what').textContent, `The next pause of ${length} starts in about`); assert.equal(p.$('clock').textContent, tr.children[2].textContent);
+    assert.match(p.$('when').textContent, /your time\. The start is uncertain by 10 min \d\d s or more\.$/, p.$('when').textContent); assert.ok(secs(length) < 600, length);
+    const bar = p.$('strip').querySelectorAll('[data-rw]').find((b) => b.pause?.from === from); assert.ok(bar, 'no bar');
+    assert.ok(bar.getAttribute('aria-label').startsWith(`Pause of ${length}, starts in `), bar.getAttribute('aria-label'));
+    assert.ok(Math.abs(parseFloat(bar.style.width) - secs(length) / (3 * 3600) * 100) < 0.01, `the bar is ${bar.style.width} wide, for ${length}`);
     assert.ok(!pairs(p.$('code').textContent).includes('131567533-131568639'), p.$('code').textContent);
   } finally { p.rpc.stop(); }
 });
@@ -823,10 +821,10 @@ test('r7 2.2 the clock of the computer set 30 s forward after a reading, or 30 s
   for (const step of [30, -30]) {
     const p = await page(PLAIN);
     try {
-      await p.ask(109); assert.match(p.$('when').textContent, /uncertain by 3 s/, p.$('when').textContent);       // 1507 rounds at 269/900 s and at 271/900 s
+      await p.ask(109); assert.match(p.$('when').textContent, /uncertain by 3 s or more/, p.$('when').textContent);       // 1507 rounds at 269/900 s and at 271/900 s
       const before = secs(p.$('clock').textContent);
       p.jump(step); if (step < 0) p.pass(-step); p.tick();              // back: the late bound waits until the clock is where it was
-      assert.match(p.$('what').textContent, /starts in at most$/, `${step}: ${p.$('what').textContent}`); assert.match(p.$('when').textContent, /uncertain by (32|33|34) s/, `${step}: ${p.$('when').textContent}`);
+      assert.match(p.$('what').textContent, /starts in about$/, `${step}: ${p.$('what').textContent}`); assert.match(p.$('when').textContent, /uncertain by (33|34) s or more/, `${step}: ${p.$('when').textContent}`);
       assert.ok(secs(p.$('clock').textContent) >= before - 1, `${step}: ${p.$('clock').textContent}, ${before} s before`);
     } finally { p.rpc.stop(); }
   }
@@ -864,11 +862,14 @@ test('r7 2.5 the bar of a pause begins where its countdown ends, at its first ro
 });
 
 // ---- the lead's check of commit 3 (22 December): the order of the card, a new answer on the same page, every server that told
-test('r7 2.2 the lead: the clock 55 min forward, inside a pause by the early bound and before it by the late one: this reading cannot time it, though it may have begun', async () => {
+test('r7 2.2 the lead: the clock 55 min forward, inside a pause by the early bound and before it by the late one: it may have begun, and the start is in doubt by those 55 min', async () => {
   const p = await page(PLAIN);
   try {
     await p.ask(109); p.jump(3300); p.tick();                     // 131576549-131577465 of 109: +3156.9 s to +3430.5 s
-    assert.equal(p.$('what').textContent, 'This reading cannot time the next pause by hand', p.$('what').textContent);
+    const tr = p.$('rows').children[0]; assert.equal(tr.children[4].textContent, '131576549-131577465'); assert.equal(tr.children[2].textContent, 'may have begun');
+    assert.equal(p.$('what').textContent, `The pause of ${tr.children[3].textContent} may have begun. By the forecast it begins in`);
+    assert.match(p.$('when').textContent, /^The start is uncertain by 55 min \d\d s or more\. The command for the node no longer holds this pause\.$/, p.$('when').textContent);
+    assert.ok(!pairs(p.$('code').textContent).includes('131576549-131577465'), p.$('code').textContent);
   } finally { p.rpc.stop(); }
 });
 test('r7 2.2 the lead: a second answer on the same page counts from its own reading, not from the bound of the first', async () => {
@@ -878,7 +879,7 @@ test('r7 2.2 the lead: a second answer on the same page counts from its own read
     p.pass(120); p.tick(); await p.ask(109, 'testnet');
     assert.ok(Math.abs(secs(p.$('clock').textContent) - first) <= 3, `${p.$('clock').textContent}, ${first} s the first time`);
     // the early bound and the age are those of the second answer too (the lead's n3, n4)
-    assert.match(p.$('when').textContent, /uncertain by 3 s/, p.$('when').textContent);
+    assert.match(p.$('when').textContent, /uncertain by 3 s or more/, p.$('when').textContent);
     assert.ok(secs(p.$('fresh').textContent.match(/ UTC, (.*?) ago\./)[1]) <= 3, p.$('fresh').textContent);
   } finally { p.rpc.stop(); }
 });
@@ -1013,13 +1014,15 @@ test('r7 2.8 the dates of the page and of the command line: from the newest bloc
 });
 // 2.10 of the seventh review: a ROWS of 13 on the page passed every test. PLAIN, 109, pauses of 3 minutes: the page lists 12, and the
 // command line prints the same 12 and the same PAUSES
-test('r7 2.10 PLAIN, 109, pauses of 3 minutes: the command line prints the rows of the table, 12 of them, and the PAUSES of the command', async () => {
+test('r7 2.10, r8 2.3 PLAIN, 109, pauses of 3 minutes: the command line prints the rows of the table, 12 of them, with their lengths, and the PAUSES of the command', async () => {
   const p = await page(PLAIN);
   try {
     p.$('min').value = '180'; p.$('min').dispatch('change'); await p.ask(109);
     const rows = p.$('rows').querySelectorAll('tr').map((tr) => tr.children[4].textContent), said = cli(p.rpc, ['109', 'mainnet', '180']);
     const printed = said.out.split('\n').filter((l) => /^ {2}\d\d:\d\d UTC /.test(l)).map((l) => l.match(/ (\d+-\d+)(  may have begun)?$/)[1]);
     assert.equal(rows.length, 12); assert.deepEqual(printed, rows, said.out);
+    const lengths = said.out.split('\n').filter((l) => /^ {2}\d\d:\d\d UTC /.test(l)).map((l) => l.match(/UTC +(\d+ min \d\d s)/)[1]);
+    assert.deepEqual(lengths, p.$('rows').querySelectorAll('tr').map((tr) => tr.children[3].textContent), said.out);
     assert.equal(said.out.match(/^PAUSES="([^"]*)"/m)?.[1], p.$('code').textContent.match(/PAUSES="([^"]*)"/)?.[1], said.out);
   } finally { p.rpc.stop(); }
 });
@@ -1059,33 +1062,83 @@ test('r7 2.4 the lead: a chain of a steady pace measured a little long, then a l
   }
 });
 
-// the doubt and the window of each pause. On PLAIN 900 rounds take 270 s by the times of the blocks: a round is 269/900 s at the shortest
-// and 271/900 s at the longest. 131567533-131568639 of 109 starts 1507 rounds after the newest round and is 1102 rounds long from its start
-// shown: its doubt is 3.35 s and its window 326.03 s, each less the time that the answers spent on their way (up to a second here). On
-// servers that keep rounds for 200 blocks the length comes from 150 rounds, 45 s, so 44/150 s and 46/150 s: a doubt of 20.09 s and a
-// window of 303.16 s, 7 s from the length less the doubt. And 107 rounds ahead, a doubt of 0.24 s: "about", and still the window
-const card = (p) => secs(p.$('what').textContent.match(/of (.*) starts/)[1]), doubt = (p) => secs(p.$('when').textContent.match(/uncertain by (.*?), so/)[1]);
-const near = (x, want, what) => assert.ok(x <= want + 0.5 && x >= want - 1.5, `${what}: ${x} s, not ${want.toFixed(2)} s`);   // rounded, less the way of the answers
-test('r7 2.4 the lead: the card counts the doubt about the start of each pause and its window from the late start to the early end', async () => {
+// the doubt about the start of a pause. On PLAIN 900 rounds take 270 s by the times of the blocks: a round is 269/900 s at the shortest and
+// 271/900 s at the longest. 131567533-131568639 of 109 starts 1507 rounds after the newest round: its doubt is 3.35 s. On servers that keep
+// rounds for 200 blocks the length of a round comes from 150 rounds, 45 s, so 44/150 s and 46/150 s: a doubt of 20.09 s. The time that the
+// answers spent on their way comes on top, up to a second here
+const doubt = (p) => secs(p.$('when').textContent.match(/uncertain by (.*?) or more/)[1]);
+test('r7 2.4 the lead: the card counts the doubt about the start of each pause, from the lengths of a round that whole seconds allow', async () => {
   const few = { ...PLAIN, servers: [{ by: 'Foundation', slots: 200 }, { by: 'Google', slots: 200 }, { by: 'Foundation', slots: 200 }] };
   for (const [sc, n, short, long] of [[PLAIN, 900, 269, 271], [few, 150, 44, 46]]) {
     const p = await page(sc);
     try {
-      await p.ask(109); const u = 1507 * (long - short) / n, w = 1102 * short / n - u;
-      assert.match(p.$('what').textContent, /^The next pause of \d+ min \d\d s starts in at most$/, `${n}: ${p.$('what').textContent}`);
-      near(card(p), w, `${n} rounds: the window`);
-      assert.ok(doubt(p) >= Math.round(u) && doubt(p) <= Math.round(u) + 1, `${n} rounds: the doubt ${doubt(p)} s, not ${u.toFixed(2)} s`);
-      assert.equal(p.$('rows').children[0].children[3].textContent, '5 min 31 s', 'the table: 1102 rounds of 0.3 s');
+      await p.ask(109); const u = 1507 * (long - short) / n;
+      assert.ok(doubt(p) === Math.floor(u) || doubt(p) === Math.floor(u) + 1, `${n} rounds: ${doubt(p)} s, not ${u.toFixed(2)} s`);
     } finally { p.rpc.stop(); }
   }
 });
-test('r7 2.4 the lead: a pause whose start is in doubt by less than a second: "about", the time of its start alone, and its window for the length', async () => {
-  const p = await page({ ...PLAIN, tip: 131406440 });                // its newest round 131567430, 107 rounds before 131567537
+
+// ---- 2.1 to 2.4 of the eighth review (Codex, 22 December): the page forecasts, and wait-for-pause.sh says when to restart. The card says one
+// length with the table, the strip and the command line; the doubt also when a pause may have begun, as "or more", since a chain that
+// changed its pace before the reading, a sleep or a clock that is set add to it; and in no state a word of when to restart
+const said = (p) => ['what', 'clock', 'when'].map((x) => p.$(x).textContent).join(' | ');
+const row = (p) => p.$('rows').children[0], barOf = (p, from) => p.$('strip').querySelectorAll('[data-rw]').find((b) => b.pause?.from === from);
+/** page() on what mainnet answered at the end of epoch 2646 (test/fixtures/border-2646.json, see border.test.mjs), a second after its newest block */
+async function recorded() {
+  const { calls } = JSON.parse(readFileSync(new URL('./fixtures/border-2646.json', import.meta.url))), answer = new Map(calls.map((c) => [JSON.stringify([c.method, c.params]), c.result]));
+  Object.assign(NETWORKS.mainnet, { rpc: ['http://one.test', 'http://two.test'], by: ['one', 'two'], rate: 1000 });
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, o) => (o?.body ? new Response(JSON.stringify(JSON.parse(o.body).map((q) => ({ jsonrpc: '2.0', id: q.id, result: answer.get(JSON.stringify([q.method, q.params])) })))) : new Response('', { status: 404 }));
+  const b = browser(1797726924); current = b; await import(`../page.js?page=${++n}`); return { ...b, back: () => { globalThis.fetch = real; } };
+}
+test('r8 2.3 mainnet at the end of epoch 2646: one length for a pause, on the card, in the table and on the strip: 41 at 5 minutes, 177 at 10, 67 at 4', async () => {
+  // by pace, 271 s for 900 rounds; the card said 4:59, 9:59 and 3:53, from the latest start to the earliest end
+  for (const [id, min, pair, length] of [[41, '300', '132461716-132462720', '5 min 01 s'], [177, '600', '132461501-132463503', '10 min 02 s'], [67, '240', '132464764-132465569', '4 min 01 s']]) {
+    const p = await recorded();
+    try {
+      p.$('min').value = min; await p.ask(id); const from = Number(pair.split('-')[0]);
+      assert.deepEqual([row(p)?.children[4].textContent, row(p)?.children[3].textContent], [pair, length], p.$('state').textContent);
+      assert.equal(p.$('what').textContent, `The next pause of ${length} starts in about`); assert.equal(p.$('clock').textContent, row(p).children[2].textContent);
+      assert.ok(barOf(p, from).getAttribute('aria-label').startsWith(`Pause of ${length}, starts in `), barOf(p, from).getAttribute('aria-label'));
+    } finally { p.back(); }
+  }
+});
+test('r8 2.4 mainnet at the end of epoch 2646, a pause of 171 on: the next one is told as a time, to the minute, and not as one to wait for', async () => {
+  const p = await recorded();                                        // 132461928-132463875: its own round at 00:37:52.7, its start at 00:37:53.9
+  try {
+    await p.ask(171); assert.equal(row(p).children[4].textContent, '132461928-132463875', p.$('state').textContent);
+    assert.equal(p.$('what').textContent, 'By the forecast a pause is on. It ends in about'); assert.match(p.$('clock').textContent, /^2 min \d\d s$/);
+    assert.equal(p.$('when').textContent, 'wait-for-pause.sh takes no pause that has begun. The next one starts at about 00:37 UTC.');
+  } finally { p.back(); }
+});
+test('r8 2.1 to 2.4 the card in each of its states: a forecast with its doubt, and no word of when to restart', async () => {
+  const seen = [], see = (p, state) => { const text = said(p); seen.push(state); assert.doesNotMatch(text, /restart|by hand|only when|reaches|wait for|at most|latest|cannot/i, `${state}: ${text}`); return text; };
+  let p = await page(PLAIN);
   try {
     await p.ask(109);
-    assert.match(p.$('what').textContent, /^The next pause of \d+ min \d\d s starts in about$/, p.$('what').textContent);
-    assert.match(p.$('when').textContent, /^at \d\d:\d\d UTC, \d\d:\d\d your time$/, p.$('when').textContent);
-    near(card(p), 1102 * 269 / 900 - 107 * 2 / 900, 'the window');
-    assert.equal(p.$('rows').children[0].children[3].textContent, '5 min 31 s', 'the table: 1102 rounds of 0.3 s');
+    assert.match(see(p, 'ahead'), /^The next pause of 5 min 31 s starts in about \| 7 min \d\d s \| at about \d\d:\d\d UTC, \d\d:\d\d your time\. The start is uncertain by 3 s or more\.$/);
+    p.$('longest').dispatch('click'); assert.match(see(p, 'longest'), /^The longest pause, \d+ min \d\d s, starts in about \| /); p.$('longest').dispatch('click');
+    p.pass(secs(p.$('clock').textContent) - 2); p.tick(); assert.match(see(p, 'may have begun'), /^The pause of 5 min 31 s may have begun\. By the forecast it begins in \| [123] s \| The start is uncertain by 3 s or more\. The command for the node no longer holds this pause\.$/);
+    p.pass(10); p.tick(); assert.match(see(p, 'on'), /^By the forecast a pause is on\. It ends in about \| 5 min \d\d s \| wait-for-pause\.sh takes no pause that has begun\. The next one starts at about \d\d:\d\d UTC\.$/);
+    p.$('min').value = '600'; p.$('min').dispatch('change'); assert.match(see(p, 'another length'), /^The next pause of 10 min 04 s starts in about \| /);
+    p.pass(16000); p.tick(); assert.match(see(p, 'none left'), /^No pause is left in the known schedule \| Come back later \| /);
   } finally { p.rpc.stop(); }
+  p = await page(PLAIN);                                             // 97 has no pause of 4 minutes: the longest one, by the forecast alike
+  try { await p.ask(97); assert.match(see(p, 'none of that length'), /^No pause of 4 minutes or longer is left in the known schedule\. The longest, 26 s, starts in about \| /); } finally { p.rpc.stop(); }
+  assert.equal(seen.length, 7);
+});
+test('r8 2.3 the bar of a pause on ends where the card says it ends, by the early bound: the clock a minute forward takes a minute off both', async () => {
+  const p = await page(PLAIN), wide = () => parseFloat(barOf(p, 131567533).style.width) / 100 * 3 * 3600;      // seconds
+  try {
+    await p.ask(109); p.pass(secs(p.$('clock').textContent) + 5); p.tick(); assert.match(p.$('what').textContent, /pause is on/, p.$('what').textContent);
+    const before = secs(p.$('clock').textContent); assert.ok(Math.abs(wide() - before) < 1.5, `${wide()} s, the card: ${before} s`);
+    p.jump(60); p.tick(); const after = secs(p.$('clock').textContent);
+    assert.ok(Math.abs(before - after - 60) < 2, `${before} s, then ${after} s`); assert.ok(Math.abs(wide() - after) < 1.5, `${wide()} s, the card: ${after} s`);
+  } finally { p.rpc.stop(); }
+});
+test('r8 2.3 the doubt in whole seconds, never more than the reading leaves open: 2.6 s is "2 s or more", and under a second nothing is said', async () => {
+  for (const [tip, want] of [[131405377, / your time\. The start is uncertain by 2 s or more\.$/], [131406440, /^at about \d\d:\d\d UTC, \d\d:\d\d your time$/]]) {      // 1170 and 107 rounds before 131567537, 2/900 s each
+    const p = await page({ ...PLAIN, tip });
+    try { await p.ask(109); assert.match(p.$('when').textContent, want, `${tip}: ${p.$('when').textContent}`); assert.match(p.$('what').textContent, /^The next pause of 5 min 31 s starts in about$/); } finally { p.rpc.stop(); }
+  }
 });

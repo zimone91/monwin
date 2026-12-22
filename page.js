@@ -96,30 +96,23 @@ function absent({ net, id }, epoch) {                                   // the s
   return `${who} is not in the active set of ${net} that the public RPC gave for epoch ${epoch}, so this page has no pauses for it. Check the number and the network.`;
 }
 
-// the times of the day are those of from + CLEAR, the round at which the countdown ends, on the card as in the table and on a bar
+// The card forecasts, and says no word of when to restart: that is for wait-for-pause.sh, which goes by the round in the log of the node. The
+// times of the day are those of from + CLEAR, the round at which the countdown ends, on the card as in the table and on a bar
 function card(list) {
   const p = list.on ?? list.rows[0], set = (what, clock, when) => { $('what').textContent = what; $('clock').textContent = clock; $('when').textContent = when; };
   if (!p) return set('No pause is left in the known schedule', 'Come back later', 'The schedule of the next epoch appears about 25 minutes before it starts.');
-  const start = day(p.from + CLEAR), times = `at ${utc(start)} UTC, ${local(start)} your time`, end = span(byE(p.to)), u = byL(p.from + CLEAR) - byE(p.from + CLEAR), w = byE(p.to) - byL(p.from + CLEAR);   // the doubt about its start, and its window from the late start to the early end
-  if (list.on) {
-    set('By the forecast a pause is on. It ends in about', end, `The script on the node goes by the newest round proposed in its log. ${list.none ? `There is no other of ${list.size} until ${utc(day(shown.knownUntil))} UTC.` : `For a full restart, wait for the next one, at ${utc(day(list.rows[0].from + CLEAR))} UTC, if it is long enough for your restart.`}`);
-    return;
-  }
-  // the countdown always runs to the late bound, and the length is the window from the late start to the early end. When the start is in
-  // doubt by 1 s or more, it says "at most". A doubt as long as the shortest that the pause can be comes first: the pause would leave by
-  // the early bound before the countdown ends
-  if (u >= 1 && w <= 0) return set('This reading cannot time the next pause by hand', '', `Its start is uncertain by ${span(u)}, more than the ${span((p.to - p.from - CLEAR) * shown.fast)} of the pause. Press Show pauses again, or let wait-for-pause.sh wait for it on the node.`);
-  const length = span(w), about = u < 1 ? 'about' : 'at most', clock = span(byL(p.from + CLEAR));
-  if (maybe(p)) return set(`The pause of ${length} may have begun. By the forecast it begins in`, clock, 'if the chain keeps its pace. Restart by hand only when this reaches 0. The command for the node no longer holds this pause.');
-  const when = u < 1 ? times : `${times}. The start is uncertain by ${span(u)}, so the countdown runs to the latest moment and the length leaves those seconds out.`;
-  if (longest) set(`The longest pause, ${length}, starts in ${about}`, clock, when);
-  else if (list.none) set(`No pause of ${list.size} is left in the known schedule. The longest, ${length}, starts in ${about}`, clock, when);
-  else set(`The next pause of ${length} starts in ${about}`, clock, when);
+  if (list.on) return set('By the forecast a pause is on. It ends in about', span(byE(p.to)), `wait-for-pause.sh takes no pause that has begun. ${list.none ? `There is no other of ${list.size} until ${utc(day(shown.knownUntil))} UTC.` : `The next one starts at about ${utc(day(list.rows[0].from + CLEAR))} UTC.`}`);
+  // the length is that of the table, of the bar and of the command line. u: what the reading itself leaves open about the start, the gap of
+  // the two bounds, in whole seconds, rounded down. A chain that changes its pace, a sleep or a clock that is set can add to it: "or more"
+  const start = p.from + CLEAR, left = byL(start), u = Math.floor(left - byE(start)), length = span(lasts(p)), doubt = u < 1 ? '' : `The start is uncertain by ${span(u)} or more.`;
+  if (maybe(p)) return set(`The pause of ${length} may have begun. By the forecast it begins in`, span(left), `${doubt} The command for the node no longer holds this pause.`.trim());
+  const which = longest ? `The longest pause, ${length},` : list.none ? `No pause of ${list.size} is left in the known schedule. The longest, ${length},` : `The next pause of ${length}`;
+  set(`${which} starts in about`, span(left), `at about ${utc(day(start))} UTC, ${local(day(start))} your time${doubt && `. ${doubt}`}`);
 }
 
 const pos = (seconds) => Math.min(100, Math.max(0, (seconds / AHEAD) * 100));                         // place on the strip, per cent
-// a bar from the start shown (first round + CLEAR), by the late bound, to the end by the early one: the part that both give
-const place = (b) => { const a = pos(byL(b.pause.from + CLEAR)), z = pos(byE(b.pause.to)); b.style.left = a + '%'; b.style.width = Math.max(0, z - a) + '%'; return b; };
+// a bar from the start shown (first round + CLEAR), by the late bound, as long as its label says; that of a pause on ends where the card says
+const place = (b) => { const p = b.pause, left = byL(p.from + CLEAR), a = pos(left), z = pos(isOn(p) ? byE(p.to) : left + lasts(p)); b.style.left = a + '%'; b.style.width = z - a + '%'; return b; };
 // the pauses on the strip: the one on and the rows, those that start within AHEAD
 const barsOf = (v) => [v.on, ...v.rows].filter(Boolean).filter((p) => byL(p.from + CLEAR) < AHEAD).sort((a, b) => a.from - b.from);
 // what a drawing of the view v holds: the pause on, the rows with their states, the bars, the caption, the hatching. A second that changes it

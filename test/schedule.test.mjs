@@ -74,7 +74,7 @@ test('the texts after the third review (Codex, 20 December): no promise beyond t
     'only when no server of another provider is left', 'does not catch every address', 'whatever ID somebody types', 'Check them yourself',
     'by a pause that starts within seconds', 'names the network and the validator'],
   'index.html': ['Its first line names the network and the validator', 'can still be refused', 'no rule of the protocol says so', 'can be in one list and not in the other'],
-  'page.js': ['newest round proposed', 'will be yours'],
+  'page.js': ['takes no pause that has begun', 'will be yours'],
   'pauses.py': ['at most %d of its rounds', 'the same length asked for', 'by the forecast'], 'wait-for-pause.sh': ['can end it', 'the wait can end', 'Neither is a rule of the protocol'] };
   for (const [name, list] of Object.entries(gone)) for (const g of list) assert.ok(!files[name].includes(g), `${name} still says "${g}"`);
   for (const [name, list] of Object.entries(kept)) for (const k of list) assert.ok(files[name].includes(k), `${name} lacks "${k}"`);
@@ -97,7 +97,7 @@ test('the texts after the fourth review (Codex, 20 December): the conditions of 
     'block 50,000 × N − 1 of epoch N', 'does not make the list younger', 'five minutes or more apart', 'may pass', 'bash 5 or later, for `EPOCHREALTIME`',
     'nothing stops the script for more than a second'],
   'index.html': ['It needs Linux and bash 5 or later', 'when the length is 4 minutes'],
-  'page.js': ['if it is long enough for your restart'],
+  'page.js': ['The next one starts at about'],
   'pauses.py': ['at most %d of its rounds from block %d', 'NEED=160, 657 rounds or more'], 'wait-for-pause.sh': ['4 to 60 rounds past your last round', 'bash 5 or later, for EPOCHREALTIME'] };
   for (const [name, list] of Object.entries(gone)) for (const g of list) assert.ok(!files[name].includes(g), `${name} still says "${g}"`);
   for (const [name, list] of Object.entries(kept)) for (const k of list) assert.ok(files[name].includes(k), `${name} lacks "${k}"`);
