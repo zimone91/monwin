@@ -795,7 +795,7 @@ test('r7 2.4 one server holds its answer for the newest block 3 s: the start unc
     p.pass(secs(tr.children[2].textContent) - 1.5); p.tick();           // past the start by the early bound, not by the late one
     assert.equal(p.$('what').textContent, `The pause of ${length} may have begun. By the forecast it begins in`);
     assert.match(p.$('clock').textContent, /^[12] s$/, 'the countdown by the late bound, 1.5 s away');
-    assert.match(p.$('when').textContent, new RegExp(`^The start is uncertain by ${u} s or more\\. The command for the node no longer holds this pause\\.$`), p.$('when').textContent);
+    assert.match(p.$('when').textContent, new RegExp(`^The start is uncertain by ${u} s or more\\. This pause is not in the command\\.$`), p.$('when').textContent);
     assert.equal(p.$('rows').children[0].children[2].textContent, 'may have begun'); assert.ok(!pairs(p.$('code').textContent).includes(`${from}-${to}`), p.$('code').textContent);
     p.tick(); assert.equal(p.$('rows').children[0].children[2].textContent, 'may have begun', 'the next second');
     p.pass(3); p.tick();
@@ -868,7 +868,7 @@ test('r7 2.2 the lead: the clock 55 min forward, inside a pause by the early bou
     await p.ask(109); p.jump(3300); p.tick();                     // 131576549-131577465 of 109: +3156.9 s to +3430.5 s
     const tr = p.$('rows').children[0]; assert.equal(tr.children[4].textContent, '131576549-131577465'); assert.equal(tr.children[2].textContent, 'may have begun');
     assert.equal(p.$('what').textContent, `The pause of ${tr.children[3].textContent} may have begun. By the forecast it begins in`);
-    assert.match(p.$('when').textContent, /^The start is uncertain by 55 min \d\d s or more\. The command for the node no longer holds this pause\.$/, p.$('when').textContent);
+    assert.match(p.$('when').textContent, /^The start is uncertain by 55 min \d\d s or more\. This pause is not in the command\.$/, p.$('when').textContent);
     assert.ok(!pairs(p.$('code').textContent).includes('131576549-131577465'), p.$('code').textContent);
   } finally { p.rpc.stop(); }
 });
@@ -918,18 +918,18 @@ test('r7 2.6 PLAIN, 109: 131567533-131568639 is on at +470 s and ends at +782.7 
     assert.equal(p.$('caption').textContent, caption, 'the caption before a new drawing');
   } finally { p.rpc.stop(); }
 });
-// the schedule of PLAIN is known until about +4.16 h: from about +4130 s the end of the strip is hatched (the early bound counts by the
-// shortest round); from +4286 s to +6977 s nothing else on the page changes
+// the schedule of PLAIN is known until about +4.18 h: from about +4243 s the end of the strip is hatched (by the late bound and the longest
+// round, as the bars are placed); from +4286 s to +6977 s nothing else on the page changes
 test('r7 2.6 PLAIN, 109: the hatched part moves on every second, as a new drawing would place it', async () => {
   const p = await page(PLAIN);
   try {
     await p.ask(109); const hatch = () => p.$('strip').querySelector('u')?.style.left;
     // it comes at the second the end of the schedule comes within three hours, while nothing else changes (the lead's n5)
-    p.pass(4110); p.tick(); assert.equal(hatch(), undefined, 'hatching before the end of the schedule is within three hours');
+    p.pass(4225); p.tick(); assert.equal(hatch(), undefined, 'hatching before the end of the schedule is within three hours');
     p.pass(40); p.tick(); assert.ok(hatch(), 'no hatching once the end of the schedule is within three hours');
     p.pass(250); p.tick(); const at = hatch(); assert.ok(at, 'no hatching');
     p.pass(30); p.tick(); const ticked = hatch(); assert.notEqual(ticked, at, 'the hatching stays where it was');
-    p.$('longest').dispatch('click'); p.$('longest').dispatch('click');          // a moment later: the early bound has moved on a little
+    p.$('longest').dispatch('click'); p.$('longest').dispatch('click');          // a moment later: the late bound has moved on a little
     assert.ok(Math.abs(parseFloat(hatch()) - parseFloat(ticked)) < 0.001, `a new drawing puts it at ${hatch()}, not ${ticked}`);
   } finally { p.rpc.stop(); }
 });
@@ -1119,7 +1119,7 @@ test('r8 2.1 to 2.4 the card in each of its states: a forecast with its doubt, a
     await p.ask(109);
     assert.match(see(p, 'ahead'), /^The next pause of 5 min 31 s starts in about \| 7 min \d\d s \| at about \d\d:\d\d UTC, \d\d:\d\d your time\. The start is uncertain by 3 s or more\.$/);
     p.$('longest').dispatch('click'); assert.match(see(p, 'longest'), /^The longest pause, \d+ min \d\d s, starts in about \| /); p.$('longest').dispatch('click');
-    p.pass(secs(p.$('clock').textContent) - 2); p.tick(); assert.match(see(p, 'may have begun'), /^The pause of 5 min 31 s may have begun\. By the forecast it begins in \| [123] s \| The start is uncertain by 3 s or more\. The command for the node no longer holds this pause\.$/);
+    p.pass(secs(p.$('clock').textContent) - 2); p.tick(); assert.match(see(p, 'may have begun'), /^The pause of 5 min 31 s may have begun\. By the forecast it begins in \| [123] s \| The start is uncertain by 3 s or more\. This pause is not in the command\.$/);
     p.pass(10); p.tick(); assert.match(see(p, 'on'), /^By the forecast a pause is on\. It ends in about \| 5 min \d\d s \| wait-for-pause\.sh takes no pause that has begun\. The next one starts at about \d\d:\d\d UTC\.$/);
     p.$('min').value = '600'; p.$('min').dispatch('change'); assert.match(see(p, 'another length'), /^The next pause of 10 min 04 s starts in about \| /);
     p.pass(16000); p.tick(); assert.match(see(p, 'none left'), /^No pause is left in the known schedule \| Come back later \| /);
@@ -1160,4 +1160,32 @@ test('r8 2.3 the lead: "your time" is that of the computer, on the card and in t
       assert.equal((min(here) - min(there) + 1440) % 1440, 330, p.$('when').textContent); assert.deepEqual([row(p).children[0].textContent, row(p).children[1].textContent], [there, here]);
     } finally { p.rpc.stop(); }
   } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
+});
+
+// ---- the ninth review (Codex, 22 December), after the release 1, 2 and 7: two things that round 9 itself had broken, and a state no test showed
+test('r9 1 the strip: no bar reaches under the hatched part, where a pointer finds no tip: the last known pause of 60, a second on, and with the clock 650 s forward', async () => {
+  const p = await page({ ...PLAIN, tip: 131420000 }), hatch = () => parseFloat(p.$('strip').querySelector('u')?.style.left);
+  const end = () => Math.max(...p.$('strip').querySelectorAll('[data-rw]').map((b) => parseFloat(b.style.left) + parseFloat(b.style.width)));
+  try {
+    await p.ask(60); assert.ok(pairs(p.$('code').textContent).includes('131614031-131615966'), p.$('code').textContent);     // in the command, and known to its end
+    for (const [step, move] of [['at the reading', () => {}], ['a second on', () => { p.pass(1); p.tick(); }], ['650 s forward', () => { p.jump(650); p.tick(); }]]) {
+      move(); assert.ok(barOf(p, 131614031), `${step}: no bar of it`);
+      assert.ok(end() <= hatch() + 1e-9, `${step}: a bar ends at ${end()} %, the hatched part begins at ${hatch()} %`);
+    }
+  } finally { p.rpc.stop(); }
+});
+test('r9 2 a short pause shown for want of others may have begun: the card says that it is not in the command, which never held it', async () => {
+  const p = await page(PLAIN);                                          // 97: the longest is 131613909-131613999, 26 s, over four hours on, its start in doubt by 1 min 46 s there
+  try {
+    await p.ask(97); const none = 'No pause of 4 minutes or longer to wait for.'; assert.equal(p.$('code').textContent, none);
+    p.pass(14312); p.tick(); assert.equal(p.$('code').textContent, none);
+    assert.match(said(p), /^The pause of 26 s may have begun\. By the forecast it begins in \| [^|]+ \| The start is uncertain by 1 min 4\d s or more\. This pause is not in the command\.$/);
+  } finally { p.rpc.stop(); }
+});
+test('r9 7 pauses of the length asked for, but none of 657 rounds: the page says why there is no command, and that "ahead" is by the forecast', async () => {
+  const p = await page({ ...PLAIN, round_seconds: 4 });                 // 97 at 4 s a round: 131613909-131613999 lasts 5 min 44 s in 90 rounds
+  try {
+    await p.ask(97); assert.ok(p.$('rows').children.length > 0, p.$('state').textContent); assert.equal(p.$('copy').hidden, true);
+    assert.equal(p.$('code').textContent, 'No pause of 4 minutes or longer has both the 657 rounds that wait-for-pause.sh needs with NEED=160 and a first round still ahead by the forecast, so there is no command.');
+  } finally { p.rpc.stop(); }
 });

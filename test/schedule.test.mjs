@@ -192,6 +192,34 @@ test('the texts of round 9: a forecast on the page, the script that says when, w
   whole(html, ['      <p class="rw-card-note">These times are a forecast from the moment the page read the chain. They can be off by seconds or by minutes, and the page may not notice, however fresh the reading looks: '
     + 'the chain can change its pace, and your computer can sleep or have its clock set. Do not restart by them. <code>wait-for-pause.sh</code> says when: it goes by the round itself, from the log of your node. '
     + 'How to use it is below, for a restart by hand too.</p>'], 'the note on the card');
+  // every line that a person copies to a terminal, whole, and what stands beside it: the restart, the upgrade, the header of the script and the
+  // command of the page. The command has to stand after &&, so that nothing runs when the script refuses, and it runs with nobody there
+  const RESTART = 'systemctl restart monad-bft monad-execution monad-rpc', LIST = '131601362-131602431 131604765-131605913', PLAIN = `NEED=${chain.NEED} bash wait-for-pause.sh "$PAUSES" && ${RESTART}`, UPGRADE = 'NEED=300 bash wait-for-pause.sh "$PAUSES" && bash my-upgrade.sh';
+  const rounds = LIST.split(/[ -]/).map(Number); assert.ok(rounds.every((x, i) => i === 0 || x > rounds[i - 1]) && rounds[1] - rounds[0] >= chain.TAKES && rounds[3] - rounds[2] >= chain.TAKES, 'the pauses of the example are not such as the script takes');
+  assert.deepEqual(readme.split('```').filter((b) => b.startsWith('bash\n')).map((b) => b.slice(5, -1)), [`PAUSES="${LIST}"\n${PLAIN}`, UPGRADE, RECIPE], 'the commands of README.md');
+  assert.deepEqual(html.match(/<pre\b.*<\/pre>/g), ['<pre id="rw-code">Type your validator ID above, then the pauses stand here.</pre>', ...[RECIPE, UPGRADE].map((c) => `<pre>${c.replaceAll('&', '&amp;')}</pre>`)], 'the commands of index.html');
+  assert.ok(page.includes('\\nNEED=${NEED} bash wait-for-pause.sh "$PAUSES" && ' + RESTART + '`'), 'the command that page.js writes is not that of README.md');
+  assert.equal(sh.split('\n')[3], `#   NEED=${chain.NEED} bash wait-for-pause.sh "${LIST}" && ${RESTART}`, 'the command in the header of the script');
+  whole(sh, ['# Run it inside tmux. The wait can take an hour, and a lost connection can end it. What you put after && runs on its own when the', '# pause starts, so it has to bring the node back without you.'], 'what the header of the script says of the command');
+  const need = '`NEED`', second = `${HANDOFF} (a second)`;
+  whole(readme, ['4. Paste the pauses and the command. For a plain restart:', '', '```bash', `PAUSES="${LIST}"`, PLAIN, '```', '', 'Leave out `monad-rpc` if your node does not run it. This restart starts the services again and does not check that the node is in sync.', '',
+    `${need} is how many seconds your command needs, from the moment the script returns until the node is in sync again. The default, ${chain.NEED}, is our plain restart of 77 seconds with room to spare. `
+    + `An upgrade, a reboot or a long sync takes longer: measure it on your own node and set ${need} to that, for example \`NEED=300\`. The script counts a round as ${FAST / 1000} seconds (see Limits). `
+    + `It takes the first pause ahead that holds ${need} and ${HANDOFF + CLEAR + clocks} rounds more, and skips shorter ones: ${CLEAR} rounds for your last block to get out, ${clocks} for the clocks (${two} seconds and a round) and ${second} for the step to your command. `
+    + 'At the start it checks once more, with the real age of the newest round in the log, counted up to the next millisecond, so a pause that only just fits can still be refused then. '
+    + `It returns 0 only when the pause has begun and ${need} still fits into what is left of it, as long as the list is right, the assumptions under Limits hold, and nothing stops the script for more than a second between that last check and your command: `
+    + 'the whole delay from its last look at the clock to your command has to fit into that second.', '',
+    '**What stands after `&&` runs by itself when the pause starts.** You may be away by then, so it has to bring the node back and check that it is in sync, without you. '
+    + 'A command that only stops the node would leave it down, and a failed upgrade can leave it stopped too: try the way back on testnet first.', '',
+    `For an upgrade, write a script that stops the node, installs the new version and starts it again, and put it in place of the restart, with the ${need} that it takes:`, '', '```bash', UPGRADE, '```', '',
+    'Read the release notes, prepare the config and download the packages before the wait, so that the stop stays short.', ''], 'the restart and the upgrade of README.md');
+  whole(html, ['    <p><code>NEED</code> is how many seconds your command needs, from the moment the script returns until the node is in sync again. ' + `A plain restart of ours took 77 seconds, so ${chain.NEED} leaves room. `
+    + 'An upgrade, a reboot or a long sync takes longer: measure it on your own node and set <code>NEED</code> to that. The script skips a pause that leaves less than <code>NEED</code> after its start. '
+    + `It assumes that a round takes at least ${FAST / 1000} seconds and that the clocks differ by less than ${two} seconds; no rule of the protocol says so. `
+    + 'At the start it checks again, with the age of the newest round counted up, so a pause that only just fits can still be refused then. From that check to your command it allows a second at most.</p>',
+    '    <p><strong>What stands after <code>&amp;&amp;</code> runs by itself when the pause starts,</strong> maybe when you are away. So it has to bring the node back and check that it is in sync, without you. '
+    + 'The plain restart above does not check that. A failed upgrade can leave the node stopped: try the way back on testnet first.</p>',
+    '    <p>For an upgrade, write a script that stops the node, installs the new version and starts it again. Try it on testnet and put it in place of the restart:</p>', `    <pre>${UPGRADE.replaceAll('&', '&amp;')}</pre>`], 'the upgrade of index.html');
   // the numbers of the lead's check of 22 December on four weeks of our own blocks (KB monwin-check/r8-length/r8-drift-28days.txt)
   inOrder('the paragraph on the times of the page', line('Do not restart by the times of the page'), ['They are a forecast', 'from 24 November to 22 December 2026, we tried 120,000 random moments.',
     'A countdown of five minutes ended before the validator\'s own last block in 0.6 % of them, and one of an hour in 2.3 %.', 'its clock is set back meanwhile', 'the page may not notice', 'The script goes by the round itself, from the log of the node']);

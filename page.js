@@ -107,19 +107,20 @@ function card(list) {
   // the length is that of the table, of the bar and of the command line. u: what the reading itself leaves open about the start, the gap of
   // the two bounds, in whole seconds, rounded down. A chain that changes its pace, a sleep or a clock that is set can add to it: "or more"
   const start = p.from + CLEAR, left = byL(start), u = Math.floor(left - byE(start)), length = span(lasts(p)), doubt = u < 1 ? '' : `The start is uncertain by ${span(u)} or more.`;
-  if (maybe(p)) return set(`The pause of ${length} may have begun. By the forecast it begins in`, span(left), `${doubt} The command for the node no longer holds this pause.`.trim());
+  if (maybe(p)) return set(`The pause of ${length} may have begun. By the forecast it begins in`, span(left), `${doubt} This pause is not in the command.`.trim());
   const which = longest ? `The longest pause, ${length},` : list.none ? `No pause of ${list.size} is left in the known schedule. The longest, ${length},` : `The next pause of ${length}`;
   set(`${which} starts in about`, span(left), `at about ${utc(day(start))} UTC, ${local(day(start))} your time${doubt && `. ${doubt}`}`);
 }
 
 const pos = (seconds) => Math.min(100, Math.max(0, (seconds / AHEAD) * 100));                         // place on the strip, per cent
-// a bar from the start shown (first round + CLEAR), by the late bound, as long as its label says; that of a pause on ends where the card says
+// a bar from the start shown (first round + CLEAR), by the late bound, as long as its label says; that of a pause on ends where the card says.
+// The hatched part begins at the end of the known schedule, by the late bound too: so no bar reaches under it, where a pointer finds no tip
 const place = (b) => { const p = b.pause, left = byL(p.from + CLEAR), a = pos(left), z = pos(isOn(p) ? byE(p.to) : left + lasts(p)); b.style.left = a + '%'; b.style.width = z - a + '%'; return b; };
 // the pauses on the strip: the one on and the rows, those that start within AHEAD
 const barsOf = (v) => [v.on, ...v.rows].filter(Boolean).filter((p) => byL(p.from + CLEAR) < AHEAD).sort((a, b) => a.from - b.from);
 // what a drawing of the view v holds: the pause on, the rows with their states, the bars, the caption, the hatching. A second that changes it
 // draws everything again (tick)
-const shape = (v) => JSON.stringify([v.on?.from ?? null, v.rows.slice(0, ROWS).map((p) => [p.from, maybe(p)]), barsOf(v).map((p) => p.from), v.caption, pos(byE(shown.knownUntil)) < 100]);
+const shape = (v) => JSON.stringify([v.on?.from ?? null, v.rows.slice(0, ROWS).map((p) => [p.from, maybe(p)]), barsOf(v).map((p) => p.from), v.caption, pos(byL(shown.knownUntil)) < 100]);
 /**
  * The answer drawn whole, or nothing of it: when a part cannot be drawn, the answer goes, with a word that says so, and no part of it
  * stays beside a part of another one. True when it was drawn.
@@ -130,7 +131,7 @@ function whole(f) {
 }
 function draw() { return !!shown && whole(() => paint(view())); }
 function paint(v) {
-  const { on, rows, fit, caption } = v, list = rows.slice(0, ROWS), held = doc.activeElement?.dataset?.rw, end = pos(byE(shown.knownUntil)), bars = barsOf(v);
+  const { on, rows, fit, caption } = v, list = rows.slice(0, ROWS), held = doc.activeElement?.dataset?.rw, end = pos(byL(shown.knownUntil)), bars = barsOf(v);
   drawn = shape(v);
   $('strip').replaceChildren(...bars.map((p) => {                      // a bar is no button: it shows a pause and its tip, nothing more
     const b = make('span', { className: 'rw-bar', tabIndex: 0 }); b.dataset.rw = 'bar-' + p.from; b.setAttribute('role', 'img'); b.setAttribute('aria-label', 'Pause of ' + describe(p));
@@ -184,7 +185,7 @@ function tick() {
     if (shape(v) !== drawn) return paint(v);                        // a pause began, may have begun or is over, a new one came within reach: all again
     for (const tr of $('rows').children) if (tr.dataset.may !== '1') tr.children[2].textContent = span(byL(Number(tr.dataset.from) + CLEAR));
     for (const b of $('strip').querySelectorAll('[data-rw]')) { place(b); b.setAttribute('aria-label', 'Pause of ' + describe(b.pause)); }
-    const u = $('strip').querySelector('u'); if (u) u.style.left = pos(byE(shown.knownUntil)) + '%';
+    const u = $('strip').querySelector('u'); if (u) u.style.left = pos(byL(shown.knownUntil)) + '%';
     card(v); tip(); who(); fresh(); showCommand(v.fit);           // the version only while the list is fresh, the command only while its first pause is ahead
   });
 }

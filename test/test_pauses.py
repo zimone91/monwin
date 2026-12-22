@@ -124,17 +124,21 @@ class Pauses(unittest.TestCase):
             c = pauses.Chain("mainnet"); sent = dict(zip(c.pair, (first, second)))
             c.one = lambda i, calls, read: read(pauses.Got([{"number": "0x3e8", "timestamp": hex(1797600000), "slotNumber": "0x1388"}], sent[c.pair[i]], (102, 9)))
             self.assertEqual(c.height()[3:5], (100, 7), "the clock of the computer, and the one that does not jump")
-    def test_main_counts_by_the_shortest_round(self):   # Codex: the first round of 131609516-131610596 is 12 rounds ahead, 3.59 s ago: gone by 269/900 s a round, not by 0.3
+    # Codex: the first round of 131609516-131610596 is 12 rounds ahead of the newest one. 3.59 s after the question PAUSES leaves it out by the
+    # shortest round, 269/900 s, and would not by 0.3. 4.91 s after it, 4.81 s after the answer, its start is 16 rounds ahead: not yet by the
+    # longest round, 271/900 s, so the list still holds it as one that may have begun, and would not by 0.3
+    def test_main_counts_by_the_shortest_and_the_longest_round(self):
         import contextlib, io, re
         T, told = 1797600000, [{"s": s, "b": 131448514, "slot": 131609504, "t": 0, "sent": (0, 0), "came": (0.1, 0.1)} for s in ("A", "B")]
         r = {"net": "mainnet", "id": 109, "epoch": 2629, "in_set": True, "head": 131448484, "round": 131609474, "pace": 0.3, "fast": 269 / 900, "slow": 271 / 900, "tip": 131609504, "latest": 131448514, "head_time": T,
              "tip_time": T, "told": told, "pair": ["A", "B"], "known_until": 131616000, "turns": 3, "pauses": [(131609516, 131610596), (131611000, 131612000)]}
-        real, out = (pauses.find_pauses, pauses.time), io.StringIO()
-        pauses.find_pauses, pauses.time = lambda *a: r, types.SimpleNamespace(time=lambda: 3.59, monotonic=lambda: 3.59)
-        try:
-            with contextlib.redirect_stdout(out): pauses.main(["109"])
-        finally: pauses.find_pauses, pauses.time = real
-        self.assertEqual(re.search('PAUSES="([^"]*)"', out.getvalue()).group(1), "131611000-131612000", out.getvalue())
-        self.assertIn("131609516-131610596\n", out.getvalue(), "in the list, as it has not come to its start")
+        for now, row in ((3.59, "  131609516-131610596\n"), (4.91, "  131609516-131610596  may have begun\n")):
+            real, out = (pauses.find_pauses, pauses.time), io.StringIO()
+            pauses.find_pauses, pauses.time = lambda *a: r, types.SimpleNamespace(time=lambda: now, monotonic=lambda: now)
+            try:
+                with contextlib.redirect_stdout(out): pauses.main(["109"])
+            finally: pauses.find_pauses, pauses.time = real
+            self.assertEqual(re.search('PAUSES="([^"]*)"', out.getvalue()).group(1), "131611000-131612000", "%s s: %s" % (now, out.getvalue()))
+            self.assertIn(row, out.getvalue(), "%s s after the question" % now)
 
 if __name__ == "__main__": unittest.main()
