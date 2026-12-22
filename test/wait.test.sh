@@ -242,4 +242,56 @@ check young-1999999-us-ahead 0 '^fresh -1999$' yg 1699999998.000001 170000000000
 check young-2000000-us-ahead 0 '^fresh -2000$' yg 1699999998.000000 1700000000000
 check young-2000001-us-ahead 1 '' yg 1699999997.999999 1700000000000
 
+# ---- the ninth review (Codex, 22 December): the recipe for a restart by hand, the line of the README itself (the page has the same one, see
+# schedule.test.mjs). The node asks, and it counts the seconds of the answer, so a question that reaches a screen late starts nothing. Each case
+# runs the line in an interactive bash on a terminal of its own, all at once, with a pretend log (round 999, then 1004) and a pretend systemctl
+# that only notes what it was asked. The block has a folder of its own: $T is a stamp by now
+D=$(mktemp -d) && [ -n "$D" ] && [ -d "$D" ] && mkdir "$D/bin" || { echo "cannot make a temporary folder"; exit 1; }
+trap 'rm -rf -- "$D"' EXIT
+RECIPE=$(grep '^NEED=[0-9]* bash wait-for-pause\.sh "\$PAUSES".* read ' README.md)
+need=$(sed -nE 's/^NEED=([0-9]+) .*/\1/p' <<<"$RECIPE"); secs=$(sed -nE 's/.* read -rt ([0-9]+) -p .*/\1/p' <<<"$RECIPE"); plain=$(sed -nE 's/.*NEED=\$\{NEED:-([0-9]+)\}.*/\1/p' wait-for-pause.sh)
+SHORT=${RECIPE/ -rt $secs / -rt 3 }                                 # the same line with 3 seconds for the answer
+belong() { [ -n "$secs" ] && [ "$need" = $((plain + secs)) ] && [[ $RECIPE == *"within $secs seconds: "* ]] && echo "$plain and $secs are $need"; }
+once() { [ -n "$secs" ] && [ "$(grep -o -- "-rt $secs " <<<"$RECIPE" | wc -l)" = 1 ] && [ "$(grep -o -- '-rt 3 ' <<<"$SHORT" | wc -l)" = 1 ] && [ "${SHORT/ -rt 3 / -rt $secs }" = "$RECIPE" ]; }
+check recipe-its-numbers-belong-together 0 '^[0-9]+ and [0-9]+ are [0-9]+$' belong
+check recipe-its-seconds-are-cut-in-one-place 0 '' once
+cat > "$D/bin/journalctl" <<'J'
+#!/bin/bash
+echo >> "$Q.calls"; r=1004; [ "$(wc -l < "$Q.calls")" -gt 1 ] || r=999
+printf '{"fields":{"message":"proposed_block","round":"%s","block_ts_ms":"%s"}}\n' "$r" "$(date +%s%3N)"
+J
+printf '#!/bin/bash\necho "$*" >> "$Q.asked"\n' > "$D/bin/systemctl"; chmod +x "$D/bin/journalctl" "$D/bin/systemctl"
+cat > "$D/ask.py" <<'A'
+# LINE PAUSES WHEN KEYS: KEYS and Enter go to the terminal WHEN seconds after the question, or at "wait", while the script waits; "-": none.
+# Then what the terminal showed, a bell as <BEL>, what systemctl was asked, and how often
+import os, pty, select, signal, sys, time
+text, pauses, when, keys = sys.argv[1:]; pid, fd = pty.fork(); seen = b""
+if pid == 0: os.execvp("bash", ["bash", "--noprofile", "--norc", "-i"])
+def pump(seconds, *marks):                                          # reads what the terminal shows for so long, or until one of the marks is there
+    global seen
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and not any(m in seen for m in marks):
+        if select.select([fd], [], [], .05)[0]:
+            try: seen += os.read(fd, 65536)
+            except OSError: return
+def put(s): os.write(fd, s.encode() + b"\n")
+pump(10, b"$ "); put('PAUSES="%s"' % pauses); pump(.3); put(text)
+if when == "wait": pump(.5); put(keys)
+pump(30, b"\aThe pause has begun.", b"is ahead and long enough")    # the bell itself: the line that was typed in shows \a
+if when not in ("wait", "-"): pump(float(when)); put(keys)
+pump(5); os.kill(pid, signal.SIGKILL)
+note = os.environ["Q"] + ".asked"; ran = open(note).read().splitlines() if os.path.exists(note) else []
+print(seen.decode(errors="replace").replace("\a", "<BEL>").replace("\r", "")); print("\n".join("systemctl " + x for x in ran)); print("restarts: %d" % len(ran))
+A
+ask() { env Q="$D/$1" PATH="$D/bin:$PATH" TMUX=x PS1='$ ' TERM=dumb python3 -I "$D/ask.py" "$SHORT" "$2" "$3" "$4" > "$D/$1.out" 2>&1 & }
+ask in-time 1000-2000 1 y; ask late 1000-2000 4.5 y; ask silent 1000-2000 - ''; ask no 1000-2000 1 n; ask early-enter 1000-2000 wait ''; ask early-y 1000-2000 wait y; ask no-pause 1000-1500 1 y; wait
+question="^<BEL>The pause has begun\\. To restart, type y and press Enter within $secs seconds: "
+check recipe-y-in-time-restarts-once 0 "$question ;; ^systemctl restart monad-bft monad-execution monad-rpc\$ ;; ^restarts: 1\$" cat "$D/in-time.out"
+check recipe-y-after-its-time-starts-nothing 0 "$question ;; y: command not found ;; ^restarts: 0\$" cat "$D/late.out"
+check recipe-no-answer-starts-nothing 0 "$question ;; ^restarts: 0\$" cat "$D/silent.out"
+check recipe-another-answer-starts-nothing 0 "$question ;; ^restarts: 0\$" cat "$D/no.out"
+check recipe-enter-before-the-question-is-a-no 0 "$question ;; ^restarts: 0\$" cat "$D/early-enter.out"
+check recipe-y-before-the-question-is-a-yes 0 "$question ;; ^systemctl restart monad-bft monad-execution monad-rpc\$ ;; ^restarts: 1\$" cat "$D/early-y.out"
+check recipe-an-error-of-the-script-asks-nothing 0 "no pause of the list is ahead and long enough ;; y: command not found ;; ^restarts: 0\$" cat "$D/no-pause.out"
+
 echo "failed: $bad"; [ "$bad" = 0 ]
