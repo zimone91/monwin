@@ -11,7 +11,7 @@ far from any start. With the same data, the same length of a round and the same 
 pauses as the command of the page. Each counts from its own reading, so even two readings made at once can differ by a pause
 that starts within seconds, by one whose length is right at the limit, or by one at the end of the known schedule. The last line
 can go straight to wait-for-pause.sh, which checks the pauses again by the log of the node. Do not restart by the times printed
-here: they are a forecast, and the script says when."""
+here: they are a forecast, and the script starts your command by the round in that log."""
 import bisect, datetime as dt, json, random, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -521,7 +521,7 @@ def main(args):
         for a, b in good:                                    # when the countdown ends; the length rounded as on the page (Math.round)
             s = int(lasts(a, b) + 0.5); lines.append("  %s UTC  %2d min %02d s  %d-%d%s" % (utc(a + CLEAR), s // 60, s % 60, a, b, "  may have begun" if a + CLEAR <= early else ""))
     except (ValueError, OverflowError, OSError): sys.exit(dates)          # fromtimestamp: a time that is no date after all
-    if good: lines.append("These times are a forecast, to the minute. Do not restart by them: wait-for-pause.sh says when, by the round in the log of the node.")
+    if good: lines.append("These times are a forecast, to the minute. Do not restart by them: wait-for-pause.sh starts your command when the pause has begun, by the round in the log of the node.")
     if (early - late) * pace >= 1: lines.append("The newest round is uncertain by %d s or more. PAUSES leaves out every pause that may have begun by the highest round a server named." % int((early - late) * pace))
     if any(p not in takes for p in good): lines.append("PAUSES holds only pauses whose first round is still ahead by the forecast and that hold %d rounds or more, as wait-for-pause.sh needs with NEED=%d. The script checks them again by the log of the node. Among the pauses of %d s and longer, PAUSES holds the first %d such pauses in the order of time." % (TAKES, NEED, short, ROWS))
     lines.append('PAUSES="%s"' % " ".join("%d-%d" % p for p in takes))

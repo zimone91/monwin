@@ -26,8 +26,9 @@ The page can also show the name of a validator and whether its node runs the ver
 4. Paste the pauses and the command. For a plain restart:
 
 ```bash
+# mainnet, validator 109
 PAUSES="131601362-131602431 131604765-131605913"
-NEED=160 bash wait-for-pause.sh "$PAUSES" && systemctl restart monad-bft monad-execution monad-rpc
+env NEED=160 bash wait-for-pause.sh "$PAUSES" && systemctl restart monad-bft monad-execution monad-rpc
 ```
 
 Leave out `monad-rpc` if your node does not run it. This restart starts the services again and does not check that the node is in sync.
@@ -36,21 +37,15 @@ Leave out `monad-rpc` if your node does not run it. This restart starts the serv
 
 **What stands after `&&` runs by itself when the pause starts.** You may be away by then, so it has to bring the node back and check that it is in sync, without you. A command that only stops the node would leave it down, and a failed upgrade can leave it stopped too: try the way back on testnet first.
 
+If you want to be there when your command runs, stay at the terminal. Before you paste the line, decide whether to restart: from then on everything runs by itself. Do not take the end of the script as a signal to restart by hand: what it prints can reach your screen late, for example if your computer slept. Ctrl-C ends the wait, and your command does not run. Once your command has started, do not interrupt it: an upgrade cut off between the stop and the start can leave the node stopped. A late screen can still show the wait by then, so press Ctrl-C only well before the pause.
+
 For an upgrade, write a script that stops the node, installs the new version and starts it again, and put it in place of the restart, with the `NEED` that it takes:
 
 ```bash
-NEED=300 bash wait-for-pause.sh "$PAUSES" && bash my-upgrade.sh
+env NEED=300 bash wait-for-pause.sh "$PAUSES" && bash my-upgrade.sh
 ```
 
 Read the release notes, prepare the config and download the packages before the wait, so that the stop stays short.
-
-To restart by hand, let the node ask you when the pause has begun. Set `PAUSES` as above, but do not run the line with the restart: it restarts the node by itself when the pause starts. Run this line instead:
-
-```bash
-NEED=180 bash wait-for-pause.sh "$PAUSES" && read -rt 20 -p $'\aThe pause has begun. To restart, type y and press Enter within 20 seconds: ' A && [ "$A" = y ] && systemctl restart monad-bft monad-execution monad-rpc
-```
-
-The question comes when the pause has begun by the log of the node, with a beep if your terminal makes one. The node counts the 20 seconds itself, from the moment it asks. A later answer starts nothing, even if the question has only just reached your screen because your computer slept or the connection froze. Any other answer, or none, leaves the node as it is. For another try, run the line again: the script takes no pause that has begun, and waits for the next one of the list that is long enough. What you type while the script waits counts as your answer too: Enter alone means no, and a y with Enter restarts the node as soon as the pause begins. If the script stops with an error, no question comes. `NEED` is our 160 and the 20 seconds for your answer. For an upgrade, put your script in place of the restart and set `NEED` to the time it takes, and 20 more. Here too, leave out `monad-rpc` if your node does not run it.
 
 The numbers are rounds: your last one before the pause and your first one after it. Where the start of the next epoch is not known exactly, a round that may be yours counts as yours. The script reads the round of the newest proposed block from the log of `monad-ledger-tail`, so that service has to run. It takes the highest round it can read there. A round is 1 to 15 digits, in a string or as a whole JSON number. If the log gives that round a time it cannot read, or two times, or if a proposed block gives its round in another form, or a line of the log gives a key twice, the read finds no round at all and does not fall back to an older one. A later read may find one. For the script the pause has started when that round is at least 4 past your last round, whether or not your own block is in the log. It changes nothing on the machine. It returns an error, and the command after `&&` does not run, if the log shows no fresh round, the pairs of the list do not follow each other, no pause of the list is ahead and long enough, the pause it takes ends more than 60,000 rounds after the round in the log, the round does not come in time, or at the start the round in the log is no longer fresh or too little of the pause is left. It also refuses when it first sees the pause more than 60 rounds after your last round, however much of it is left: for `1000-2000`, round 1061 is too late. Once it has taken a pause, such an error ends the run. It does not go on to the next pause of the list.
 

@@ -38,8 +38,8 @@ test('the command for the node holds only pauses of the chosen length or longer,
     assert.doesNotMatch(p.$('code').textContent, /PAUSES=/, p.$('code').textContent);
     p.$('longest').dispatch('click');
     await p.ask(109);
-    const code = p.$('code').textContent, pairs = code.match(/PAUSES="([^"]+)"/)[1].split(' ').map((x) => x.split('-').map(Number));
-    assert.match(code, /\nNEED=160 bash wait-for-pause\.sh "\$PAUSES" && /, code);
+    const code = p.$('code').textContent, list = code.match(/PAUSES="([^"]+)"/)[1], pairs = list.split(' ').map((x) => x.split('-').map(Number));
+    assert.equal(code, `# mainnet, validator 109\nPAUSES="${list}"\nenv NEED=160 bash wait-for-pause.sh "$PAUSES" && systemctl restart monad-bft monad-execution monad-rpc`);
     for (const [a, b] of pairs) assert.ok((b - a) * 0.3 >= 239.9, `${a}-${b} is shorter than 4 minutes`);
   } finally { p.rpc.stop(); }
 });
@@ -1079,7 +1079,7 @@ test('r7 2.4 the lead: the card counts the doubt about the start of each pause, 
   }
 });
 
-// ---- 2.1 to 2.4 of the eighth review (Codex, 22 December): the page forecasts, and wait-for-pause.sh says when to restart. The card says one
+// ---- 2.1 to 2.4 of the eighth review (Codex, 22 December): the page forecasts, and wait-for-pause.sh starts the command. The card says one
 // length with the table, the strip and the command line; the doubt also when a pause may have begun, as "or more", since a chain that
 // changed its pace before the reading, a sleep or a clock that is set add to it; and in no state a word of when to restart
 const said = (p) => ['what', 'clock', 'when'].map((x) => p.$(x).textContent).join(' | ');

@@ -953,8 +953,8 @@ for (const [slots, n] of [[1022, 900], [500, 400], [200, 150]]) test(`r7 2.4 the
 
 // 2.1 to 2.5 of the eighth review (Codex, 22 December): the command line forecasts too. It says so under the times it prints, and the doubt
 // about the newest round, 12 blocks of 0.3 s here, as "or more" in whole seconds rounded down; without a pause to list there is no time to warn of
-test('r8 2.4 the command line: under its times that they are a forecast and that the script says when, the doubt rounded down and "or more"; nothing of the times when it lists none', async () => {
-  const warn = /^These times are a forecast, to the minute\. Do not restart by them: wait-for-pause\.sh says when, by the round in the log of the node\.$/m;
+test('r8 2.4 the command line: under its times that they are a forecast and that the script starts the command, the doubt rounded down and "or more"; nothing of the times when it lists none', async () => {
+  const warn = /^These times are a forecast, to the minute\. Do not restart by them: wait-for-pause\.sh starts your command when the pause has begun, by the round in the log of the node\.$/m;
   const said = (rpc, id) => python({ net: 'mainnet', cli: [id], rpc: rpc.urls, by: rpc.by, fixed: true }).then((c) => c.out ?? JSON.stringify(c));
   await scene({ ...PLAIN, tip: 131405100, servers: [{ by: MF, lag: 12 }, { by: GS }] }, async (rpc) => {
     const out = await said(rpc, '109'), lines = out.split('\n'), last = lines.findLastIndex((l) => /^ {2}\d\d:\d\d UTC /.test(l));
