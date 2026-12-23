@@ -363,3 +363,10 @@ test('0.1.1 the strip: a bar stands above the hatching, and the hatching takes n
   const rule = (name) => { const found = css.split('\n').filter((l) => l.startsWith(name + ' {')); assert.equal(found.length, 1, `${name}: ${found.length} rules`); return found[0]; };
   assert.match(rule('.rw .rw-strip .rw-bar'), / position: absolute; z-index: 1;/); assert.match(rule('.rw-strip u'), / pointer-events: none;/); assert.doesNotMatch(rule('.rw-strip u'), /z-index/);
 });
+
+test('0.1.1 the tests on GitHub: started by hand, with the right to read only, and what others wrote is held by its commit', () => {
+  const yml = readFileSync(new URL('../.github/workflows/tests.yml', import.meta.url), 'utf8').split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
+  assert.match(yml, /^on: workflow_dispatch$/m); assert.match(yml, /^permissions:\n  contents: read\njobs:$/m); assert.equal(yml.match(/permissions:/g).length, 1); assert.doesNotMatch(yml, /secrets|github\.token|: write/);
+  const uses = yml.match(/uses: .*/g); assert.equal(uses.length, 2); for (const u of uses) assert.match(u, /^uses: actions\/[a-z-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
+  assert.deepEqual(yml.match(/(?<= run: ).*/g), ['npm test', 'python3 -m unittest discover test', 'bash test/wait.test.sh']); assert.match(yml, /persist-credentials: false/);
+});

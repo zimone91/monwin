@@ -1,0 +1,31 @@
+# All tests, on the two versions of Ubuntu that test/wait.test.sh is written for. Started by hand: Actions, tests, Run workflow. Some of them go by
+# the clock, so a busy machine can fail them with nothing wrong in the code: that is why no push starts them.
+name: tests
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      # what others wrote is held by its commit: a tag can be moved
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      # each of the three runs, also after one that failed
+      - name: the page and the calculation
+        run: npm test
+      - name: pauses.py and validators.py
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest discover test
+      - name: wait-for-pause.sh
+        if: ${{ !cancelled() }}
+        run: bash test/wait.test.sh
