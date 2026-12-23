@@ -22,8 +22,8 @@
 .rw h2 { font: 500 28px/1.25 var(--rw-display); letter-spacing: normal; text-transform: none; color: inherit; margin: 8px 0 0; overflow-wrap: anywhere; }
 .rw hgroup { margin: 0 0 16px; }
 .rw hgroup p { font: 500 20px/1.35 var(--rw-display); margin: 4px 0 0; }
-.rw p, .rw ol { margin: 0 0 12px; max-width: 65ch; }
-.rw ol { padding-left: 22px; }
+.rw p, .rw ol, .rw ul { margin: 0 0 12px; max-width: 65ch; }
+.rw ol, .rw ul { padding-left: 22px; }
 .rw li { margin-bottom: 6px; }
 .rw a { color: var(--rw-go); }
 .rw code, .rw pre { font-family: var(--rw-mono); font-size: 14px; }
@@ -50,10 +50,10 @@
 .rw p.rw-card-note code { white-space: nowrap; }
 .rw-line { position: relative; }
 .rw-strip { position: relative; height: 40px; margin: 0 0 4px; background: var(--rw-panel); border: 1px solid var(--rw-line); overflow: hidden; }
-.rw .rw-strip .rw-bar { position: absolute; top: 0; height: 100%; min-width: 3px; border-left: 1px solid var(--rw-panel); background: var(--rw-go); }
+.rw .rw-strip .rw-bar { position: absolute; z-index: 1; top: 0; height: 100%; min-width: 3px; border-left: 1px solid var(--rw-panel); background: var(--rw-go); }
 .rw .rw-strip .rw-bar:hover { background: var(--rw-ink); }
 .rw .rw-strip .rw-bar:focus-visible { outline-offset: -2px; outline-color: var(--rw-bg); }
-.rw-strip u { position: absolute; top: 0; bottom: 0; right: 0; background: repeating-linear-gradient(135deg, transparent 0 5px, var(--rw-line) 5px 6px); }
+.rw-strip u { position: absolute; top: 0; bottom: 0; right: 0; pointer-events: none; background: repeating-linear-gradient(135deg, transparent 0 5px, var(--rw-line) 5px 6px); }
 .rw-tip { position: absolute; top: calc(100% - 1px); left: 0; z-index: 1; padding: 6px 10px; border: 1px solid var(--rw-bg); background: var(--rw-ink); color: var(--rw-bg); font-size: 14px; white-space: nowrap; pointer-events: none; }
 .rw-scale { display: flex; justify-content: space-between; font: 13px/1.5 var(--rw-mono); color: var(--rw-dim); }
 .rw-filter { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 24px 0 8px; font-size: 14px; color: var(--rw-dim); }

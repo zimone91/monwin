@@ -183,8 +183,20 @@ test('the texts of round 9: a forecast on the page, the script that runs the com
   // no recipe for a restart by hand any more (the tenth review), and no advice on when to press Ctrl-C (the eleventh): the key can reach the node late,
   // as the screen can. The same words in both places, right under those on RUN
   const there = (q) => 'When you paste the line, you agree to the restart: from then on everything runs by itself. You can stay at the terminal and watch. Do not act by what you see there, because the screen can be late, '
-    + 'for example if your computer slept. Ctrl-C ends the wait only if it reaches the node before the last check. Later no key stops your command, and the prompt comes back when it has ended. '
-    + `If you do not know how a wait ended, look at the services and at ${q('wait-for-pause.log')} first. Until then start nothing else, no second wait either.`;
+    + 'for example if your computer slept. Ctrl-C ends the wait only if it reaches the node before the last check. Later no key stops your command, and the prompt comes back when it has ended.';
+  // after a lost connection: what still runs, what the log holds, since when the services run. By name, with .service: a pattern leaves out a service that is
+  // down, and a name without it is a program, which a line broken in front of it would start. Nothing here shows the password in the arguments of monad-bft.
+  // Of the three ends the node that is down comes first: an upgrade that stopped the services and died leaves nothing in the first two looks either
+  const lost = (q) => [`If the connection was lost, or you do not know how a wait ended, do not start anything yet, not even a second wait. If the script ran in tmux, ${q('tmux attach')} brings you back to it. If it is not there or has ended, look in this order:`,
+    [`${q("pgrep -af 'bash '")} lists what bash runs now: ${q('wait-for-pause.sh')} as long as it waits, then your own script as long as that runs.`,
+      `${q('systemctl list-jobs')} lists the services that systemd is still stopping or starting.`,
+      `In ${q('wait-for-pause.log')}, find the last line with ${q('NEED=')}. It is from your last wait and starts with the time when that wait began, in UTC. Below it stands what your command printed. A plain restart that works prints nothing.`,
+      `${q('systemctl show --timestamp=utc -p Id,ActiveState,ActiveEnterTimestamp monad-bft.service monad-execution.service monad-rpc.service')} shows whether each service is active and when it last started. Leave out ${q('monad-rpc.service')} if your node does not run it.`],
+    'Wait until the first two show neither the script nor your command. Then the log and the services tell how it ended:',
+    [`A service is not ${q('active')}: the node is down, whatever time stands beside it, an old one, ${q('n/a')} or none. Read in the log what your command printed last, and bring the node back before anything else.`,
+      `All are ${q('active')}, and all started before the time in the log: your command did not run, or it restarted nothing. See in the log whether it printed anything, then begin again with a new list of pauses.`,
+      `All are ${q('active')}, and at least one started after that time: there was a restart. If it was not all of them, the log shows how far your command got. Check that the node is in sync, because ${q('active')} does not mean that yet.`]];
+  assert.ok(sh.includes("TZ=UTC printf '%(%FT%TZ)T NEED=%s PAUSES=%s-%s RUN=%s\\n' -1"), 'the line of the log that the texts tell a person to look for');
   const fails = (q) => `If a step fails, the script itself has to go back to the old version and start the node, because nobody is there to do it. Try both ways on testnet, and set ${q('NEED')} to the longer one.`;
   const tick = (x) => '`' + x + '`', code = (x) => `<code>${x}</code>`;
   assert.ok(readFileSync(new URL('../page.css', import.meta.url), 'utf8').includes('\n.rw code { overflow-wrap: anywhere; }\n'), 'the sum, one word of 64 signs, widens a narrow page');
@@ -192,13 +204,14 @@ test('the texts of round 9: a forecast on the page, the script that runs the com
   whole(html, ['    <p>The times above are a forecast. A small script on the node is what decides: it reads the round from the log of the node and runs your command when the pause has started.</p>'], 'the first words on the script in index.html');
   // a copy with a sign lost in its middle can pass any other test (4 of the twelfth review): the sum of the file as it is here, in both places
   const SUM = createHash('sha256').update(readFileSync(new URL('../wait-for-pause.sh', import.meta.url))).digest('hex');
-  const copied = (q) => `Read it first: it is short, and you will run it as root. Then run ${q('sha256sum wait-for-pause.sh')} there. It has to give ${q(SUM)}. If it gives another sum, the copy is not this file: copy it again.`;
+  const copied = (q, history = '') => `Read it first: it is short, and you will run it as root. ${history}Then run ${q('sha256sum wait-for-pause.sh')} there. It has to give ${q(SUM)}. If it gives another sum, the copy is not this file: copy it again.`;
   const own = (q) => `Put the whole script between a line with ${q('{')} and a line with ${q('}')}. Bash then reads all of it before it runs any of it, so a copy that lost its end does nothing. `
     + `Copy it to the folder of ${q('wait-for-pause.sh')}. Its SHA-256 there has to be the same as where you tried it. It needs no right to execute, so leave it without. `
     + `${q('wait-for-pause.sh')} looks for your file before the wait, so a wrong name shows at once. It does not look again, so do not change or move either file until your command has ended.`;
+  const [, CODE_URL] = readFileSync(new URL('../page.js', import.meta.url), 'utf8').match(/^const CODE_URL = '(https:\/\/github\.com\/[^']+)';/m);
   const TMUX = 'Open tmux on the node as root, in the folder of the script. The wait can take hours, and a lost connection can end it.';
   whole(readme, [`2. Copy ${tick('wait-for-pause.sh')} to the node. ${copied(tick)}`, `3. ${TMUX}`, '4. Paste the command. For a plain restart:'], 'the steps 2 and 3 of README.md');
-  whole(html, [`      <li>Copy <a href="wait-for-pause.sh" download>wait-for-pause.sh</a> to the node. ${copied(code)}</li>`, `      <li>${TMUX}</li>`], 'the steps 1 and 2 of index.html');
+  whole(html, [`      <li>Copy <a href="wait-for-pause.sh" download>wait-for-pause.sh</a> to the node. ${copied(code, `<a href="${CODE_URL}/commits/main/wait-for-pause.sh">Its history</a> is on GitHub. `)}</li>`, `      <li>${TMUX}</li>`], 'the steps 1 and 2 of index.html');
   // every line that a person copies to a terminal, whole, and what stands beside it: the restart, the upgrade, the header of the script, the example that it
   // gives when it refuses a line, and the command of the page. The script runs the command itself (the twelfth review): behind && it ran on any exit 0.
   // The names stand inside the quotes: before them, a command of one word, as "reboot", would run at once when the line breaks in front of it. NEED comes
@@ -253,7 +266,7 @@ test('the texts of round 9: a forecast on the page, the script that runs the com
     + `It runs your command only when the pause has begun and ${need} still fits into what is left of it, as long as the list is right, the assumptions under Limits hold, and nothing stops the script for more than a second between that last check and your command: `
     + 'the whole delay from its last look at the clock to your command has to fit into that second.', '',
     '**`RUN` is your command, and it runs by itself when the pause starts.** You may be away by then, so it has to bring the node back and check that it is in sync. ' + apart(tick)
-    + ' A command that only stops the node would leave it down.', '', there(tick), '',
+    + ' A command that only stops the node would leave it down.', '', there(tick), '', lost(tick)[0], '', ...lost(tick)[1].map((x, i) => `${i + 1}. ${x}`), '', lost(tick)[2], '', ...lost(tick)[3].map((x) => `- ${x}`), '',
     `For an upgrade, write a script that stops the node, installs the new version and starts it again. ${fails(tick)} ${own(tick)} Put the script into \`RUN\`. This one has a pause that holds 300 seconds:`, '', '```bash', WHOSE, UPGRADE, '```', '',
     'Read the release notes, prepare the config and download the packages before the wait, so that the stop stays short.', ''], 'the restart and the upgrade of README.md');
   whole(html, ['    <p>Leave out <code>monad-rpc</code> if your node does not run it.</p>', `    <p>${CHANGE}</p>`, `    <p>${pasted(code, '<code>&gt;</code>')}</p>`, '    <p><code>NEED</code> is how many seconds your command needs, from its start until the node is in sync again. ' + `A plain restart of ours took 77 seconds, so ${chain.NEED} leaves room. `
@@ -261,11 +274,11 @@ test('the texts of round 9: a forecast on the page, the script that runs the com
     + `It assumes that a round takes at least ${FAST / 1000} seconds and that the clocks differ by less than ${two} seconds; no rule of the protocol says so. `
     + 'At the start it checks again, with the age of the newest round counted up, so a pause that only just fits can still be refused then. From that check to your command it allows a second at most.</p>',
     '    <p><strong><code>RUN</code> is your command, and it runs by itself when the pause starts,</strong> maybe when you are away. So it has to bring the node back and check that it is in sync. '
-    + `The plain restart above does not check that. ${apart(code)}</p>`, `    <p>${there(code)}</p>`,
+    + `The plain restart above does not check that. ${apart(code)}</p>`, `    <p>${there(code)}</p>`, `    <p>${lost(code)[0]}</p>`, '    <ol>', ...lost(code)[1].map((x) => `      <li>${x}</li>`), '    </ol>', `    <p>${lost(code)[2]}</p>`, '    <ul>', ...lost(code)[3].map((x) => `      <li>${x}</li>`), '    </ul>',
     `    <p>For an upgrade, write a script that stops the node, installs the new version and starts it again. ${fails(code)} ${own(code)} In the command above, put the script into <code>RUN</code>:</p>`,
     `    <pre>${FORM}</pre>`], 'the upgrade of index.html');
   inOrder('the paragraph on the script', line('The numbers are rounds'), ['The script itself only writes `wait-for-pause.log`. It returns an error and does not run your command if the log shows no fresh round']);
-  // the numbers of the lead's check of 22 December on four weeks of our own blocks (KB monwin-check/r8-length/r8-drift-28days.txt)
+  // the numbers of the lead's check of 22 December on four weeks of our own blocks
   inOrder('the paragraph on the times of the page', line('Do not restart by the times of the page'), ['They are a forecast', 'from 24 November to 22 December 2026, we tried 120,000 random moments.',
     'A countdown of five minutes ended before the validator\'s own last block in 0.6 % of them, and one of an hour in 2.3 %.', 'its clock is set back meanwhile', 'the page may not notice', 'The script goes by the round itself, from the log of the node']);
   inOrder('the paragraph on where the data come from', line('The stakes come from the staking precompile'), ['Each server first names its newest block',
@@ -341,4 +354,12 @@ test('the texts of round 9: a forecast on the page, the script that runs the com
 test('r7 2.10 ROWS is the same in page.js and in pauses.py', () => {
   const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
   assert.equal(Number(read('page.js').match(/\bROWS = (\d+)/)[1]), Number(read('pauses.py').match(/^CLEAR, ROWS = \d+, (\d+)/m)[1]));
+});
+
+// ---- 0.1.1: a pause at the end of the known schedule can be shorter than the least width of its bar. Then the bar reached under the hatching, which took
+// the pointer, and no tip showed. No test here draws a page, so this holds the two rules; they were tried in a browser
+test('0.1.1 the strip: a bar stands above the hatching, and the hatching takes no pointer', () => {
+  const css = readFileSync(new URL('../page.css', import.meta.url), 'utf8');
+  const rule = (name) => { const found = css.split('\n').filter((l) => l.startsWith(name + ' {')); assert.equal(found.length, 1, `${name}: ${found.length} rules`); return found[0]; };
+  assert.match(rule('.rw .rw-strip .rw-bar'), / position: absolute; z-index: 1;/); assert.match(rule('.rw-strip u'), / pointer-events: none;/); assert.doesNotMatch(rule('.rw-strip u'), /z-index/);
 });

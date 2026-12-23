@@ -114,7 +114,8 @@ function card(list) {
 
 const pos = (seconds) => Math.min(100, Math.max(0, (seconds / AHEAD) * 100));                         // place on the strip, per cent
 // a bar from the start shown (first round + CLEAR), by the late bound, as long as its label says; that of a pause on ends where the card says.
-// The hatched part begins at the end of the known schedule, by the late bound too: so no bar reaches under it, where a pointer finds no tip
+// The hatched part begins at the end of the known schedule, by the late bound too, so a bar ends there at the latest. Only its least width can take
+// one further: bars stand above the hatching, which takes no pointer (page.css), so that its tip shows too
 const place = (b) => { const p = b.pause, left = byL(p.from + CLEAR), a = pos(left), z = pos(isOn(p) ? byE(p.to) : left + lasts(p)); b.style.left = a + '%'; b.style.width = z - a + '%'; return b; };
 // the pauses on the strip: the one on and the rows, those that start within AHEAD
 const barsOf = (v) => [v.on, ...v.rows].filter(Boolean).filter((p) => byL(p.from + CLEAR) < AHEAD).sort((a, b) => a.from - b.from);

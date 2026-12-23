@@ -171,6 +171,9 @@ echo 'exit 43' > "$T/run/closed.sh"; chmod 000 "$T/run/closed.sh"               
 [ "$(id -u)" = 0 ] || { q "999 0|1004 0"; check refuses-a-file-that-this-user-may-not-read 1 '^wait-for-pause: there is no file \./closed\.sh here for bash to run$ ;; ^reads: 0$' early 'RUN=bash ./closed.sh'; }
 q "999 0|1004 0"; if line NEED=160 PAUSES=1000-2000 'RUN=bash ./end34.sh' 2>&1 | grep -q 'Your command'; then echo "FAIL a-wrong-name-comes-before-Your-command"; bad=$((bad + 1)); else echo "ok   a-wrong-name-comes-before-Your-command"; fi
 for f in ./end43.sh "$T/run/end43.sh" in-the-path 'end43.sh ./end34.sh' '-u end43.sh' '+x end43.sh'; do q "999 0|1004 0"; check "takes-the-file-${f##*/tmp*/}" 43 'Checking whether' line NEED=160 PAUSES=1000-2000 "RUN=bash $f"; done
+# bash by its path is bash too: with a look only for the word bash every test above stayed green (the lead, 23 December)
+q "999 0|1004 0"; check refuses-a-wrong-name-behind-the-path-of-bash 1 '^wait-for-pause: there is no file \./end34\.sh here for bash to run$ ;; ^reads: 0$' early 'RUN=/bin/bash ./end34.sh'
+q "999 0|1004 0"; check takes-the-file-behind-the-path-of-bash 43 'Checking whether' line NEED=160 PAUSES=1000-2000 'RUN=/bin/bash ./end43.sh'
 gone() { echo 'exit 43' > "$T/run/soon-gone.sh"; (sleep 1.5; rm "$T/run/soon-gone.sh") & line NEED=160 PAUSES=1000-2000 'RUN=bash ./soon-gone.sh'; local c=$?; wait; tail -n 1 "$T/run/wait-for-pause.log"; return $c; }
 q "990 0|993 0|996 0|1004 0"; check a-file-that-goes-away-in-the-wait-is-not-looked-for-again 127 '^Your command: bash \./soon-gone\.sh$ ;; soon-gone\.sh: No such file' gone
 # a login can bring a locale that this machine does not have. Then every bash that starts gives a warning: the one that starts the script here and the one of the
@@ -276,18 +279,18 @@ q "999 0|1004 0 0 0 0 dupkey"; check a-line-with-a-key-twice-is-no-round 1 'roun
 NEWEST_PY=$(sed -n "/^read -r -d '' NEWEST <<'PY'\$/,/^PY\$/{//!p}" wait-for-pause.sh)
 nw() { local o; o=$(printf '%s\n' "$@" | python3 -I -c "$NEWEST_PY"); echo "NEWEST:[$o]"; }
 pb() { printf '{"fields":{"message":"proposed_block","round":%s,"block_ts_ms":%s}}' "$1" "$2"; }       # round and stamp as JSON
-old=$(pb '"1003"' '"1699999999700"'); T='"1700000000000"'
-check newest-reads-digits-in-a-string 0 '^NEWEST:\[1004 1700000000000\]$' nw "$old" "$(pb '"1004"' "$T")"
-check newest-reads-a-whole-json-number 0 '^NEWEST:\[1004 1700000000000\]$' nw "$old" "$(pb 1004 "$T")"
-check newest-reads-15-digits 0 '^NEWEST:\[1004 1700000000000\]$' nw "$old" "$(pb '"000000000001004"' "$T")"
-check newest-a-proposed-block-without-a-round-does-not-count 0 '^NEWEST:\[1004 1700000000000\]$' nw "$old" '{"fields":{"message":"proposed_block"}}' "$(pb '"1004"' "$T")"
+old=$(pb '"1003"' '"1699999999700"'); AT='"1700000000000"'
+check newest-reads-digits-in-a-string 0 '^NEWEST:\[1004 1700000000000\]$' nw "$old" "$(pb '"1004"' "$AT")"
+check newest-reads-a-whole-json-number 0 '^NEWEST:\[1004 1700000000000\]$' nw "$old" "$(pb 1004 "$AT")"
+check newest-reads-15-digits 0 '^NEWEST:\[1004 1700000000000\]$' nw "$old" "$(pb '"000000000001004"' "$AT")"
+check newest-a-proposed-block-without-a-round-does-not-count 0 '^NEWEST:\[1004 1700000000000\]$' nw "$old" '{"fields":{"message":"proposed_block"}}' "$(pb '"1004"' "$AT")"
 check newest-no-stamp-that-can-be-read 0 '^NEWEST:\[\]$' nw "$old" "$(pb '"1004"' null)"
-check newest-two-stamps 0 '^NEWEST:\[\]$' nw "$old" "$(pb '"1004"' "$T")" "$(pb '"1004"' '"1699999991000"')"
+check newest-two-stamps 0 '^NEWEST:\[\]$' nw "$old" "$(pb '"1004"' "$AT")" "$(pb '"1004"' '"1699999991000"')"
 for r in 1004.0 1.004e3 '"0000000000001004"' 1000000000000000 true null '"1004 "' -1004; do
-  check "newest-a-round-in-another-form-$r" 0 '^NEWEST:\[\]$' nw "$old" "$(pb "$r" "$T")"
+  check "newest-a-round-in-another-form-$r" 0 '^NEWEST:\[\]$' nw "$old" "$(pb "$r" "$AT")"
 done
 check newest-a-key-twice-in-the-newest-line 0 '^NEWEST:\[\]$' nw "$old" '{"fields":{"message":"proposed_block","round":"1004","block_ts_ms":"1699999999500","block_ts_ms":"1700000000000"}}'
-check newest-a-key-twice-in-another-line 0 '^NEWEST:\[\]$' nw '{"fields":{"message":"other","note":1,"note":2}}' "$old" "$(pb '"1004"' "$T")"
+check newest-a-key-twice-in-another-line 0 '^NEWEST:\[\]$' nw '{"fields":{"message":"other","note":1,"note":2}}' "$old" "$(pb '"1004"' "$AT")"
 # remainder 9 of the seventh review: young() at its bounds, 5 s old and 2 s ahead, both taken, a microsecond more is not; ms counts up from
 # microseconds, and towards zero below zero
 yg() { bash -c 'unset EPOCHREALTIME; EPOCHREALTIME=$1 STALE_MS=5000 AHEAD_MS=2000; eval "$(grep "^young() " wait-for-pause.sh)"; young "$2" && echo "fresh $ms"' _ "$@"; }
@@ -301,9 +304,8 @@ check young-2000001-us-ahead 1 '' yg 1699999997.999999 1700000000000
 # ---- the commands of the README, the restart and the upgrade, and the form of the upgrade on the page, pasted as they stand, with a pretend log, a pretend
 # systemctl and a pretend upgrade that only say that they ran. The script runs the command itself since the twelfth review (Codex, 23 December): behind &&
 # it ran on any exit 0, which an empty file gives, a lost & and a line broken in the middle too. The shell has a NEED, a list and a command from before, and
-# none of them may count. The block has a folder of its own: $T is a stamp by now
-D=$(mktemp -d) && [ -n "$D" ] && [ -d "$D" ] && mkdir "$D/bin" && cp wait-for-pause.sh "$D/" || { echo "cannot make a temporary folder"; exit 1; }
-trap 'rm -rf -- "$D"' EXIT
+# none of them may count. The block has a folder of its own
+D=$T/paste; mkdir "$D" "$D/bin" && cp wait-for-pause.sh "$D/" || { echo "cannot make a temporary folder"; exit 1; }
 cat > "$D/bin/journalctl" <<'J'
 #!/bin/bash
 echo >> "$Q.in"; sleep "${NAP:-0}"; echo >> "$Q"; date +%s%3N > "$Q.at"; r=$((FIRST + ${JUMP:-4})); [ "$(wc -l < "$Q")" -gt "${HOLD:-1}" ] || r=$((FIRST - 1))
@@ -358,8 +360,8 @@ def one(job):
     if not MIDDLE: other += [l for l in calls if l != right]
     return how, t, calls.count(right), other
 with cf.ThreadPoolExecutor(8) as ex: got = list(ex.map(one, [(l, code) for code in ("0" if MIDDLE else "10") for l in losses(text)]))
-bad = [g for g in got if g[3]]
-for how, t, _, other in bad[:3]: print(f"{how} lost: {t!r}\n  {other}")
+bad = [g for g in got if g[3] or g[2] > 1]                # anything else, or the script twice from one paste
+for how, t, n, other in bad[:3]: print(f"{how} lost: {t!r}\n  {other}, {n} calls")
 print(f"{len(got)} pastes, {sum(g[2] for g in got)} calls of the script with the whole line, {len(bad)} with anything else")
 L
 lost() { (cd "$D" && alone timeout 60 python3 -I lost.py "$1" "$(part "$1" 1)" "$(part "$1" 2)" "$(part "$1" 3)"); }

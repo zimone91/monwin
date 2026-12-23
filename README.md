@@ -40,7 +40,20 @@ Before it waits, the script prints `Your command:` and `NEED`. Read both: it doe
 
 **`RUN` is your command, and it runs by itself when the pause starts.** You may be away by then, so it has to bring the node back and check that it is in sync. Write the command in plain words, with only letters, digits and `/ . _ @ : = + -`. No shell reads it, so anything else goes into a script of your own. The terminal has no part in it: no key stops it, and neither does a closed window. It cannot ask you anything either. A question gets no answer, and an upgrade that asks one can end there with the node stopped. It runs in the folder where you started the script. What it prints goes to `wait-for-pause.log` there, and `tail -f wait-for-pause.log` shows it. A command that only stops the node would leave it down.
 
-When you paste the line, you agree to the restart: from then on everything runs by itself. You can stay at the terminal and watch. Do not act by what you see there, because the screen can be late, for example if your computer slept. Ctrl-C ends the wait only if it reaches the node before the last check. Later no key stops your command, and the prompt comes back when it has ended. If you do not know how a wait ended, look at the services and at `wait-for-pause.log` first. Until then start nothing else, no second wait either.
+When you paste the line, you agree to the restart: from then on everything runs by itself. You can stay at the terminal and watch. Do not act by what you see there, because the screen can be late, for example if your computer slept. Ctrl-C ends the wait only if it reaches the node before the last check. Later no key stops your command, and the prompt comes back when it has ended.
+
+If the connection was lost, or you do not know how a wait ended, do not start anything yet, not even a second wait. If the script ran in tmux, `tmux attach` brings you back to it. If it is not there or has ended, look in this order:
+
+1. `pgrep -af 'bash '` lists what bash runs now: `wait-for-pause.sh` as long as it waits, then your own script as long as that runs.
+2. `systemctl list-jobs` lists the services that systemd is still stopping or starting.
+3. In `wait-for-pause.log`, find the last line with `NEED=`. It is from your last wait and starts with the time when that wait began, in UTC. Below it stands what your command printed. A plain restart that works prints nothing.
+4. `systemctl show --timestamp=utc -p Id,ActiveState,ActiveEnterTimestamp monad-bft.service monad-execution.service monad-rpc.service` shows whether each service is active and when it last started. Leave out `monad-rpc.service` if your node does not run it.
+
+Wait until the first two show neither the script nor your command. Then the log and the services tell how it ended:
+
+- A service is not `active`: the node is down, whatever time stands beside it, an old one, `n/a` or none. Read in the log what your command printed last, and bring the node back before anything else.
+- All are `active`, and all started before the time in the log: your command did not run, or it restarted nothing. See in the log whether it printed anything, then begin again with a new list of pauses.
+- All are `active`, and at least one started after that time: there was a restart. If it was not all of them, the log shows how far your command got. Check that the node is in sync, because `active` does not mean that yet.
 
 For an upgrade, write a script that stops the node, installs the new version and starts it again. If a step fails, the script itself has to go back to the old version and start the node, because nobody is there to do it. Try both ways on testnet, and set `NEED` to the longer one. Put the whole script between a line with `{` and a line with `}`. Bash then reads all of it before it runs any of it, so a copy that lost its end does nothing. Copy it to the folder of `wait-for-pause.sh`. Its SHA-256 there has to be the same as where you tried it. It needs no right to execute, so leave it without. `wait-for-pause.sh` looks for your file before the wait, so a wrong name shows at once. It does not look again, so do not change or move either file until your command has ended. Put the script into `RUN`. This one has a pause that holds 300 seconds:
 
