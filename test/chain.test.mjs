@@ -594,7 +594,7 @@ test('r4 2.4 a round that cannot be read from one server and none from the other
 test('r4 2.9 the pauses of the command are those that wait-for-pause.sh takes with NEED: the same numbers as the script', async () => {
   const { NEED, TAKES } = await import('../chain.js'), sh = readFileSync(new URL('../wait-for-pause.sh', import.meta.url), 'utf8');
   const get = (re) => Number(sh.match(re)?.[1]), fast = get(/FAST_MS=(\d+);/), ahead = get(/AHEAD_MS=(\d+) /), clear = get(/^CLEAR=(\d+);/m), handoff = get(/^HANDOFF=(\d+) /m);
-  assert.equal(get(/NEED=\$\{NEED:-(\d+)\}/), NEED, 'the NEED of the script');
+  assert.equal(get(/^FORM='.* NEED=(\d+) /m), NEED, 'the NEED in the example of the script');
   assert.equal(Math.ceil((NEED * 1000) / fast) + clear + Math.floor((ahead + fast) / fast) + handoff, TAKES);
   assert.equal(TAKES, 657); assert.equal(Number(execFileSync('python3', ['-I', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import pauses; print(pauses.TAKES)', fileURLToPath(new URL('..', import.meta.url))], { encoding: 'utf8' })), 657);
 });
@@ -955,8 +955,8 @@ for (const [slots, n] of [[1022, 900], [500, 400], [200, 150]]) test(`r7 2.4 the
 
 // 2.1 to 2.5 of the eighth review (Codex, 22 December): the command line forecasts too. It says so under the times it prints, and the doubt
 // about the newest round, 12 blocks of 0.3 s here, as "or more" in whole seconds rounded down; without a pause to list there is no time to warn of
-test('r8 2.4 the command line: under its times that they are a forecast and that the command runs after the script, the doubt rounded down and "or more"; nothing of the times when it lists none', async () => {
-  const warn = /^These times are a forecast, to the minute\. Do not restart by them: wait-for-pause\.sh waits for the pause by the round in the log of the node, and your command runs right after it\.$/m;
+test('r8 2.4 the command line: under its times that they are a forecast and that the script runs the command, the doubt rounded down and "or more"; nothing of the times when it lists none', async () => {
+  const warn = /^These times are a forecast, to the minute\. Do not restart by them: wait-for-pause\.sh goes by the round in the log of the node and runs your command when the pause has begun\.$/m;
   const said = (rpc, id) => python({ net: 'mainnet', cli: [id], rpc: rpc.urls, by: rpc.by, fixed: true }).then((c) => c.out ?? JSON.stringify(c));
   await scene({ ...PLAIN, tip: 131405100, servers: [{ by: MF, lag: 12 }, { by: GS }] }, async (rpc) => {
     const out = await said(rpc, '109'), lines = out.split('\n'), last = lines.findLastIndex((l) => /^ {2}\d\d:\d\d UTC /.test(l));
@@ -988,17 +988,17 @@ test('r8 2.7 one server answers only the second try, a second later: height() co
 
 // 2 of the eleventh review (Codex, 22 December): "yPAUSES=..." of the last line of pauses.py only set another variable, and the command took the
 // list of another validator that the shell had from before. What the command line prints goes into a bash as it stands, with a script and a
-// systemctl that only say what they got; that shell has such a list from before, exported too
+// systemctl that only say what they got; that shell has such a list from before, exported too. The restart is for the script to run, not for the line
 test('r11 2 the last two lines of pauses.py, pasted with a letter left at the prompt: the script gets the new list and no other, or nothing runs', () =>
   scene(PLAIN, async (rpc) => {
     const out = (await python({ net: 'mainnet', cli: ['14'], rpc: rpc.urls, by: rpc.by, fixed: true })).out ?? '', two = out.trimEnd().split('\n').slice(-2), list = listOf(out);
     assert.ok(list, out); assert.equal(two[0], '# mainnet, validator 14', out); assert.ok(two[1].includes(list), out);
     const dir = mkdtempSync(join(tmpdir(), 'monwin-'));
     try {
-      writeFileSync(join(dir, 'wait-for-pause.sh'), 'echo "script: NEED=$NEED, $# list: $1"\n'); writeFileSync(join(dir, 'systemctl'), '#!/bin/bash\necho "ran: systemctl $*"\n', { mode: 0o755 });
+      writeFileSync(join(dir, 'wait-for-pause.sh'), 'echo "script: $#|$1|$2|$3"\n'); writeFileSync(join(dir, 'systemctl'), '#!/bin/bash\necho "ran: systemctl $*"\n', { mode: 0o755 });
       const pasted = (text) => { const r = spawnSync('bash', ['-c', `export PAUSES="131601362-131602431"\n${text}`], { cwd: dir, env: { ...process.env, NEED: '35', PATH: `${dir}:${process.env.PATH}` }, encoding: 'utf8' }); return [r.stdout, r.status]; };
-      const ran = [`script: NEED=160, 1 list: ${list}\nran: systemctl restart monad-bft monad-execution monad-rpc\n`, 0];
+      const ran = [`script: 3|NEED=160|PAUSES=${list}|RUN=systemctl restart monad-bft monad-execution monad-rpc\n`, 0];
       assert.deepEqual(pasted(two.join('\n')), ran, 'as they stand'); assert.deepEqual(pasted(`y${two.join('\n')}`), ran, 'a letter before both lines');
-      assert.deepEqual(pasted(`y${two[1]}`), ['', 2], 'a letter before the second line'); assert.deepEqual(pasted(`${two[0]}\ny${two[1]}`), ['', 2], 'a letter between them');
+      assert.deepEqual(pasted(`y${two[1]}`), ['', 127], 'a letter before the second line'); assert.deepEqual(pasted(`${two[0]}\ny${two[1]}`), ['', 127], 'a letter between them');
     } finally { rmSync(dir, { recursive: true }); }
   }));

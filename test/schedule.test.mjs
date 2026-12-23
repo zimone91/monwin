@@ -46,8 +46,8 @@ test('the README and the page promise nothing that the code does not keep (revie
   }
   for (const kept of ['slotNumber', 'suspiciously small', 'only by comparing the two endpoints']) assert.ok(readme.includes(kept), `README.md lacks "${kept}"`);
   // one NEED everywhere: the script, the page (chain.js), pauses.py and the command in the README
-  const need = [read('wait-for-pause.sh').match(/NEED=\$\{NEED:-(\d+)\}/)?.[1], read('chain.js').match(/export const NEED = (\d+),/)?.[1], read('pauses.py').match(/^NEED = (\d+) /m)?.[1],
-    readme.match(/\n\{ env NEED=(\d+) bash wait-for-pause\.sh/)?.[1]];
+  const need = [read('wait-for-pause.sh').match(/^FORM='.* NEED=(\d+) /m)?.[1], read('chain.js').match(/export const NEED = (\d+),/)?.[1], read('pauses.py').match(/^NEED = (\d+) /m)?.[1],
+    readme.match(/\nbash wait-for-pause\.sh NEED=(\d+) /)?.[1]];
   assert.deepEqual(need, ['160', '160', '160', '160']);
 });
 
@@ -57,9 +57,9 @@ test('the texts after the second review (Codex, 20 December): what the code does
     'until the end of the epoch', 'known to the end of the epoch', 'would end it', 'Everything is read at one block', 'the true chain', 'no address gets into', 'the same list'];
   for (const [name, text] of Object.entries(texts)) for (const g of gone) assert.ok(!text.includes(g), `${name} still says "${g}"`);
   const kept = { 'README.md': ['No rule of the protocol says so', 'less than two seconds', 'does not wait for them to be final', 'checks neither the network nor the validator',
-    'which is a model', 'Node 22 or later', 'from the moment the script returns', 'does not check that the node is in sync',
+    'which is a model', 'Node 22 or later', 'from its start until the node is in sync again', 'does not check that the node is in sync',
     'either set of stakes', 'the earliest round in which the next epoch can start', 'end earlier'],
-  'index.html': ['from the moment the script returns', 'does not check that', '0.25 seconds', 'the earliest round in which the next epoch can start', 'end earlier'] };
+  'index.html': ['from its start until the node is in sync again', 'does not check that', '0.25 seconds', 'the earliest round in which the next epoch can start', 'end earlier'] };
   for (const [name, list] of Object.entries(kept)) for (const k of list) assert.ok(texts[name].includes(k), `${name} lacks "${k}"`);
 });
 
@@ -144,9 +144,9 @@ test('the texts after the sixth review (Codex, 21 December): nothing is left of 
     'index.html': ['sound', 'start signal', 'picked', 'Pick a pause to', 'rw-hint', 'rw-off'],
     'page.js': ['sound', 'picked', 'start signal', 'CustomEvent', 'reads the chain again every five minutes', 'visible or a pause'],
     'pauses.py': ['pause is picked'], 'page.css': ['rw-pick', 'rw-on', 'rw-sound'], 'chain.js': ['readAgain', 'roundNow', 'follows(', 'setWait', 'the watch'] };
-  const kept = { 'README.md': ['The end of the script is no signal to restart by hand', 'goes by the round itself, from the log of the node',
+  const kept = { 'README.md': ['Do not act by what you see there', 'goes by the round itself, from the log of the node',
       'only when you press Show pauses', 'when the reading ended and how long ago that was', 'Press Show pauses again', 'Keep it a page of its own'],
-    'index.html': ['The end of the script is no signal to restart by hand', 'goes by the round itself, from the log of your node',
+    'index.html': ['Do not act by what you see there', 'goes by the round itself, from the log of your node',
       'when the length is 4 minutes'],
     'page.js': ['ago. The page does not read the chain again by itself: press Show pauses for a new reading.'] };
   for (const [name, list] of Object.entries(gone)) for (const g of list) assert.ok(!files[name].includes(g), `${name} still says "${g}"`);
@@ -155,7 +155,7 @@ test('the texts after the sixth review (Codex, 21 December): nothing is left of 
 
 // 1.3 and 2.9 of the sixth review, 1.6 of the seventh (Codex, 21 December) and 2.1 to 2.7 of the eighth (22 December): each text checked in
 // its own place, in the order of its parts, and with the numbers of the code, not anywhere in the file
-test('the texts of round 9: a forecast on the page, the script that the command runs after, what is compared, what the script reads and needs, each in its place with the numbers of the code', () => {
+test('the texts of round 9: a forecast on the page, the script that runs the command, what is compared, what the script reads and needs, each in its place with the numbers of the code', () => {
   const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
   const readme = read('README.md'), html = read('index.html'), sh = read('wait-for-pause.sh'), js = read('chain.js'), py = read('pauses.py'), page = read('page.js');
   const num = (src, re) => { const m = src.match(re); assert.ok(m, `no ${re}`); return Number(m[1]); };
@@ -178,64 +178,71 @@ test('the texts of round 9: a forecast on the page, the script that the command 
   const whole = (text, want, where) => assert.ok(text.includes('\n' + want.join('\n') + '\n'), `${where} is not, word for word:\n${want.join('\n')}`);
   whole(html, ['      <p class="rw-card-note">These times are a forecast from the moment the page read the chain. They can be off by seconds or by minutes, and the page may not notice, however fresh the reading looks: '
     + 'the chain can change its pace, and your computer can sleep or have its clock set. Do not restart by them. <code>wait-for-pause.sh</code> goes by the round itself, from the log of your node: '
-    + 'it waits for the pause, and your command runs right after it. How to use it is below.</p>'], 'the note on the card');
+    + 'when the pause has begun, it runs your command. How to use it is below.</p>'], 'the note on the card');
   // no recipe for a restart by hand any more (the tenth review), and no advice on when to press Ctrl-C (the eleventh): the key can reach the node late,
-  // as the screen can. The same words in both places, right under those on what stands after &&
-  const THERE = 'When you paste the line, you agree to the restart: from then on everything runs by itself. You can stay at the terminal and watch. Do not act by what you see there, because the screen can be late, '
-    + 'for example if your computer slept. The end of the script is no signal to restart by hand. Ctrl-C ends the wait only if it reaches the node before your command starts. Later it only brings the prompt back: '
-    + 'the restart or the upgrade goes on. So look at the services before you start anything else.';
-  // the steps before it: a copy that is not whole answers nothing or an error, and an empty one would let the command run at once; and root
-  const tick = (x) => '`' + x + '`', code = (x) => `<code>${x.replaceAll('&', '&amp;')}</code>`;
-  const copied = (q) => `Read it first: it is short, and you will run it as root. Then run ${q('bash wait-for-pause.sh')} there, without a list. It has to answer ${q('give the list of pauses')}. `
-    + 'If it says nothing, or something else, the copy is not whole. Do not go on with it: with an empty file, your command would run at once.';
-  const tmux = (q) => 'Open tmux on the node as root. The wait can take hours, and a lost connection can end it. In the middle of an upgrade, it can leave the node stopped. '
-    + `Do not put ${q('sudo')} after ${q('&&')}: it can stop to ask for the password, and the node then restarts when somebody types it, not when the pause begins.`;
-  const keys = (q) => `${q('setsid -w')} keeps the keys of the terminal away from your script. Without it, a late Ctrl-C could cut the upgrade off between the stop and the start.`;
-  whole(readme, [`2. Copy ${tick('wait-for-pause.sh')} to the node. ${copied(tick)}`, `3. ${tmux(tick)}`, '4. Paste the command. For a plain restart:'], 'the steps 2 and 3 of README.md');
-  whole(html, [`      <li>Copy <a href="wait-for-pause.sh" download>wait-for-pause.sh</a> to the node. ${copied(code)}</li>`, `      <li>${tmux(code)}</li>`], 'the steps 1 and 2 of index.html');
-  assert.ok(sh.includes('|| die "give the list of pauses, for example '), 'the script does not answer a try without a list as the steps say');
-  // every line that a person copies to a terminal, whole, and what stands beside it: the restart, the upgrade, the header of the script and the
-  // command of the page. The command has to stand after &&, so that nothing runs when the script refuses, and it runs with nobody there. NEED stands
-  // behind env and the list under a comment, so that a letter left at the prompt from before breaks those. The upgrade runs in a session of its own,
-  // out of reach of the keys. The braces: a line that lost its start or its end runs nothing (test/wait.test.sh runs the lines so)
+  // as the screen can. The same words in both places, right under those on RUN
+  const there = (q) => 'When you paste the line, you agree to the restart: from then on everything runs by itself. You can stay at the terminal and watch. Do not act by what you see there, because the screen can be late, '
+    + 'for example if your computer slept. Ctrl-C ends the wait only if it reaches the node before the last check. Later no key does anything, and the prompt comes back when your command has ended. '
+    + `If you do not know how a wait ended, look at the services and at ${q('wait-for-pause.log')} first. Until then start nothing else, no second wait either.`;
+  const fails = (q) => `If a step fails, the script itself has to go back to the old version and start the node, because nobody is there to do it. Try both ways on testnet, and set ${q('NEED')} to the longer one.`;
+  const tick = (x) => '`' + x + '`', code = (x) => `<code>${x}</code>`;
+  whole(readme, ['| `wait-for-pause.sh` | Runs on the node, waits until a pause starts, then runs your command. |'], 'the row of the script in README.md');
+  whole(html, ['    <p>The times above are a forecast. A small script on the node is what decides: it reads the round from the log of the node and runs your command when the pause has started.</p>'], 'the first words on the script in index.html');
+  const READ = 'Read it first: it is short, and you will run it as root.', TMUX = 'Open tmux on the node as root, in the folder of the script. The wait can take hours, and a lost connection can end it.';
+  whole(readme, [`2. Copy ${tick('wait-for-pause.sh')} to the node. ${READ}`, `3. ${TMUX}`, '4. Paste the command. For a plain restart:'], 'the steps 2 and 3 of README.md');
+  whole(html, [`      <li>Copy <a href="wait-for-pause.sh" download>wait-for-pause.sh</a> to the node. ${READ}</li>`, `      <li>${TMUX}</li>`], 'the steps 1 and 2 of index.html');
+  // every line that a person copies to a terminal, whole, and what stands beside it: the restart, the upgrade, the header of the script, the example that it
+  // gives when it refuses a line, and the command of the page. The script runs the command itself (the twelfth review): behind && it ran on any exit 0.
+  // The names stand inside the quotes: before them, a command of one word, as "reboot", would run at once when the line breaks in front of it
+  // (test/wait.test.sh runs the lines, whole and with every part of them lost)
   const RESTART = 'systemctl restart monad-bft monad-execution monad-rpc', LIST = '131601362-131602431 131604765-131605913', LONG = '131578300-131580316';
-  const command = (need, list, then) => `{ env NEED=${need} bash wait-for-pause.sh "${list}" && ${then}; }`, PLAIN = command(chain.NEED, LIST, RESTART), UPGRADE = command(300, LONG, 'setsid -w bash my-upgrade.sh'), FORM = command(300, 'the pauses of the command above', 'setsid -w bash my-upgrade.sh');
+  const command = (need, list, run) => `bash wait-for-pause.sh NEED=${need} "PAUSES=${list}" "RUN=${run}"`, PLAIN = command(chain.NEED, LIST, RESTART), UPGRADE = command(300, LONG, 'bash my-upgrade.sh'), FORM = command(300, 'the pauses of the command above', 'bash my-upgrade.sh');
   const holds = (need) => Math.ceil(need * 1000 / FAST) + CLEAR + clocks + HANDOFF, [from, to] = LONG.split('-').map(Number); assert.ok(to - from >= holds(300), `${LONG} does not hold the ${holds(300)} rounds of NEED=300`);
   const rounds = LIST.split(/[ -]/).map(Number); assert.ok(rounds.every((x, i) => i === 0 || x > rounds[i - 1]) && rounds[1] - rounds[0] >= chain.TAKES && rounds[3] - rounds[2] >= chain.TAKES, 'the pauses of the example are not such as the script takes');
   // its first line is that of the page, and it is true: by the stakes of that epoch both pauses are those of that validator
   const f = F.epochs[0], WHOSE = `# ${f.network}, validator ${f.id}`, own = new Schedule(f.validators.map(([id, key, stake]) => ({ id, key, stake: BigInt(stake) })));
   for (const [a, b] of [rounds.slice(0, 2), rounds.slice(2), [from, to]]) assert.deepEqual(own.roundsOf(f.id, a, b + 1), [a, b], `${a}-${b} is no pause of validator ${f.id}`);
   assert.deepEqual(readme.split('```').filter((b) => b.startsWith('bash\n')).map((b) => b.slice(5, -1)), [`${WHOSE}\n${PLAIN}`, `${WHOSE}\n${UPGRADE}`], 'the commands of README.md');
-  assert.deepEqual(html.match(/<pre\b.*<\/pre>/g), ['<pre id="rw-code">Type your validator ID above, then the command stands here.</pre>', `<pre>${FORM.replaceAll('&', '&amp;')}</pre>`], 'the commands of index.html');
-  assert.ok(page.includes('`# ${shown.net}, validator ${shown.id}\\n{ env NEED=${NEED} bash wait-for-pause.sh "${code.map((p) => `${p.from}-${p.to}`).join(\' \')}" && ' + RESTART + '; }`'), 'the command that page.js writes is not that of README.md');
-  // one line holds all that the script gets: no text and no program has a variable to set before it, or a line that takes one
-  for (const [name, src] of [['README.md', readme], ['index.html', html], ['pauses.py', py], ['page.js', page.replace(/^ \*.*$/gm, '')], ['chain.js', js]]) assert.doesNotMatch(src, /PAUSES/, `${name} names the variable`);
-  assert.equal(sh.split('\n')[4], `#   ${PLAIN}`, 'the command in the header of the script');
+  assert.deepEqual(html.match(/<pre\b.*<\/pre>/g), ['<pre id="rw-code">Type your validator ID above, then the command stands here.</pre>', `<pre>${FORM}</pre>`], 'the commands of index.html');
+  assert.ok(page.includes('`# ${shown.net}, validator ${shown.id}\\nbash wait-for-pause.sh NEED=${NEED} "PAUSES=${code.map((p) => `${p.from}-${p.to}`).join(\' \')}" "RUN=' + RESTART + '"`'), 'the command that page.js writes is not that of README.md');
+  assert.equal(sh.split('\n')[5], `#   ${PLAIN}`, 'the command in the header of the script'); assert.ok(sh.includes(`\nFORM='give NEED, PAUSES and RUN, for example: ${PLAIN}'\n`), 'the example of the script when it refuses a line');
+  // nothing is left of the line that ran the command itself, nor of what it needed: braces, env, setsid, a try without a list, no sudo
+  for (const [name, src] of [['README.md', readme], ['index.html', html], ['pauses.py', py], ['page.js', page], ['the header of the script', sh.slice(0, sh.indexOf('set -uo pipefail')).replace('timeout, setsid and python3', '')]])
+    for (const g of [/pause\.sh[^\n]*&(amp;)?&/, /(after|behind) (`|<code>)?&(amp;)?&/, /env NEED/, /\bsetsid\b/, /the braces make/i, /without a list/i, /\bsudo\b/, /right after it/i, /the script returns/i]) assert.doesNotMatch(src, g, `${name} still has words of the command behind &&`);
   // the braces: the first line after #!, and the last one (the ninth to eleventh reviews and we missed what a copy cut short does without them)
-  assert.match(sh, /^#!\/bin\/bash\n\{ .*\n[^]*\nexit 0\n\}\n$/, 'the script does not stand in braces as a whole');
-  whole(sh, ['# Run it inside tmux. The wait can take hours, and a lost connection can end it. What you put after && runs on its own when the', '# pause starts, so it has to bring the node back without you.'], 'what the header of the script says of the command');
+  assert.match(sh, /^#!\/bin\/bash\n\{ .*\n[^]*\nexec setsid .*\n\}\n$/, 'the script does not stand in braces as a whole');
+  // RUN goes to a bash in two places: to be read before the wait, and to run at the end, where it takes the place of the script. Between the last check and
+  // that start nothing is written, opened or waited for, no key counts, and no process is made: one made with & took Ctrl-Z for a moment, and fg then
+  // started it without a check (Codex on the design of this, 23 December). The log is opened once, before the wait, and nowhere else
+  const START = `exec setsid -w bash -c 'exec bash -c -- "$1" < /dev/null >&3 2>&1 3>&-' _ "$RUN"`; assert.deepEqual(sh.match(/^.*\bbash\b.*"\$RUN".*$/gm), ['bash -n -c "$RUN" 2>/dev/null || die "bash cannot read the command: $RUN"', START], 'where the script gives RUN to a bash');
+  assert.ok(sh.endsWith(`\n${START}\n}\n`), 'the start of the command is not the end of the script'); const at = sh.indexOf("\nset +m; trap '' INT QUIT TSTP\nuptime_s\n"), check = sh.slice(at + 1, sh.indexOf(START)); assert.ok(at > 0, 'the last check does not begin with the keys off');
+  assert.doesNotMatch(check.replace(/^#.*$/gm, '').replace(/die ".*"/g, ''), /echo|printf|\$\((?!\()|`|sleep|look|read|wait|[<>]{1,2} *["$/&]|&$/m, 'something between the last check and the start of the command writes, opens or waits');
+  assert.deepEqual(sh.match(/^.*"\$LOG".*$/gm).map((l) => l.slice(0, 48)), ['( umask 077; : >> "$LOG" ) && exec 3>> "$LOG" &&'], 'where the script opens the log'); assert.ok(sh.indexOf('exec 3>> "$LOG"') < sh.indexOf('\nwhile :; do\n'), 'the log is opened after the wait began');
   const need = '`NEED`', second = `${HANDOFF} (a second)`;
-  const braces = (prompt) => 'The braces make bash read the whole command before it runs any of it. If its start or its end was lost in copying, nothing runs: bash gives an error, '
-    + `or it waits for the rest with the prompt ${prompt}. Press Ctrl-C then, and paste the command again.`;
-  whole(readme, ['4. Paste the command. For a plain restart:', '', '```bash', WHOSE, PLAIN, '```', '', 'Leave out `monad-rpc` if your node does not run it. This restart starts the services again and does not check that the node is in sync.', '', braces('`>`'), '',
-    `${need} is how many seconds your command needs, from the moment the script returns until the node is in sync again. The default, ${chain.NEED}, is our plain restart of 77 seconds with room to spare. `
+  const quotes = (q, prompt) => `If you change the line, leave the names ${q('PAUSES')} and ${q('RUN')} inside the quotes. Then no part of the line is your command on its own. If the line was cut or broken in copying, your command does not run: `
+    + `you get an error, or the prompt ${prompt}, with which bash waits for the rest. Press Ctrl-C then, and paste both lines again. Before it waits, the script prints ${q('NEED')} and your command. Read them: it cannot tell that a digit is missing.`;
+  const apart = (q) => 'The terminal has no part in it: no key stops it, and neither does a closed window. It cannot ask you anything either. A question gets no answer, and an upgrade that asks one can end there with the node stopped. '
+    + `It runs in the folder where you started the script. What it prints goes to ${q('wait-for-pause.log')} there, and ${q('tail -f wait-for-pause.log')} shows it.`;
+  whole(readme, ['4. Paste the command. For a plain restart:', '', '```bash', WHOSE, PLAIN, '```', '', 'Leave out `monad-rpc` if your node does not run it. This restart starts the services again and does not check that the node is in sync.', '', quotes(tick, '`>`'), '',
+    `${need} is how many seconds your command needs, from its start until the node is in sync again. The ${chain.NEED} here is our plain restart of 77 seconds with room to spare. `
     + `An upgrade, a reboot or a long sync takes longer: measure it on your own node and set ${need} to that, for example \`NEED=300\`. The script counts a round as ${FAST / 1000} seconds (see Limits). `
     + `It takes the first pause ahead that holds ${need} and ${HANDOFF + CLEAR + clocks} rounds more, and skips shorter ones: ${CLEAR} rounds for your last block to get out, ${clocks} for the clocks (${two} seconds and a round) and ${second} for the step to your command. `
     + 'At the start it checks once more, with the real age of the newest round in the log, counted up to the next millisecond, so a pause that only just fits can still be refused then. '
-    + `It returns 0 only when the pause has begun and ${need} still fits into what is left of it, as long as the list is right, the assumptions under Limits hold, and nothing stops the script for more than a second between that last check and your command: `
+    + `It runs your command only when the pause has begun and ${need} still fits into what is left of it, as long as the list is right, the assumptions under Limits hold, and nothing stops the script for more than a second between that last check and your command: `
     + 'the whole delay from its last look at the clock to your command has to fit into that second.', '',
-    '**What stands after `&&` runs by itself when the pause starts.** You may be away by then, so it must not ask anything, and it has to bring the node back and check that it is in sync. '
-    + 'A command that only stops the node would leave it down, and a failed upgrade can leave it stopped too: try the way back on testnet first.', '', THERE, '',
-    `For an upgrade, write a script that stops the node, installs the new version and starts it again. In the command, put it in place of the restart and set ${need} to what it takes. This one has a pause that holds 300 seconds:`, '', '```bash', WHOSE, UPGRADE, '```', '',
-    keys(tick) + ' Read the release notes, prepare the config and download the packages before the wait, so that the stop stays short.', ''], 'the restart and the upgrade of README.md');
-  whole(html, ['    <p>Leave out <code>monad-rpc</code> if your node does not run it.</p>', `    <p>${braces('<code>&gt;</code>')}</p>`, '    <p><code>NEED</code> is how many seconds your command needs, from the moment the script returns until the node is in sync again. ' + `A plain restart of ours took 77 seconds, so ${chain.NEED} leaves room. `
+    '**`RUN` is your command, and it runs by itself when the pause starts.** You may be away by then, so it has to bring the node back and check that it is in sync. ' + apart(tick)
+    + ' A command that only stops the node would leave it down.', '', there(tick), '',
+    `For an upgrade, write a script that stops the node, installs the new version and starts it again. ${fails(tick)} Put the script into \`RUN\`. This one has a pause that holds 300 seconds:`, '', '```bash', WHOSE, UPGRADE, '```', '',
+    'Read the release notes, prepare the config and download the packages before the wait, so that the stop stays short.', ''], 'the restart and the upgrade of README.md');
+  whole(html, ['    <p>Leave out <code>monad-rpc</code> if your node does not run it.</p>', `    <p>${quotes(code, '<code>&gt;</code>')}</p>`, '    <p><code>NEED</code> is how many seconds your command needs, from its start until the node is in sync again. ' + `A plain restart of ours took 77 seconds, so ${chain.NEED} leaves room. `
     + 'An upgrade, a reboot or a long sync takes longer: measure it on your own node and set <code>NEED</code> to that. The script skips a pause that leaves less than <code>NEED</code> after its start. '
     + `It assumes that a round takes at least ${FAST / 1000} seconds and that the clocks differ by less than ${two} seconds; no rule of the protocol says so. `
     + 'At the start it checks again, with the age of the newest round counted up, so a pause that only just fits can still be refused then. From that check to your command it allows a second at most.</p>',
-    '    <p><strong>What stands after <code>&amp;&amp;</code> runs by itself when the pause starts,</strong> maybe when you are away. So it must not ask anything, and it has to bring the node back and check that it is in sync. '
-    + 'The plain restart above does not check that. A failed upgrade can leave the node stopped: try the way back on testnet first.</p>', `    <p>${THERE}</p>`,
-    '    <p>For an upgrade, write a script that stops the node, installs the new version and starts it again. Try it on testnet. Then change two things in the command above, <code>NEED</code> and what stands after <code>&amp;&amp;</code>:</p>',
-    `    <pre>${FORM.replaceAll('&', '&amp;')}</pre>`, `    <p>${keys(code)}</p>`], 'the upgrade of index.html');
+    '    <p><strong><code>RUN</code> is your command, and it runs by itself when the pause starts,</strong> maybe when you are away. So it has to bring the node back and check that it is in sync. '
+    + `The plain restart above does not check that. ${apart(code)}</p>`, `    <p>${there(code)}</p>`,
+    `    <p>For an upgrade, write a script that stops the node, installs the new version and starts it again. ${fails(code)} In the command above, put the script into <code>RUN</code>:</p>`,
+    `    <pre>${FORM}</pre>`], 'the upgrade of index.html');
+  inOrder('the paragraph on the script', line('The numbers are rounds'), ['The script itself only writes `wait-for-pause.log`. It returns an error and does not run your command if the log shows no fresh round']);
   // the numbers of the lead's check of 22 December on four weeks of our own blocks (KB monwin-check/r8-length/r8-drift-28days.txt)
   inOrder('the paragraph on the times of the page', line('Do not restart by the times of the page'), ['They are a forecast', 'from 24 November to 22 December 2026, we tried 120,000 random moments.',
     'A countdown of five minutes ended before the validator\'s own last block in 0.6 % of them, and one of an hour in 2.3 %.', 'its clock is set back meanwhile', 'the page may not notice', 'The script goes by the round itself, from the log of the node']);
@@ -263,26 +270,29 @@ test('the texts of round 9: a forecast on the page, the script that the command 
     'a pause can end before the time shown']);
   inOrder('the bullet on the length', bullet('- The length of a pause'), [`from ${CLEAR} rounds after your last round before it to your next round`, 'the same on the card, in the table, on the strip and in `pauses.py`', 'a forecast too']);
   inOrder('the bullet on the clock', bullet('- A clock of your device set forward'), ['makes the pauses look begun earlier', 'does not bring them back', 'sleeps and its clock is set back meanwhile', 'ends late, and the page may not notice']);
-  inOrder('the bullet on a held terminal', bullet('- A terminal stopped with Ctrl-S'), ['keeps the script waiting before its last check', 'the command after `&&` does not run', 'stopped by a signal']);
+  inOrder('the bullet on a held terminal', bullet('- A terminal stopped with Ctrl-S'), ['keeps the script waiting before its last check', 'your command does not run', 'stopped by a signal', 'Once your command has started, neither holds it']);
   inOrder('the paragraph of the terminal on the page', tag('the last two lines of <code>python3 pauses.py 109</code>'), ['are the command above for validator 109 on mainnet', `when the length is ${SHORT / 60} minutes and both readings got the same data`,
     'Each counts from its own reading', 'A pause that began between the two readings, or starts within seconds, can be in one command and not in the other',
     'whose length is right at the limit', 'at the end of the known schedule']);
-  inOrder('the header of the script', sh.slice(0, sh.indexOf('set -uo pipefail')).replace(/\n# ?/g, ' '), [
+  inOrder('the header of the script', sh.slice(0, sh.indexOf('set -uo pipefail')).replace(/\n# ?/g, ' '), ['then runs your command', 'The script itself writes one file and changes nothing else on the machine',
+    'from its start until the node is in sync again', 'It has to be the one for this network and this validator, which the script cannot check',
+    'It runs on its own when the pause starts, so it has to bring the node back without you. No key and no closed window reaches it, and it cannot ask you anything. What it prints goes to wait-for-pause.log, in the folder where you start the script.',
+    'The names stand inside the quotes, so that no part of the line is your command on its own',
     `whose first round is still ahead and that holds NEED and ${CLEAR + clocks + HANDOFF} rounds more: ${CLEAR} after your last round, ${clocks} for the clocks and ${HANDOFF} for the step to your command`,
-    'The list has to be the one for this network and this validator, which the script cannot check', 'read last and checked again to be fresh', `${CLEAR} to ${LATE} rounds past your last round`,
-    `as long as a round takes at least ${FAST / 1000} seconds and the clocks`, `differ by less than ${two} seconds`, 'holds the script for more than a second', 'from the round and block_ts_ms fields of its proposed_block lines', 'Nothing promises that format',
+    'It runs your command only when the newest round', 'read last and checked again to be fresh', `${CLEAR} to ${LATE} rounds past your last round`,
+    `as long as a round takes at least ${FAST / 1000} seconds and the clocks`, `differ by less than ${two} seconds`, 'holds the script for more than a second', 'Run it as root, inside tmux. The wait can take hours, and a lost connection can end it.', 'from the round and block_ts_ms fields of its proposed_block lines', 'Nothing promises that format',
     'A round is 1 to 15 digits, in a string or as a whole JSON number', 'has a time the script cannot read, or two', 'gives its round in another form', 'a line gives a key twice', 'that read finds no round', 'takes no older one in its place', 'A later read may find one',
-    'Run as root: sudo after && could stop to ask for a password.']);
+    'Returns what your command returns.', 'it does not run your command and returns 1.']);
   inOrder('the docstring of pauses.py', py.split('\x22\x22\x22')[1].replace(/\s+/g, ' '), [`It lists the first ${ROWS} pauses ahead that are long enough in seconds by the forecast`, 'Its last two lines are the command for the node, as the page writes it: a comment with the network and the validator, and one line to run there',
     `the first ${ROWS} in the order of time whose first round is still ahead by the forecast and that hold ${chain.TAKES} rounds or more, as wait-for-pause.sh needs with NEED=${chain.NEED}`,
     'With the same data, the same length of a round and the same length asked for, the page gives the same command', 'Each counts from its own reading', 'by a pause that starts within seconds',
     'by one whose length is right at the limit', 'or by one at the end of the known schedule', 'The script checks the pauses again by the log of the node',
-    'Do not restart by the times printed here: they are a forecast. The script waits for the pause by the round in that log, and your command runs right after it.']);
+    'Do not restart by the times printed here: they are a forecast. The script goes by the round in that log and runs your command when the pause has begun.']);
   // no place is left where a person acts by the times of the page: the advice of the earlier rounds, wherever it stood, and "at most" where the start of a pause is told
   // the recipe for a restart by hand, in any of its words, wherever it stands; the script too: its header, and what it says
   for (const [name, src] of [['README.md', readme], ['index.html', html], ['pauses.py', py], ['page.js', page], ['wait-for-pause.sh', sh]])
     for (const g of [/by hand only/i, /reaches 0/, /reach 0/, /shows? (0|zero)/i, /latest (start|moment)/, /wait for the next one, at/, /last five minutes/, /cannot time/, /without the script/, /restart now/i, /(script|pause\.sh\S*) says when/i, /node ask/i, /read -r?t/, /press enter/i, /by hand too/i,
-      /the question comes/i, /for your answer/i, /as your answer/i, /later answer/i, /to restart by hand,/i, /starts your command/i, /only well before/i, /stop waiting/i])
+      /the question comes/i, /for your answer/i, /as your answer/i, /later answer/i, /to restart by hand,/i, /only well before/i, /stop waiting/i])
       assert.doesNotMatch(src, g, `${name} still tells a person to act by the page, or by words that can reach a screen late`);
   assert.doesNotMatch(sh, /by hand|says when/i, 'wait-for-pause.sh sends a person to restart by hand');
   const start = page.indexOf('function card('); assert.ok(start > 0); for (const [name, text] of [['the card', page.slice(start, page.indexOf('\nconst pos', start))], ['the note on the card', tag('class="rw-card-note"')],

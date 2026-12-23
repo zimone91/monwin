@@ -139,7 +139,7 @@ class Pauses(unittest.TestCase):
             try:
                 with contextlib.redirect_stdout(out): pauses.main(["109"])
             finally: pauses.find_pauses, pauses.time = real
-            self.assertEqual(re.search(r'^\{ env NEED=160 bash wait-for-pause\.sh "([^"]*)" && ', out.getvalue(), re.M).group(1), "131611000-131612000", "%s s: %s" % (now, out.getvalue()))
+            self.assertEqual(re.search(r'^bash wait-for-pause\.sh NEED=160 "PAUSES=([^"]*)" "RUN=systemctl restart monad-bft monad-execution monad-rpc"$', out.getvalue(), re.M).group(1), "131611000-131612000", "%s s: %s" % (now, out.getvalue()))
             self.assertIn(row, out.getvalue(), "%s s after the question" % now)
 
 if __name__ == "__main__": unittest.main()
