@@ -34,7 +34,7 @@ Leave out `monad-rpc` if your node does not run it. This restart starts the serv
 
 Change only the seconds, the pauses, the services and the name of your own script. Leave the order, the names and the quotes as they are. Then neither a start or end lost in copying nor a line break makes the line run your command without the check.
 
-Before it waits, the script prints `Your command:` and `NEED`. Read both: it does not notice a digit missing in `NEED` or a letter missing in the name of a service. At the prompt `>` the line is not whole: press Ctrl-C and paste both lines again. After an error, first look for `Your command:`, which the script prints as soon as it has the whole line. If it is there, do not paste again while the script runs. If it is not, and the prompt is back, paste both lines again.
+Read the line before you paste it, because the pause can start at once. The script does not notice a digit missing in `NEED`, a letter missing in the name of a service, or the name of another file that is there too. Before it waits, it prints `Your command:` and `NEED`. At the prompt `>` the line is not whole: press Ctrl-C and paste both lines again. After an error, first look for `Your command:`, which the script prints as soon as it has the whole line. If it is there, do not paste again while the script runs. If it is not, and the prompt is back, fix what the error names and paste both lines again.
 
 `NEED` is how many seconds your command needs, from its start until the node is in sync again. The 160 here is our plain restart of 77 seconds with room to spare. An upgrade, a reboot or a long sync takes longer: measure it on your own node and set `NEED` to that, for example `NEED=300`. The script counts a round as 0.25 seconds (see Limits). It takes the first pause ahead that holds `NEED` and 17 rounds more, and skips shorter ones: 4 rounds for your last block to get out, 9 for the clocks (two seconds and a round) and 4 (a second) for the step to your command. At the start it checks once more, with the real age of the newest round in the log, counted up to the next millisecond, so a pause that only just fits can still be refused then. It runs your command only when the pause has begun and `NEED` still fits into what is left of it, as long as the list is right, the assumptions under Limits hold, and nothing stops the script for more than a second between that last check and your command: the whole delay from its last look at the clock to your command has to fit into that second.
 
@@ -42,20 +42,25 @@ Before it waits, the script prints `Your command:` and `NEED`. Read both: it doe
 
 When you paste the line, you agree to the restart: from then on everything runs by itself. You can stay at the terminal and watch. Do not act by what you see there, because the screen can be late, for example if your computer slept. Ctrl-C ends the wait only if it reaches the node before the last check. Later no key stops your command, and the prompt comes back when it has ended.
 
-If the connection was lost, or you do not know how a wait ended, do not start anything yet, not even a second wait. If the script ran in tmux, `tmux attach` brings you back to it. If it is not there or has ended, look in this order:
+If the connection was lost, or you do not know how a wait ended, do not start anything yet, not even a second wait. If the script ran in tmux, `tmux attach` brings you back to it. If it is not there or has ended, first see whether anything is still at work:
 
-1. `pgrep -af 'bash '` lists what bash runs now: `wait-for-pause.sh` as long as it waits, then your own script as long as that runs.
+1. `pgrep -af 'bash '` lists what bash runs now: `wait-for-pause.sh` as long as it waits, then your own script as long as that runs. If `RUN` starts with another program, look for its name too.
 2. `systemctl list-jobs` lists the services that systemd is still stopping or starting.
-3. In `wait-for-pause.log`, find the last line with `NEED=`. It is from your last wait and starts with the time when that wait began, in UTC. Below it stands what your command printed. A plain restart that works prints nothing.
+
+Repeat both until they show neither the script nor your command. Only then look at how it ended:
+
+3. As root, in the folder of the script, `grep -a ' PAUSES=' wait-for-pause.log | tail -n 1` shows the last wait that began, with its time in UTC, its pause and its command. If that is not the wait you mean, or there is none, yours did not begin and your command did not run. What your command printed comes after that line. It can help you, but silence proves nothing: a plain restart that works prints nothing.
 4. `systemctl show --timestamp=utc -p Id,ActiveState,ActiveEnterTimestamp monad-bft.service monad-execution.service monad-rpc.service` shows whether each service is active and when it last started. Leave out `monad-rpc.service` if your node does not run it.
 
-Wait until the first two show neither the script nor your command. Then the log and the services tell how it ended:
+That leaves three cases:
 
-- A service is not `active`: the node is down, whatever time stands beside it, an old one, `n/a` or none. Read in the log what your command printed last, and bring the node back before anything else.
-- All are `active`, and all started before the time in the log: your command did not run, or it restarted nothing. See in the log whether it printed anything, then begin again with a new list of pauses.
-- All are `active`, and at least one started after that time: there was a restart. If it was not all of them, the log shows how far your command got. Check that the node is in sync, because `active` does not mean that yet.
+- A service is not `active`: the node or a part of it is down, whatever time stands beside it, an old one, `n/a` or none. Bring it back before anything else. The log can tell how far your command got.
+- All are `active`, and none started after the time of your wait, or that wait did not begin: your command restarted nothing. After an upgrade, check first which version is installed. Then begin again with a new list of pauses.
+- All are `active`, and at least one started after that time: there was a restart. If it was not all of them, the log can tell how far your command got. Check that the node is in sync, because `active` does not mean that yet.
 
-For an upgrade, write a script that stops the node, installs the new version and starts it again. If a step fails, the script itself has to go back to the old version and start the node, because nobody is there to do it. Try both ways on testnet, and set `NEED` to the longer one. Put the whole script between a line with `{` and a line with `}`. Bash then reads all of it before it runs any of it, so a copy that lost its end does nothing. Copy it to the folder of `wait-for-pause.sh`. Its SHA-256 there has to be the same as where you tried it. It needs no right to execute, so leave it without. `wait-for-pause.sh` looks for your file before the wait, so a wrong name shows at once. It does not look again, so do not change or move either file until your command has ended. Put the script into `RUN`. This one has a pause that holds 300 seconds:
+For an upgrade, write a script that stops the node, installs the new version and starts it again. If a step fails, the script itself has to go back to the old version and start the node, because nobody is there to do it. Try both ways on testnet, and set `NEED` to the longer one. Put the whole script between a line with `{` and a line with `}`. Bash then reads all of it before it runs any of it, so a copy that lost its end does nothing. Bash has to stay until the upgrade has ended: do not replace it with `exec`, and leave nothing running in the background. Otherwise nobody can see from outside whether the upgrade is still at work.
+
+Copy your script to the folder of `wait-for-pause.sh`, and keep no older script there. Its SHA-256 there has to be the same as where you tried it. It needs no right to execute, so leave it without. `wait-for-pause.sh` ends before the wait if there is no file of that name. It takes any file that is there, so compare the name in `RUN` with the name of your file before you paste. It does not look again, so do not change or move either file until your command has ended. Put the script into `RUN`. This one has a pause that holds 300 seconds:
 
 ```bash
 # mainnet, validator 109

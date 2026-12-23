@@ -333,6 +333,22 @@ for what in restart upgrade; do
 done
 check page-the-form-of-the-upgrade-is-refused 0 'give the list of pauses ;; ^no log$ ;; ^commands: 0, exit 1$' pasted "$form" 1000
 
+# The looks of the README after a lost connection, taken out of it (2 and 3 of the sixteenth review, Codex, 23 December). The third finds the line of the last wait
+# among all that commands print: one ends without a line break, so that the next wait begins on its line, and each prints a time and NEED= of its own at its end, and
+# a zero byte, at which grep without -a names a binary file and shows no line (the lead, 23 December)
+look() { sed -n '/^If the connection was lost/,/^That leaves three cases/p' README.md | sed -nE "s/^$1\\. [^\`]*\`([^\`]*)\`.*/\\1/p"; }
+mkdir "$D/looks" && cp wait-for-pause.sh "$D/looks/"; printf 'printf "%%s NEED=300 elapsed=4\\0" "$(date -u +%%FT%%TZ)"\n' > "$D/looks/timed.sh"
+last() { local first third; third=$(look 3); for first in 1000 5000; do : > "$D/calls"; (cd "$D/looks" && alone FIRST=$first timeout 20 bash wait-for-pause.sh NEED=160 "PAUSES=$first-$((first + 2000))" "RUN=bash ./timed.sh") > /dev/null 2>&1; done; (cd "$D/looks" && bash -c "$third") | tr -d '\0'; }
+check readme-the-third-look-finds-the-last-wait 0 '^.* NEED=300 elapsed=4[0-9T:-]+Z NEED=160 PAUSES=5000-7000 RUN=bash \./timed\.sh$' last
+# the first look sees an upgrade as long as bash stays, and not one that has left bash: so the README asks an upgrade to keep it. In the background of this test
+# setsid has no terminal to stand at, so that nothing else names the upgrade, as after a lost connection
+printf '{\nsleep 4.0625\n}\n' > "$D/looks/stays.sh"; printf '{\nexec sleep 4.0625\n}\n' > "$D/looks/leaves.sh"
+seen() {
+  local name; for name in stays leaves; do : > "$D/calls"; (cd "$D/looks" && alone FIRST=1000 bash wait-for-pause.sh NEED=160 PAUSES=1000-3000 "RUN=bash ./$name.sh") > /dev/null 2>&1 &
+    sleep 2; echo "$name: $(bash -c "$(look 1)" | grep -c "[0-9] bash \./$name\.sh\$") seen, $(pgrep -cxf 'sleep 4.0625') at work"; wait; done
+}
+check readme-the-first-look-sees-an-upgrade-that-keeps-bash 0 '^stays: 1 seen, 1 at work$ ;; ^leaves: 0 seen, 1 at work$' seen
+
 # What a paste can lose: every start and every end of the text, sign by sign; the whole text again over every part of it that was left at the prompt; a line
 # break at every place. All of them go to an interactive bash with the start of the script beside it, up to where it has checked what it was given. There it
 # says what it took, and returns 1, then 0: whatever else runs has run without a wait, and what the script takes is the whole line. The commands of the README,
