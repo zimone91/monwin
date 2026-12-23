@@ -366,12 +366,19 @@ test('r7 2.10 ROWS is the same in page.js and in pauses.py', () => {
 test('0.1.1 the strip: a bar stands above the hatching, and the hatching takes no pointer', () => {
   const css = readFileSync(new URL('../page.css', import.meta.url), 'utf8');
   const rule = (name) => { const found = css.split('\n').filter((l) => l.startsWith(name + ' {')); assert.equal(found.length, 1, `${name}: ${found.length} rules`); return found[0]; };
-  assert.match(rule('.rw .rw-strip .rw-bar'), / position: absolute; z-index: 1;/); assert.match(rule('.rw-strip u'), / pointer-events: none;/); assert.doesNotMatch(rule('.rw-strip u'), /z-index/);
+  assert.match(rule('.rw .rw-strip .rw-bar'), / position: absolute; z-index: 1;.* min-width: 3px;/); assert.match(rule('.rw-strip u'), / pointer-events: none;/); assert.doesNotMatch(rule('.rw-strip u'), /z-index/);
 });
 
 test('0.1.1 the tests on GitHub: started by hand, with the right to read only, and what others wrote is held by its commit', () => {
   const yml = readFileSync(new URL('../.github/workflows/tests.yml', import.meta.url), 'utf8').split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
   assert.match(yml, /^on: workflow_dispatch$/m); assert.match(yml, /^permissions:\n  contents: read\njobs:$/m); assert.equal(yml.match(/permissions:/g).length, 1); assert.doesNotMatch(yml, /secrets|github\.token|: write/);
-  const uses = yml.match(/uses: .*/g); assert.equal(uses.length, 2); for (const u of uses) assert.match(u, /^uses: actions\/[a-z-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
-  assert.deepEqual(yml.match(/(?<= run: ).*/g), ['npm test', 'python3 -m unittest discover test', 'bash test/wait.test.sh']); assert.match(yml, /persist-credentials: false/);
+  // each action with its own commit, and each test with its condition: with one sign of a commit changed, one action for the other, a step that never runs or
+  // one version of Ubuntu left out, this test stayed green (4 of the list after the release of the sixteenth review, Codex, 23 December)
+  const step = (s) => [s.match(/(?:uses|run): (.*)/)?.[1], s.match(/if: (.*)/)?.[1]];
+  assert.deepEqual(yml.split('\n      - ').slice(1).map(step), [
+    ['actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1', undefined], ['actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0', undefined], ['npm test', undefined],
+    ['python3 -m unittest discover test', '${{ !cancelled() }}'], ['bash test/wait.test.sh', '${{ !cancelled() }}']]);
+  assert.match(yml, /^      fail-fast: false\n      matrix:\n        os: \[ubuntu-22\.04, ubuntu-24\.04\]\n    runs-on: \$\{\{ matrix\.os \}\}$/m); assert.match(yml, /^          persist-credentials: false$/m); assert.match(yml, /^          node-version: 22$/m);
 });
+
+test('the version of this release', () => assert.equal(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version, '0.1.1'));

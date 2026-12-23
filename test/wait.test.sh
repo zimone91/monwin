@@ -12,7 +12,7 @@ mkdir "$T/bin" "$T/d" "$T/p" "$T/run" || exit 1; bad=0
 # good. age_ms =N: the stamp is N itself, for a clock that is held. deaf=1: it does not stop on TERM, and leaves the mark $Q.deaf if it is
 # still alive when its sleep ends. form, for the newest block: num, its stamp a JSON number; null, no stamp; int, its round a JSON number;
 # twice, a second line of the same round 9 s older; float, exp, long: its round as 1004.0, as 1.004e3, as 16 digits in a string; dupkey,
-# two stamps in its one line. Each round it makes is added to $Q.made, when its stamp is made.
+# two stamps in its one line; bytes, a byte that is no UTF-8 in a line before it. Each round it makes is added to $Q.made, when its stamp is made, and the locale it was given to $Q.loc.
 # Around the newest proposed block it prints lines that must not count: another message that names proposed_block, one without a round, a finalized block.
 cat > "$T/bin/journalctl" <<'J'
 #!/bin/bash
@@ -33,10 +33,11 @@ case ${form:-} in
   float) printf '{"fields":{"message":"proposed_block","round":%s.0,"block_ts_ms":"%s"}}\n' "$r" "$ts" ;;
   exp) printf '{"fields":{"message":"proposed_block","round":%s.%se%s,"block_ts_ms":"%s"}}\n' "${r:0:1}" "${r:1}" "$(( ${#r} - 1 ))" "$ts" ;;
   long) printf '{"fields":{"message":"proposed_block","round":"%016d","block_ts_ms":"%s"}}\n' "$r" "$ts" ;;
+  bytes) printf '{"fields":{"message":"other","note":"\xff"}}\n'; line proposed_block "$r" "$ts" ;;
   dupkey) printf '{"fields":{"message":"proposed_block","round":"%s","block_ts_ms":"%s","block_ts_ms":"%s"}}\n' "$r" "$((ts - 500))" "$ts" ;;
   *) line proposed_block "$r" "$ts" ;;
 esac
-echo "$r" >> "$Q.made"
+echo "$r" >> "$Q.made"; echo "${LC_ALL:-none}" >> "$Q.loc"
 exit "${rc:-0}"
 J
 printf '#!/bin/bash\nsleep 30\nexit 1\n' > "$T/d/date"      # a date that hangs: the script must not need one
@@ -48,7 +49,7 @@ chmod +x "$T/bin/journalctl" "$T/d/date" "$T/p/python3"
 # mark, and runs the script in a folder of its own, for its log
 printf 'cd "%s/run" && exec bash "%s/wait-for-pause.sh" "NEED=${NEED-160}" "PAUSES=$1" "RUN=touch ran"\n' "$T" "$PWD" > "$T/wfp"
 
-q() { tr '|' '\n' <<<"$1" > "$T/q"; rm -f "$T/q.n" "$T/q.made"; }  # the log the next run will see
+q() { tr '|' '\n' <<<"$1" > "$T/q"; rm -f "$T/q.n" "$T/q.made" "$T/q.loc"; }  # the log the next run will see
 w() { env Q="$T/q" PATH="$T/bin:$PATH" TMUX=x "$@"; }                # run with the pretend journalctl
 check() {                                                           # name, expected exit code, patterns joined by " ;; ", then the command
   local name=$1 want=$2 pats=$3 out code ok=1 pat ran=1; shift 3; rm -f "$T/run/ran"; local t0; t0=$(date +%s)
@@ -178,8 +179,12 @@ gone() { echo 'exit 43' > "$T/run/soon-gone.sh"; (sleep 1.5; rm "$T/run/soon-gon
 q "990 0|993 0|996 0|1004 0"; check a-file-that-goes-away-in-the-wait-is-not-looked-for-again 127 '^Your command: bash \./soon-gone\.sh$ ;; soon-gone\.sh: No such file' gone
 # a login can bring a locale that this machine does not have. Then every bash that starts gives a warning: the one that starts the script here and the one of the
 # script, but not one at every read, once a second
-every() { w LC_ALL=xx_XX.UTF-8 timeout 60 bash -c 'cd "$1" && shift && exec bash "$@"' _ "$T/run" "$PWD/wait-for-pause.sh" "${whole[@]}" > "$T/every" 2>&1; local c=$?; echo "$(grep -c 'setlocale: LC_ALL: cannot change locale' "$T/every") warnings, reads: $(reads)"; return $c; }
-q "990 0|993 0|996 0|1004 0"; check a-warning-does-not-come-with-every-read 0 '^2 warnings, reads: 4$' every
+every() { w LC_ALL=xx_XX.UTF-8 timeout 60 bash -c 'cd "$1" && shift && exec bash "$@"' _ "$T/run" "$PWD/wait-for-pause.sh" "${whole[@]}" > "$T/every" 2>&1; local c=$?; echo "$(grep -c 'setlocale: LC_ALL: cannot change locale' "$T/every") warnings, reads: $(reads), locale: $(sort -u "$T/q.loc")"; return $c; }
+q "990 0|993 0|996 0|1004 0"; check a-warning-does-not-come-with-every-read 0 '^2 warnings, reads: 4, locale: C$' every
+# a byte that is no UTF-8 in another line of the log does not matter, whatever locale the login brings. In the locale of a language python3 stopped at it, and the
+# read found no round. Without such a locale on this machine the check runs in C.UTF-8, which never stopped (1 of the list of the sixteenth review)
+loc=$(locale -a 2>/dev/null | grep -iE '^[a-z]{2,3}_[A-Z]{2}\.utf-?8$' | head -n 1); q "999 0 0 0 0 bytes|1004 0 0 0 0 bytes"
+check a-byte-that-is-no-UTF-8-in-another-line-does-not-matter 0 'Checking whether' w "LC_ALL=${loc:-C.UTF-8}" timeout 60 bash -c 'cd "$1" && shift && exec bash "$@"' _ "$T/run" "$PWD/wait-for-pause.sh" "${whole[@]}"
 # its log: a line before the wait, with the time in UTC, then all that the command prints; one run after the other; for its owner only, whatever the umask and
 # whatever it was before
 rm -f "$T/run/wait-for-pause.log"; echo before > "$T/run/wait-for-pause.log"; chmod 644 "$T/run/wait-for-pause.log"
