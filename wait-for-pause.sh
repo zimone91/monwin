@@ -9,9 +9,9 @@
 # PAUSES: each pair is your last round before a pause and your first round after it. The list comes from the page or from pauses.py. It
 # has to be the one for this network and this validator, which the script cannot check.
 # RUN: your command, in plain words: only letters, digits and / . _ @ : = + - can stand in it. No shell reads it, so anything else goes
-# into a script of your own. It runs on its own when the pause starts, so it has to bring the node back without you. No key and no
-# closed window reaches it, and it cannot ask you anything. What it prints goes to wait-for-pause.log, in the folder where you start the
-# script.
+# into a script of your own. If it is bash and a file, the script looks for that file before the wait, and not again. RUN runs on its
+# own when the pause starts, so it has to bring the node back without you. No key and no closed window reaches it, and it cannot ask you
+# anything. What it prints goes to wait-for-pause.log, in the folder where you start the script.
 # NEED, PAUSES and RUN stand in this order. The names PAUSES and RUN are inside the quotes, and the name of this script has quotes of
 # its own. So neither a start or end lost in copying nor a line break makes the line run your command without the check.
 #
@@ -51,7 +51,13 @@ last=0; for p in $PAUSES; do
   (( 10#${p%-*} >= last )) || die "the pauses of the list do not follow each other at $p; the pauses of one validator always do. Take a new list"
   last=$((10#${p#*-})); done
 [[ $RUN =~ ^[A-Za-z0-9/._@:=+-]+(\ [A-Za-z0-9/._@:=+-]+)*$ ]] || die "RUN is your command in plain words: letters, digits and / . _ @ : = + - only. Put anything else into a script of your own, for example \"RUN=bash ./my-upgrade.sh\""
-read -ra run <<<"$RUN"; type -P "${run[0]}" >/dev/null || die "there is no program ${run[0]} here"
+# Before the wait the script can see whether the program of RUN is there and may run, and whether the file for bash is there. Bash looks
+# for a name without a slash in this folder, then in the PATH.
+read -ra run <<<"$RUN"; prog=$(type -P -- "${run[0]}") && [[ -f $prog && -x $prog ]] || die "there is no program ${run[0]} here"
+if [[ ${prog##*/} == bash && ${run[1]:-} != [-+]* ]]; then
+  file=${run[1]:-}; [[ -e $file ]] || file=$(type -P -- "$file")
+  [[ -f $file && -r $file ]] || die "there is no file ${run[1]:+${run[1]} }here for bash to run"
+fi
 command -v setsid >/dev/null || die "setsid is needed to run the command"
 command -v python3 >/dev/null || die "python3 is needed to read the log"
 [[ ${EPOCHREALTIME:-} =~ ^[0-9]+[.,][0-9]{6}$ ]] || die "bash 5 or later is needed: the script reads its clock in microseconds from EPOCHREALTIME"
@@ -86,9 +92,11 @@ if len(stamps) == 1 and None not in stamps: print(top, *stamps)
 PY
 # The inner bash does not end on TERM, so timeout waits for it the 2 s of -k and then kills the whole group: a journalctl or python3
 # that does not stop on TERM does not outlive the read, nor keeps the script waiting for the end of its output.
+# The inner bash starts anew at every read, once a second. LC_ALL=C because with a locale that this machine does not have it would print
+# a warning each time, and that would push NEED and your command off the screen.
 # The single quotes are meant: the inner bash reads $1 and $2.
 # shellcheck disable=SC2016
-fresh() { timeout -k 2 "$READ_S" bash -o pipefail -c 'trap : TERM; journalctl -u "$1" --since=-30s --no-pager -o cat 2>/dev/null | python3 -I -c "$2"' _ "$UNIT" "$NEWEST"; }
+fresh() { LC_ALL=C timeout -k 2 "$READ_S" bash -o pipefail -c 'trap : TERM; journalctl -u "$1" --since=-30s --no-pager -o cat 2>/dev/null | python3 -I -c "$2"' _ "$UNIT" "$NEWEST"; }
 # True when a stamp in milliseconds is fresh by the clock of this machine at this moment: at most STALE_MS old and at most AHEAD_MS
 # ahead, both held in microseconds, before any rounding: a stamp 2000.9 ms ahead is refused. The clock of bash itself, so that no
 # outside command can hold the check. Asked right before every decision, so that the time of reading counts too. It leaves the age in

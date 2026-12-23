@@ -158,10 +158,25 @@ q "999 0|1004 0"; check takes-the-three-in-their-order 0 "^Your command: touch $
 # RUN is plain words: a remark behind # took the last quote of a line that had lost its start, and the rest ran without the check (4 of the thirteenth review)
 t="touch $T/run/ran"; for run in '' ' ' " $t" "$t " "touch  $T/run/ran" $'touch\n'"$T/run/ran" "$t"$'\r' "$t # v0.17.1" "$t; true" "$t &" "$t | cat" "$t > x" 'touch $PWD/ran' 'touch `pwd`/ran' "touch '$T/run/ran'" "touch \"$T/run/ran\"" 'touch ~/ran' 'touch *' "($t)" "$t \\" '!x' 'a,b'; do
   check "refuses-the-command-$(printf %q "${run//"$T/run/"/}")" 1 'RUN is your command in plain words' line NEED=160 PAUSES=1000-2000 "RUN=$run"; done
-for run in 'no-such-program x' 'exit 0' 'A=1 touch x' "$T/run/nothing-here"; do check "refuses-a-program-that-is-not-there-${run%% *}" 1 "there is no program ${run%% *} here" line NEED=160 PAUSES=1000-2000 "RUN=$run"; done
+printf 'exit 0\n' > "$T/bin/not-to-run"; for run in 'no-such-program x' 'exit 0' 'A=1 touch x' "$T/run/nothing-here" '-- x' 'not-to-run'; do check "refuses-a-program-that-is-not-there-${run%% *}" 1 "there is no program ${run%% *} here" line NEED=160 PAUSES=1000-2000 "RUN=$run"; done
 printf 'command() { [ "${2:-}" != setsid ] && builtin command "$@"; }\n' > "$T/nosetsid"; check refuses-without-setsid 1 'setsid is needed' env BASH_ENV="$T/nosetsid" Q="$T/q" PATH="$T/bin:$PATH" bash "$T/wfp" "1000-2000"
 printf 'exit 43\n' > "$T/run/end43.sh"; printf 'sleep 0.5; exit 43\n' > "$T/run/slow43.sh"; printf 'echo out; echo err >&2; umask\n' > "$T/run/says.sh"
 q "999 0|1004 0"; check returns-what-the-command-returns 43 'Checking whether' line NEED=160 PAUSES=1000-2000 "RUN=bash end43.sh"
+# a file that bash is to run is looked for before the first read and before the script says that it has the whole line: a wrong name shows at once, not hours
+# later with 127. In this folder, by its path, and in the PATH, as bash looks for it. It is not looked for again: a file that goes away in the wait gives 127
+reads() { cat "$T/q.made" 2>/dev/null | grep -c .; }; mkdir "$T/run/folder" "$T/run/in-both"; echo 'exit 43' | tee "$T/bin/in-the-path" > "$T/bin/in-both"; early() { line NEED=160 PAUSES=1000-2000 "$@"; local c=$?; echo "reads: $(reads)"; return $c; }
+for f in ./end34.sh end34.sh "$T/end43.sh" ./folder folder in-both ./end43.sh/x; do q "999 0|1004 0"; check "refuses-a-file-that-is-not-there-${f##*/tmp*/}" 1 "^wait-for-pause: there is no file $f here for bash to run\$ ;; ^reads: 0\$" early "RUN=bash $f"; done
+q "999 0|1004 0"; check refuses-bash-without-a-file 1 '^wait-for-pause: there is no file here for bash to run$ ;; ^reads: 0$' early RUN=bash
+echo 'exit 43' > "$T/run/closed.sh"; chmod 000 "$T/run/closed.sh"                                                          # root may read any file
+[ "$(id -u)" = 0 ] || { q "999 0|1004 0"; check refuses-a-file-that-this-user-may-not-read 1 '^wait-for-pause: there is no file \./closed\.sh here for bash to run$ ;; ^reads: 0$' early 'RUN=bash ./closed.sh'; }
+q "999 0|1004 0"; if line NEED=160 PAUSES=1000-2000 'RUN=bash ./end34.sh' 2>&1 | grep -q 'Your command'; then echo "FAIL a-wrong-name-comes-before-Your-command"; bad=$((bad + 1)); else echo "ok   a-wrong-name-comes-before-Your-command"; fi
+for f in ./end43.sh "$T/run/end43.sh" in-the-path 'end43.sh ./end34.sh' '-u end43.sh' '+x end43.sh'; do q "999 0|1004 0"; check "takes-the-file-${f##*/tmp*/}" 43 'Checking whether' line NEED=160 PAUSES=1000-2000 "RUN=bash $f"; done
+gone() { echo 'exit 43' > "$T/run/soon-gone.sh"; (sleep 1.5; rm "$T/run/soon-gone.sh") & line NEED=160 PAUSES=1000-2000 'RUN=bash ./soon-gone.sh'; local c=$?; wait; tail -n 1 "$T/run/wait-for-pause.log"; return $c; }
+q "990 0|993 0|996 0|1004 0"; check a-file-that-goes-away-in-the-wait-is-not-looked-for-again 127 '^Your command: bash \./soon-gone\.sh$ ;; soon-gone\.sh: No such file' gone
+# a login can bring a locale that this machine does not have. Then every bash that starts gives a warning: the one that starts the script here and the one of the
+# script, but not one at every read, once a second
+every() { w LC_ALL=xx_XX.UTF-8 timeout 60 bash -c 'cd "$1" && shift && exec bash "$@"' _ "$T/run" "$PWD/wait-for-pause.sh" "${whole[@]}" > "$T/every" 2>&1; local c=$?; echo "$(grep -c 'setlocale: LC_ALL: cannot change locale' "$T/every") warnings, reads: $(reads)"; return $c; }
+q "990 0|993 0|996 0|1004 0"; check a-warning-does-not-come-with-every-read 0 '^2 warnings, reads: 4$' every
 # its log: a line before the wait, with the time in UTC, then all that the command prints; one run after the other; for its owner only, whatever the umask and
 # whatever it was before
 rm -f "$T/run/wait-for-pause.log"; echo before > "$T/run/wait-for-pause.log"; chmod 644 "$T/run/wait-for-pause.log"
