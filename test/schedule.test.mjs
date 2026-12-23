@@ -47,7 +47,7 @@ test('the README and the page promise nothing that the code does not keep (revie
   for (const kept of ['slotNumber', 'suspiciously small', 'only by comparing the two endpoints']) assert.ok(readme.includes(kept), `README.md lacks "${kept}"`);
   // one NEED everywhere: the script, the page (chain.js), pauses.py and the command in the README
   const need = [read('wait-for-pause.sh').match(/NEED=\$\{NEED:-(\d+)\}/)?.[1], read('chain.js').match(/export const NEED = (\d+),/)?.[1], read('pauses.py').match(/^NEED = (\d+) /m)?.[1],
-    readme.match(/\nenv NEED=(\d+) bash wait-for-pause\.sh/)?.[1]];
+    readme.match(/\n\{ env NEED=(\d+) bash wait-for-pause\.sh/)?.[1]];
   assert.deepEqual(need, ['160', '160', '160', '160']);
 });
 
@@ -197,9 +197,9 @@ test('the texts of round 9: a forecast on the page, the script that the command 
   // every line that a person copies to a terminal, whole, and what stands beside it: the restart, the upgrade, the header of the script and the
   // command of the page. The command has to stand after &&, so that nothing runs when the script refuses, and it runs with nobody there. NEED stands
   // behind env and the list under a comment, so that a letter left at the prompt from before breaks those. The upgrade runs in a session of its own,
-  // out of reach of the keys (test/wait.test.sh runs the lines so)
+  // out of reach of the keys. The braces: a line that lost its start or its end runs nothing (test/wait.test.sh runs the lines so)
   const RESTART = 'systemctl restart monad-bft monad-execution monad-rpc', LIST = '131601362-131602431 131604765-131605913', LONG = '131578300-131580316';
-  const command = (need, list, then) => `env NEED=${need} bash wait-for-pause.sh "${list}" && ${then}`, PLAIN = command(chain.NEED, LIST, RESTART), UPGRADE = command(300, LONG, 'setsid -w bash my-upgrade.sh'), FORM = command(300, 'the pauses of the command above', 'setsid -w bash my-upgrade.sh');
+  const command = (need, list, then) => `{ env NEED=${need} bash wait-for-pause.sh "${list}" && ${then}; }`, PLAIN = command(chain.NEED, LIST, RESTART), UPGRADE = command(300, LONG, 'setsid -w bash my-upgrade.sh'), FORM = command(300, 'the pauses of the command above', 'setsid -w bash my-upgrade.sh');
   const holds = (need) => Math.ceil(need * 1000 / FAST) + CLEAR + clocks + HANDOFF, [from, to] = LONG.split('-').map(Number); assert.ok(to - from >= holds(300), `${LONG} does not hold the ${holds(300)} rounds of NEED=300`);
   const rounds = LIST.split(/[ -]/).map(Number); assert.ok(rounds.every((x, i) => i === 0 || x > rounds[i - 1]) && rounds[1] - rounds[0] >= chain.TAKES && rounds[3] - rounds[2] >= chain.TAKES, 'the pauses of the example are not such as the script takes');
   // its first line is that of the page, and it is true: by the stakes of that epoch both pauses are those of that validator
@@ -207,7 +207,7 @@ test('the texts of round 9: a forecast on the page, the script that the command 
   for (const [a, b] of [rounds.slice(0, 2), rounds.slice(2), [from, to]]) assert.deepEqual(own.roundsOf(f.id, a, b + 1), [a, b], `${a}-${b} is no pause of validator ${f.id}`);
   assert.deepEqual(readme.split('```').filter((b) => b.startsWith('bash\n')).map((b) => b.slice(5, -1)), [`${WHOSE}\n${PLAIN}`, `${WHOSE}\n${UPGRADE}`], 'the commands of README.md');
   assert.deepEqual(html.match(/<pre\b.*<\/pre>/g), ['<pre id="rw-code">Type your validator ID above, then the command stands here.</pre>', `<pre>${FORM.replaceAll('&', '&amp;')}</pre>`], 'the commands of index.html');
-  assert.ok(page.includes('`# ${shown.net}, validator ${shown.id}\\nenv NEED=${NEED} bash wait-for-pause.sh "${code.map((p) => `${p.from}-${p.to}`).join(\' \')}" && ' + RESTART + '`'), 'the command that page.js writes is not that of README.md');
+  assert.ok(page.includes('`# ${shown.net}, validator ${shown.id}\\n{ env NEED=${NEED} bash wait-for-pause.sh "${code.map((p) => `${p.from}-${p.to}`).join(\' \')}" && ' + RESTART + '; }`'), 'the command that page.js writes is not that of README.md');
   // one line holds all that the script gets: no text and no program has a variable to set before it, or a line that takes one
   for (const [name, src] of [['README.md', readme], ['index.html', html], ['pauses.py', py], ['page.js', page.replace(/^ \*.*$/gm, '')], ['chain.js', js]]) assert.doesNotMatch(src, /PAUSES/, `${name} names the variable`);
   assert.equal(sh.split('\n')[4], `#   ${PLAIN}`, 'the command in the header of the script');
@@ -215,7 +215,9 @@ test('the texts of round 9: a forecast on the page, the script that the command 
   assert.match(sh, /^#!\/bin\/bash\n\{ .*\n[^]*\nexit 0\n\}\n$/, 'the script does not stand in braces as a whole');
   whole(sh, ['# Run it inside tmux. The wait can take hours, and a lost connection can end it. What you put after && runs on its own when the', '# pause starts, so it has to bring the node back without you.'], 'what the header of the script says of the command');
   const need = '`NEED`', second = `${HANDOFF} (a second)`;
-  whole(readme, ['4. Paste the command. For a plain restart:', '', '```bash', WHOSE, PLAIN, '```', '', 'Leave out `monad-rpc` if your node does not run it. This restart starts the services again and does not check that the node is in sync.', '',
+  const braces = (prompt) => 'The braces make bash read the whole command before it runs any of it. If its start or its end was lost in copying, nothing runs: bash gives an error, '
+    + `or it waits for the rest with the prompt ${prompt}. Press Ctrl-C then, and paste the command again.`;
+  whole(readme, ['4. Paste the command. For a plain restart:', '', '```bash', WHOSE, PLAIN, '```', '', 'Leave out `monad-rpc` if your node does not run it. This restart starts the services again and does not check that the node is in sync.', '', braces('`>`'), '',
     `${need} is how many seconds your command needs, from the moment the script returns until the node is in sync again. The default, ${chain.NEED}, is our plain restart of 77 seconds with room to spare. `
     + `An upgrade, a reboot or a long sync takes longer: measure it on your own node and set ${need} to that, for example \`NEED=300\`. The script counts a round as ${FAST / 1000} seconds (see Limits). `
     + `It takes the first pause ahead that holds ${need} and ${HANDOFF + CLEAR + clocks} rounds more, and skips shorter ones: ${CLEAR} rounds for your last block to get out, ${clocks} for the clocks (${two} seconds and a round) and ${second} for the step to your command. `
@@ -226,7 +228,7 @@ test('the texts of round 9: a forecast on the page, the script that the command 
     + 'A command that only stops the node would leave it down, and a failed upgrade can leave it stopped too: try the way back on testnet first.', '', THERE, '',
     `For an upgrade, write a script that stops the node, installs the new version and starts it again. In the command, put it in place of the restart and set ${need} to what it takes. This one has a pause that holds 300 seconds:`, '', '```bash', WHOSE, UPGRADE, '```', '',
     keys(tick) + ' Read the release notes, prepare the config and download the packages before the wait, so that the stop stays short.', ''], 'the restart and the upgrade of README.md');
-  whole(html, ['    <p>Leave out <code>monad-rpc</code> if your node does not run it.</p>', '    <p><code>NEED</code> is how many seconds your command needs, from the moment the script returns until the node is in sync again. ' + `A plain restart of ours took 77 seconds, so ${chain.NEED} leaves room. `
+  whole(html, ['    <p>Leave out <code>monad-rpc</code> if your node does not run it.</p>', `    <p>${braces('<code>&gt;</code>')}</p>`, '    <p><code>NEED</code> is how many seconds your command needs, from the moment the script returns until the node is in sync again. ' + `A plain restart of ours took 77 seconds, so ${chain.NEED} leaves room. `
     + 'An upgrade, a reboot or a long sync takes longer: measure it on your own node and set <code>NEED</code> to that. The script skips a pause that leaves less than <code>NEED</code> after its start. '
     + `It assumes that a round takes at least ${FAST / 1000} seconds and that the clocks differ by less than ${two} seconds; no rule of the protocol says so. `
     + 'At the start it checks again, with the age of the newest round counted up, so a pause that only just fits can still be refused then. From that check to your command it allows a second at most.</p>',

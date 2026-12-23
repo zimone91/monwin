@@ -999,6 +999,6 @@ test('r11 2 the last two lines of pauses.py, pasted with a letter left at the pr
       const pasted = (text) => { const r = spawnSync('bash', ['-c', `export PAUSES="131601362-131602431"\n${text}`], { cwd: dir, env: { ...process.env, NEED: '35', PATH: `${dir}:${process.env.PATH}` }, encoding: 'utf8' }); return [r.stdout, r.status]; };
       const ran = [`script: NEED=160, 1 list: ${list}\nran: systemctl restart monad-bft monad-execution monad-rpc\n`, 0];
       assert.deepEqual(pasted(two.join('\n')), ran, 'as they stand'); assert.deepEqual(pasted(`y${two.join('\n')}`), ran, 'a letter before both lines');
-      assert.deepEqual(pasted(`y${two[1]}`), ['', 127], 'a letter before the second line'); assert.deepEqual(pasted(`${two[0]}\ny${two[1]}`), ['', 127], 'a letter between them');
+      assert.deepEqual(pasted(`y${two[1]}`), ['', 2], 'a letter before the second line'); assert.deepEqual(pasted(`${two[0]}\ny${two[1]}`), ['', 2], 'a letter between them');
     } finally { rmSync(dir, { recursive: true }); }
   }));

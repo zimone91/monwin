@@ -527,7 +527,7 @@ def main(args):
     if takes and any(p not in takes for p in good): lines.append("The command holds only pauses whose first round is still ahead by the forecast and that hold %d rounds or more, as wait-for-pause.sh needs with NEED=%d. The script checks them again by the log of the node. Among the pauses of %d s and longer, it holds the first %d such pauses in the order of time." % (TAKES, NEED, short, ROWS))
     # the last lines are the command, or why there is none, both in the words of the page (command() in page.js)
     size = "%d minutes" % (short // 60) if short % 60 == 0 and short > 60 else "%d s" % short
-    if takes: lines.append('# %s, validator %d\nenv NEED=%d bash wait-for-pause.sh "%s" && systemctl restart monad-bft monad-execution monad-rpc' % (net, vid, NEED, " ".join("%d-%d" % p for p in takes)))
+    if takes: lines.append('# %s, validator %d\n{ env NEED=%d bash wait-for-pause.sh "%s" && systemctl restart monad-bft monad-execution monad-rpc; }' % (net, vid, NEED, " ".join("%d-%d" % p for p in takes)))
     elif good: lines.append("No pause of %s or longer has both the %d rounds that wait-for-pause.sh needs with NEED=%d and a first round still ahead by the forecast, so there is no command." % (size, TAKES, NEED))
     else: lines.append("No pause of %s or longer to wait for." % size)
     print("\n".join(lines))

@@ -27,10 +27,12 @@ The page can also show the name of a validator and whether its node runs the ver
 
 ```bash
 # mainnet, validator 109
-env NEED=160 bash wait-for-pause.sh "131601362-131602431 131604765-131605913" && systemctl restart monad-bft monad-execution monad-rpc
+{ env NEED=160 bash wait-for-pause.sh "131601362-131602431 131604765-131605913" && systemctl restart monad-bft monad-execution monad-rpc; }
 ```
 
 Leave out `monad-rpc` if your node does not run it. This restart starts the services again and does not check that the node is in sync.
+
+The braces make bash read the whole command before it runs any of it. If its start or its end was lost in copying, nothing runs: bash gives an error, or it waits for the rest with the prompt `>`. Press Ctrl-C then, and paste the command again.
 
 `NEED` is how many seconds your command needs, from the moment the script returns until the node is in sync again. The default, 160, is our plain restart of 77 seconds with room to spare. An upgrade, a reboot or a long sync takes longer: measure it on your own node and set `NEED` to that, for example `NEED=300`. The script counts a round as 0.25 seconds (see Limits). It takes the first pause ahead that holds `NEED` and 17 rounds more, and skips shorter ones: 4 rounds for your last block to get out, 9 for the clocks (two seconds and a round) and 4 (a second) for the step to your command. At the start it checks once more, with the real age of the newest round in the log, counted up to the next millisecond, so a pause that only just fits can still be refused then. It returns 0 only when the pause has begun and `NEED` still fits into what is left of it, as long as the list is right, the assumptions under Limits hold, and nothing stops the script for more than a second between that last check and your command: the whole delay from its last look at the clock to your command has to fit into that second.
 
@@ -42,7 +44,7 @@ For an upgrade, write a script that stops the node, installs the new version and
 
 ```bash
 # mainnet, validator 109
-env NEED=300 bash wait-for-pause.sh "131578300-131580316" && setsid -w bash my-upgrade.sh
+{ env NEED=300 bash wait-for-pause.sh "131578300-131580316" && setsid -w bash my-upgrade.sh; }
 ```
 
 `setsid -w` keeps the keys of the terminal away from your script. Without it, a late Ctrl-C could cut the upgrade off between the stop and the start. Read the release notes, prepare the config and download the packages before the wait, so that the stop stays short.

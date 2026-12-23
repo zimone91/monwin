@@ -2,7 +2,7 @@
 {  # up to the brace at the end: bash reads all of it before it runs any, so a copy cut short runs nothing, and a file written over changes no wait
 # MONwin: waits on the node for a pause between the blocks of your Monad validator, then returns. It changes nothing on the machine.
 #
-#   env NEED=160 bash wait-for-pause.sh "131601362-131602431 131604765-131605913" && systemctl restart monad-bft monad-execution monad-rpc
+#   { env NEED=160 bash wait-for-pause.sh "131601362-131602431 131604765-131605913" && systemctl restart monad-bft monad-execution monad-rpc; }
 #
 # NEED: the seconds your command needs from the moment this script returns until the node is in sync again, with room to spare.
 # It takes the first pause of the list whose first round is still ahead and that holds NEED and 17 rounds more: 4 after your last

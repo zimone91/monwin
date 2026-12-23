@@ -262,16 +262,31 @@ pasted() {  # what is pasted, and your last round before its first pause: what c
   out=$(cd "$D" && env -u NEED Q="$D/calls" FIRST="$2" PAUSES="$2-$(($2 + 3000))" PATH="$D/bin:$PATH" TMUX=x timeout 60 bash -c "$1" 2>&1); code=$?
   printf '%s\ncommands: %s, exit %s\n' "$out" "$(grep -c '^ran: ' <<<"$out")" "$code"
 }
-restart=$(commands 1); upgrade=$(commands 2); form=$(sed -nE 's/^ *<pre>(env NEED=.*)<\/pre>$/\1/p' index.html | sed 's/&amp;/\&/g')
+restart=$(commands 1); upgrade=$(commands 2); form=$(sed -nE 's/^ *<pre>(\{ env NEED=.*)<\/pre>$/\1/p' index.html | sed 's/&amp;/\&/g')
 for what in restart upgrade; do
   text=${!what}; line=$(tail -n 1 <<<"$text"); pair=$(part "$line" 2 | grep -oE '^[0-9]+-[0-9]+'); pair=${pair:-1000-1001}; first=${pair%-*}; long=$(( (${pair#*-} - first) * 3 / 10 ))
   [ "$what" = restart ] && ran='systemctl restart monad-bft monad-execution monad-rpc' || ran='my-upgrade\.sh'
   right="^Round .* starts after round $first, .* lasts about $long s\\. NEED=$(part "$line" 1) s\\. ;; ^ran: $ran\$ ;; ^commands: 1, exit 0\$"
   check "readme-the-$what" 0 "$right" pasted "$text" "$first"
   check "readme-a-letter-before-the-$what" 0 "$right" pasted "y$text" "$first"
-  check "readme-a-letter-before-the-line-of-the-$what" 0 '^commands: 0, exit 127$' pasted "y$line" "$first"
+  check "readme-a-letter-before-the-line-of-the-$what" 0 '^commands: 0, exit 2$' pasted "y$line" "$first"
 done
 check page-the-form-of-the-upgrade-is-refused 0 'give the list of pauses ;; ^commands: 0, exit 1$' pasted "$form" 1000
+
+# A paste can lose a part, or come again over what was left of it at the prompt. Every start and every end that can be lost, character by character, and
+# the whole text after every part of it, go to an interactive bash that has a script beside it which only says that it waited, and with what, and returns 1: so
+# whatever else runs has run without a wait. Without the braces around the command the last part of it did, and an upgrade lost its NEED and got 160
+mkdir "$D/lost" && printf 'echo "waited: NEED=${NEED:-none} $1"; exit 1\n' > "$D/lost/wait-for-pause.sh" && cp "$D/my-upgrade.sh" "$D/lost/"
+lost() {
+  local text=$1 i t out all=0 waited=0 right
+  right="waited: NEED=$(part "$(tail -n 1 <<<"$text")" 1) $(part "$(tail -n 1 <<<"$text")" 2)"
+  for ((i = 0; i <= ${#text}; i++)); do for t in "${text:i}" "${text:0:i}" "${text:0:i}$text"; do
+    out=$(cd "$D/lost" && env -u NEED PATH="$D/bin:$PATH" bash --norc -i <<<"$t" 2>/dev/null | grep -E '^(ran|waited): '); all=$((all + 1))
+    if [ "$out" = "$right" ]; then waited=$((waited + 1)); elif [ -n "$out" ]; then printf 'pasted: %s\n%s\n' "$t" "$out"; return 1; fi
+  done; done
+  echo "$all pastes, nothing ran without a wait, $waited waited as they should"
+}
+for what in restart upgrade; do check "readme-the-$what-with-a-part-lost" 0 '^[0-9]+ pastes, nothing ran without a wait, [1-9][0-9]* waited as they should$' lost "${!what}"; done
 
 # ---- the walk through the whole path after the eleventh review (22 December): a copy of the script that is not whole. The command after && waits for
 # nothing but an exit 0, and that is what bash gives at the end of a file cut short: without the braces, half of all cuts let the command run at once.

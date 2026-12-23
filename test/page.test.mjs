@@ -39,7 +39,7 @@ test('the command for the node holds only pauses of the chosen length or longer,
     p.$('longest').dispatch('click');
     await p.ask(109);
     const code = p.$('code').textContent, list = listOf(code), pairs = list.split(' ').map((x) => x.split('-').map(Number));
-    assert.equal(code, `# mainnet, validator 109\nenv NEED=160 bash wait-for-pause.sh "${list}" && systemctl restart monad-bft monad-execution monad-rpc`);
+    assert.equal(code, `# mainnet, validator 109\n{ env NEED=160 bash wait-for-pause.sh "${list}" && systemctl restart monad-bft monad-execution monad-rpc; }`);
     for (const [a, b] of pairs) assert.ok((b - a) * 0.3 >= 239.9, `${a}-${b} is shorter than 4 minutes`);
   } finally { p.rpc.stop(); }
 });
@@ -154,7 +154,7 @@ test('№ 2 the command says its network and validator; "Copied" goes with a new
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { clip = t; } }, configurable: true });
   const length = (v) => { p.$('min').value = v; p.$('min').dispatch('change'); };   // another length: other pauses in the command
   try {
-    await p.ask(109); assert.match(p.$('code').textContent, /^# mainnet, validator 109\nenv NEED=160 bash wait-for-pause\.sh "\d/, p.$('code').textContent);
+    await p.ask(109); assert.match(p.$('code').textContent, /^# mainnet, validator 109\n\{ env NEED=160 bash wait-for-pause\.sh "\d/, p.$('code').textContent);
     p.$('copy').dispatch('click'); await settle();
     assert.equal(p.$('copy').textContent, 'Copied'); assert.equal(clip, p.$('code').textContent);
     length('300'); await settle();                                   // within the 4 s of "Copied"
@@ -222,7 +222,7 @@ test('the share under the table says its epoch: of the running one, or of the ne
 test('r4 2.1 the drawing breaks while the form changes to another validator: its command and Copy go anyway, and nothing escapes', async () => {
   const p = await page(PLAIN);
   try {
-    await p.ask(109); assert.match(p.$('code').textContent, /validator 109\nenv NEED=160 bash wait-for-pause\.sh "\d/);
+    await p.ask(109); assert.match(p.$('code').textContent, /validator 109\n\{ env NEED=160 bash wait-for-pause\.sh "\d/);
     p.$('strip').replaceChildren = () => { throw new Error('the drawing broke'); };      // from now on draw() throws at its first step
     let escaped = null;
     try { p.$('id').value = '104'; p.$('id').dispatch('input'); } catch (e) { escaped = e; }
