@@ -47,8 +47,8 @@ test('the README and the page promise nothing that the code does not keep (revie
   }
   for (const kept of ['slotNumber', 'suspiciously small', 'only by comparing the two endpoints']) assert.ok(readme.includes(kept), `README.md lacks "${kept}"`);
   // one NEED everywhere: the script, the page (chain.js), pauses.py and the command in the README
-  const need = [read('wait-for-pause.sh').match(/^FORM='.* NEED=(\d+) /m)?.[1], read('chain.js').match(/export const NEED = (\d+),/)?.[1], read('pauses.py').match(/^NEED = (\d+) /m)?.[1],
-    readme.match(/\nbash wait-for-pause\.sh NEED=(\d+) /)?.[1]];
+  const need = [read('wait-for-pause.sh').match(/^FORM=".* NEED=(\d+) /m)?.[1], read('chain.js').match(/export const NEED = (\d+),/)?.[1], read('pauses.py').match(/^NEED = (\d+) /m)?.[1],
+    readme.match(/\nbash 'wait-for-pause\.sh' NEED=(\d+) /)?.[1]];
   assert.deepEqual(need, ['160', '160', '160', '160']);
 });
 
@@ -201,10 +201,12 @@ test('the texts of round 9: a forecast on the page, the script that runs the com
   // every line that a person copies to a terminal, whole, and what stands beside it: the restart, the upgrade, the header of the script, the example that it
   // gives when it refuses a line, and the command of the page. The script runs the command itself (the twelfth review): behind && it ran on any exit 0.
   // The names stand inside the quotes: before them, a command of one word, as "reboot", would run at once when the line breaks in front of it. NEED comes
-  // first: at the end it could lose its last digit, and the script would take what is left (2 of the thirteenth review)
+  // first: at the end it could lose its last digit, and the script would take what is left (2 of the thirteenth review). The name of the script has quotes of
+  // its own: without them a line cut or broken inside it ran the file of an upgrade that is called as the start of that name, wait-for-pause for one (the
+  // fourteenth review). They are single ones: two double ones meet when the middle is lost, and bash "./my-upgrade.sh" is left
   // (test/wait.test.sh runs the lines, whole and with every part of them lost)
   const RESTART = 'systemctl restart monad-bft monad-execution monad-rpc', LIST = '131601362-131602431 131604765-131605913', LONG = '131578300-131580316';
-  const command = (need, list, run) => `bash wait-for-pause.sh NEED=${need} "PAUSES=${list}" "RUN=${run}"`, PLAIN = command(chain.NEED, LIST, RESTART), UPGRADE = command(300, LONG, 'bash my-upgrade.sh'), FORM = command(300, 'the pauses of the command above', 'bash my-upgrade.sh');
+  const command = (need, list, run) => `bash 'wait-for-pause.sh' NEED=${need} "PAUSES=${list}" "RUN=${run}"`, PLAIN = command(chain.NEED, LIST, RESTART), UPGRADE = command(300, LONG, 'bash ./my-upgrade.sh'), FORM = command(300, 'the pauses of the command above', 'bash ./my-upgrade.sh');
   const holds = (need) => Math.ceil(need * 1000 / FAST) + CLEAR + clocks + HANDOFF, [from, to] = LONG.split('-').map(Number); assert.ok(to - from >= holds(300), `${LONG} does not hold the ${holds(300)} rounds of NEED=300`);
   const rounds = LIST.split(/[ -]/).map(Number); assert.ok(rounds.every((x, i) => i === 0 || x > rounds[i - 1]) && rounds[1] - rounds[0] >= chain.TAKES && rounds[3] - rounds[2] >= chain.TAKES, 'the pauses of the example are not such as the script takes');
   // its first line is that of the page, and it is true: by the stakes of that epoch both pauses are those of that validator
@@ -212,13 +214,14 @@ test('the texts of round 9: a forecast on the page, the script that runs the com
   for (const [a, b] of [rounds.slice(0, 2), rounds.slice(2), [from, to]]) assert.deepEqual(turns.roundsOf(f.id, a, b + 1), [a, b], `${a}-${b} is no pause of validator ${f.id}`);
   assert.deepEqual(readme.split('```').filter((b) => b.startsWith('bash\n')).map((b) => b.slice(5, -1)), [`${WHOSE}\n${PLAIN}`, `${WHOSE}\n${UPGRADE}`], 'the commands of README.md');
   assert.deepEqual(html.match(/<pre\b.*<\/pre>/g), ['<pre id="rw-code">Type your validator ID above, then the command stands here.</pre>', `<pre>${FORM}</pre>`], 'the commands of index.html');
-  assert.ok(page.includes('`# ${shown.net}, validator ${shown.id}\\nbash wait-for-pause.sh NEED=${NEED} "PAUSES=${code.map((p) => `${p.from}-${p.to}`).join(\' \')}" "RUN=' + RESTART + '"`'), 'the command that page.js writes is not that of README.md');
-  assert.equal(sh.split('\n')[5], `#   ${PLAIN}`, 'the command in the header of the script'); assert.ok(sh.includes(`\nFORM='give NEED, PAUSES and RUN, in this order, for example: ${PLAIN}'\n`), 'the example of the script when it refuses a line');
+  assert.ok(page.includes('`# ${shown.net}, validator ${shown.id}\\nbash \'wait-for-pause.sh\' NEED=${NEED} "PAUSES=${code.map((p) => `${p.from}-${p.to}`).join(\' \')}" "RUN=' + RESTART + '"`'), 'the command that page.js writes is not that of README.md');
+  assert.equal(sh.split('\n')[5], `#   ${PLAIN}`, 'the command in the header of the script'); assert.ok(sh.includes(`\nFORM="give NEED, PAUSES and RUN, in this order, for example: ${PLAIN.replaceAll('"', '\\"')}"\n`), 'the example of the script when it refuses a line');
+  assert.deepEqual(sh.match(/RUN=bash [^"\\ ]*/g), ['RUN=bash ./my-upgrade.sh'], 'the example of the script for a file of your own');
   // the line on the sum of an upgrade of one's own is not one to copy: without its start it would run that file (3 of the thirteenth review)
   for (const [name, src] of [['README.md', readme], ['index.html', html]]) assert.doesNotMatch(src, /sha256sum my-|sha256sum <?[^<`]*my-upgrade/, `${name} has a line whose end is the file of the upgrade`);
   // nothing is left of the line that ran the command itself, nor of what it needed: braces, env, setsid, a try without a list, no sudo
   for (const [name, src] of [['README.md', readme], ['index.html', html], ['pauses.py', py], ['page.js', page], ['the header of the script', sh.slice(0, sh.indexOf('set -uo pipefail')).replace('timeout, setsid and python3', '')]])
-    for (const g of [/pause\.sh[^\n]*&(amp;)?&/, /(after|behind) (`|<code>)?&(amp;)?&/, /env NEED/, /\bsetsid\b/, /the braces make/i, /without a list/i, /\bsudo\b/, /right after it/i, /the script returns/i, /does nothing, or/i, /in any order/i, /it can leave the node stopped/i, /if the line was cut/i, /your command does not run:/i, /no part of the line/i]) assert.doesNotMatch(src, g, `${name} still has words of the command behind &&`);
+    for (const g of [/pause\.sh[^\n]*&(amp;)?&/, /(after|behind) (`|<code>)?&(amp;)?&/, /env NEED/, /\bsetsid\b/, /the braces make/i, /without a list/i, /\bsudo\b/, /right after it/i, /the script returns/i, /does nothing, or/i, /in any order/i, /it can leave the node stopped/i, /if the line was cut/i, /your command does not run:/i, /no part of the line/i, /a part lost/i, /takes no settings/i, /bash wait-for-pause\.sh NEED/, /bash my-upgrade/]) assert.doesNotMatch(src, g, `${name} still has words of the command behind &&`);
   // the braces: the first line after #!, and the last one (the ninth to eleventh reviews and we missed what a copy cut short does without them)
   assert.match(sh, /^#!\/bin\/bash\n\{ .*\n[^]*\nexec setsid .*\n\}\n$/, 'the script does not stand in braces as a whole');
   // RUN is plain words that no shell reads, and it runs in one place, at the end, where it takes the place of the script. Between the last check and
@@ -228,12 +231,12 @@ test('the texts of round 9: a forecast on the page, the script that runs the com
   // thirteenth review). Only the input of the terminal stays with setsid
   const START = `exec setsid -w bash -p -c 'exec "$@" < /dev/null' _ "\${run[@]}" >&3 2>&1 3>&-`, runs = sh.replace(/^#.*$/gm, '').replace(/die ".*"$/gm, '').match(/^.*(\$\{?RUN\b|\$\{run\[).*$/gm);
   assert.deepEqual(runs.map((l) => l.slice(0, 40)), ['[[ $RUN =~ ^[A-Za-z0-9/._@:=+-]+(\\ [A-Za', 'read -ra run <<<"$RUN"; type -P "${run[0', 'echo "Your command: $RUN"', '( umask 077; : >> "$LOG" ) && chmod 600 ', START.slice(0, 40)], 'where the script takes RUN');
-  assert.ok(sh.endsWith(`\n${START}\n}\n`), 'the start of the command is not the end of the script'); const at = sh.indexOf("\nset +x +v +m; trap '' INT QUIT TSTP\nuptime_s\n"), check = sh.slice(at + 1, sh.indexOf(START)); assert.ok(at > 0, 'the last check does not begin with the keys off');
+  assert.ok(sh.endsWith(`\n${START}\n}\n`), 'the start of the command is not the end of the script'); assert.ok(sh.includes(' With -p this bash does not read BASH_ENV or SHELLOPTS.\n') && !/takes no settings/.test(sh), 'what -p leaves out'); const at = sh.indexOf("\nset +x +v +m; trap '' INT QUIT TSTP\nuptime_s\n"), check = sh.slice(at + 1, sh.indexOf(START)); assert.ok(at > 0, 'the last check does not begin with the keys off');
   assert.doesNotMatch(check.replace(/^#.*$/gm, '').replace(/die ".*"/g, ''), /echo|printf|\$\((?!\()|`|sleep|look|read|wait|[<>]{1,2} *["$/&]|&$/m, 'something between the last check and the start of the command writes, opens or waits');
   assert.deepEqual(sh.match(/^.*"\$LOG".*$/gm).map((l) => l.slice(0, 49)), ['( umask 077; : >> "$LOG" ) && chmod 600 "$LOG" &&'], 'where the script opens the log'); assert.ok(sh.indexOf('exec 3>> "$LOG"') < sh.indexOf('\nwhile :; do\n'), 'the log is opened after the wait began');
   const need = '`NEED`', second = `${HANDOFF} (a second)`;
   const CHANGE = 'Change only the seconds, the pauses, the services and the name of your own script. Leave the order, the names and the quotes as they are. '
-    + 'Then neither a part lost in copying nor a line break makes the line run your command without the check.';
+    + 'Then neither a start or end lost in copying nor a line break makes the line run your command without the check.';
   const pasted = (q, prompt) => `Before it waits, the script prints ${q('Your command:')} and ${q('NEED')}. Read both: it cannot tell that a digit or a letter is missing. At the prompt ${prompt} the line is not whole: press Ctrl-C and `
     + `paste both lines again. After an error, first look for ${q('Your command:')}, which the script prints as soon as it has the whole line. If it is there, do not paste again while the script runs. `
     + 'If it is not, and the prompt is back, paste both lines again.';
@@ -296,7 +299,7 @@ test('the texts of round 9: a forecast on the page, the script that runs the com
     'from its start until the node is in sync again', 'It has to be the one for this network and this validator, which the script cannot check',
     `RUN: your command, in plain words: only letters, digits and ${SIGNS} can stand in it. No shell reads it, so anything else goes into a script of your own.`,
     'It runs on its own when the pause starts, so it has to bring the node back without you. No key and no closed window reaches it, and it cannot ask you anything. What it prints goes to wait-for-pause.log, in the folder where you start the script.',
-    'The three stand in this order, and the names inside the quotes. So neither a part lost in copying nor a line break makes the line run your command without the check.',
+    'NEED, PAUSES and RUN stand in this order. The names PAUSES and RUN are inside the quotes, and the name of this script has quotes of its own. So neither a start or end lost in copying nor a line break makes the line run your command without the check.',
     `whose first round is still ahead and that holds NEED and ${CLEAR + clocks + HANDOFF} rounds more: ${CLEAR} after your last round, ${clocks} for the clocks and ${HANDOFF} for the step to your command`,
     'It runs your command only when the newest round', 'read last and checked again to be fresh', `${CLEAR} to ${LATE} rounds past your last round`,
     `as long as a round takes at least ${FAST / 1000} seconds and the clocks`, `differ by less than ${two} seconds`, 'holds the script for more than a second', 'Run it as root, inside tmux. The wait can take hours, and a lost connection can end it.', 'from the round and block_ts_ms fields of its proposed_block lines', 'Nothing promises that format',

@@ -98,7 +98,7 @@ export async function fakeRpc(scenario) {
 
 /** A chain as it was in epoch 2629 of mainnet, nothing wrong with it */
 /** the pauses that the command for the node holds, of the page or of the command line: only out of a whole line as both write it, else null */
-export const listOf = (text) => text.match(/^bash wait-for-pause\.sh NEED=160 "PAUSES=(\d+-\d+(?: \d+-\d+)*)" "RUN=systemctl restart monad-bft monad-execution monad-rpc"$/m)?.[1] ?? null;
+export const listOf = (text) => text.match(/^bash 'wait-for-pause\.sh' NEED=160 "PAUSES=(\d+-\d+(?: \d+-\d+)*)" "RUN=systemctl restart monad-bft monad-execution monad-rpc"$/m)?.[1] ?? null;
 /** anything of a command, whole or not: where there has to be none */
-export const COMMAND = /bash wait-for-pause|systemctl|PAUSES/;
+export const COMMAND = /bash '?wait-for-pause|systemctl|PAUSES/;
 export const PLAIN = { epoch: 2629, tip: 131405040, offsets: [[0, 160990]] };

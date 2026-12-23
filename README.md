@@ -21,18 +21,18 @@ The page can also show the name of a validator and whether its node runs the ver
 ## Use it
 
 1. Take the command from the page, or from the last two lines of `python3 pauses.py 109`. For testnet, add the network: `python3 pauses.py 132 testnet`. The command holds only pauses whose first round is still ahead by the forecast and that hold 657 rounds or more, as the script needs with `NEED=160`. The script checks for itself, by the log of the node: it takes a pause only before its start, and only if `NEED` fits before its end. With a smaller `NEED`, put shorter pauses into the command, from the table of the page or from the list of `pauses.py`. On a narrow screen the table hides their rounds, so take them from `pauses.py`. Copy both lines. The first one names the network and the validator. Check them, because the script on the node does not.
-2. Copy `wait-for-pause.sh` to the node. Read it first: it is short, and you will run it as root. Then run `sha256sum wait-for-pause.sh` there. It has to give `3ab708391b333f91273908c53c90545fcc29dae8a23d33007293a63aebef0b02`. If it gives another sum, the copy is not this file: copy it again.
+2. Copy `wait-for-pause.sh` to the node. Read it first: it is short, and you will run it as root. Then run `sha256sum wait-for-pause.sh` there. It has to give `30586d514fa936909bb799b0a64b1b5b129d3bc67441fae52951f90fbfb7ae3a`. If it gives another sum, the copy is not this file: copy it again.
 3. Open tmux on the node as root, in the folder of the script. The wait can take hours, and a lost connection can end it.
 4. Paste the command. For a plain restart:
 
 ```bash
 # mainnet, validator 109
-bash wait-for-pause.sh NEED=160 "PAUSES=131601362-131602431 131604765-131605913" "RUN=systemctl restart monad-bft monad-execution monad-rpc"
+bash 'wait-for-pause.sh' NEED=160 "PAUSES=131601362-131602431 131604765-131605913" "RUN=systemctl restart monad-bft monad-execution monad-rpc"
 ```
 
 Leave out `monad-rpc` if your node does not run it. This restart starts the services again and does not check that the node is in sync.
 
-Change only the seconds, the pauses, the services and the name of your own script. Leave the order, the names and the quotes as they are. Then neither a part lost in copying nor a line break makes the line run your command without the check.
+Change only the seconds, the pauses, the services and the name of your own script. Leave the order, the names and the quotes as they are. Then neither a start or end lost in copying nor a line break makes the line run your command without the check.
 
 Before it waits, the script prints `Your command:` and `NEED`. Read both: it cannot tell that a digit or a letter is missing. At the prompt `>` the line is not whole: press Ctrl-C and paste both lines again. After an error, first look for `Your command:`, which the script prints as soon as it has the whole line. If it is there, do not paste again while the script runs. If it is not, and the prompt is back, paste both lines again.
 
@@ -46,7 +46,7 @@ For an upgrade, write a script that stops the node, installs the new version and
 
 ```bash
 # mainnet, validator 109
-bash wait-for-pause.sh NEED=300 "PAUSES=131578300-131580316" "RUN=bash my-upgrade.sh"
+bash 'wait-for-pause.sh' NEED=300 "PAUSES=131578300-131580316" "RUN=bash ./my-upgrade.sh"
 ```
 
 Read the release notes, prepare the config and download the packages before the wait, so that the stop stays short.

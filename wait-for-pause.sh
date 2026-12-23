@@ -3,7 +3,7 @@
 # MONwin: waits on the node for a pause between the blocks of your Monad validator, then runs your command. The script itself writes one
 # file and changes nothing else on the machine.
 #
-#   bash wait-for-pause.sh NEED=160 "PAUSES=131601362-131602431 131604765-131605913" "RUN=systemctl restart monad-bft monad-execution monad-rpc"
+#   bash 'wait-for-pause.sh' NEED=160 "PAUSES=131601362-131602431 131604765-131605913" "RUN=systemctl restart monad-bft monad-execution monad-rpc"
 #
 # NEED: the seconds your command needs from its start until the node is in sync again, with room to spare.
 # PAUSES: each pair is your last round before a pause and your first round after it. The list comes from the page or from pauses.py. It
@@ -12,8 +12,8 @@
 # into a script of your own. It runs on its own when the pause starts, so it has to bring the node back without you. No key and no
 # closed window reaches it, and it cannot ask you anything. What it prints goes to wait-for-pause.log, in the folder where you start the
 # script.
-# The three stand in this order, and the names inside the quotes. So neither a part lost in copying nor a line break makes the line run
-# your command without the check.
+# NEED, PAUSES and RUN stand in this order. The names PAUSES and RUN are inside the quotes, and the name of this script has quotes of
+# its own. So neither a start or end lost in copying nor a line break makes the line run your command without the check.
 #
 # It takes the first pause of the list whose first round is still ahead and that holds NEED and 17 rounds more: 4 after your last
 # round, 9 for the clocks and 4 for the step to your command. It runs your command only when the newest round
@@ -34,7 +34,7 @@
 # too little of the pause is left, it does not run your command and returns 1.
 set -uo pipefail
 die() { echo "wait-for-pause: $*" >&2; exit 1; }
-FORM='give NEED, PAUSES and RUN, in this order, for example: bash wait-for-pause.sh NEED=160 "PAUSES=131601362-131602431 131604765-131605913" "RUN=systemctl restart monad-bft monad-execution monad-rpc"'
+FORM="give NEED, PAUSES and RUN, in this order, for example: bash 'wait-for-pause.sh' NEED=160 \"PAUSES=131601362-131602431 131604765-131605913\" \"RUN=systemctl restart monad-bft monad-execution monad-rpc\""
 [[ $# = 3 && $1 == NEED=* && $2 == PAUSES=* && $3 == RUN=* ]] || die "$FORM"
 NEED=${1#*=} PAUSES=${2#*=} RUN=${3#*=} LOG=wait-for-pause.log           # only what the line gives counts, not what the shell has from before
 UNIT=${UNIT:-monad-ledger-tail}; STALE_MS=${STALE_MS:-5000}; READ_S=${READ_S:-10}; SLACK=${SLACK:-100}
@@ -50,7 +50,7 @@ last=0; for p in $PAUSES; do
   (( 10#${p%-*} < 10#${p#*-} )) || die "in $p the first round is not before the second one"
   (( 10#${p%-*} >= last )) || die "the pauses of the list do not follow each other at $p; the pauses of one validator always do. Take a new list"
   last=$((10#${p#*-})); done
-[[ $RUN =~ ^[A-Za-z0-9/._@:=+-]+(\ [A-Za-z0-9/._@:=+-]+)*$ ]] || die "RUN is your command in plain words: letters, digits and / . _ @ : = + - only. Put anything else into a script of your own, for example \"RUN=bash my-upgrade.sh\""
+[[ $RUN =~ ^[A-Za-z0-9/._@:=+-]+(\ [A-Za-z0-9/._@:=+-]+)*$ ]] || die "RUN is your command in plain words: letters, digits and / . _ @ : = + - only. Put anything else into a script of your own, for example \"RUN=bash ./my-upgrade.sh\""
 read -ra run <<<"$RUN"; type -P "${run[0]}" >/dev/null || die "there is no program ${run[0]} here"
 command -v setsid >/dev/null || die "setsid is needed to run the command"
 command -v python3 >/dev/null || die "python3 is needed to read the log"
@@ -153,7 +153,7 @@ young "$stamp" || die "round $now of the log is no longer fresh. Run it again"
 # The command gets a session of its own, without a terminal: no key and no closed window reaches it. setsid itself keeps the input of
 # the terminal and waits: with nobody there, a terminal that runs only this script would close before the end. Its output goes to the
 # log from the first moment: a new bash can print a warning, on the locale for one, and a terminal stopped with Ctrl-S would hold the
-# start there. With -p this bash takes no settings from the environment.
+# start there. With -p this bash does not read BASH_ENV or SHELLOPTS.
 # shellcheck disable=SC2016
 exec setsid -w bash -p -c 'exec "$@" < /dev/null' _ "${run[@]}" >&3 2>&1 3>&-
 }

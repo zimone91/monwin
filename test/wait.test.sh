@@ -146,7 +146,7 @@ for n in 0 abc 10000 -5; do check "refuses-NEED=$n" 1 'NEED is the number of sec
 # 23 December). With NEED at the end, a paste that lost its last sign gave 30 seconds for 300. Nor does a second PAUSES stand in for a NEED that is missing
 whole=(NEED=160 PAUSES=1000-2000 "RUN=touch $T/run/ran")
 line() { w NEED=160 PAUSES=1000-2000 "RUN=touch $T/run/ran" timeout 60 bash -c 'cd "$1" && shift && exec bash "$@"' _ "$T/run" "$PWD/wait-for-pause.sh" "$@"; }
-check takes-nothing-from-the-shell 1 'give NEED, PAUSES and RUN, in this order, for example: bash wait-for-pause\.sh NEED=160 "PAUSES=' line
+check takes-nothing-from-the-shell 1 "give NEED, PAUSES and RUN, in this order, for example: bash 'wait-for-pause\.sh' NEED=160 \"PAUSES=131601362-131602431 131604765-131605913\" \"RUN=systemctl restart monad-bft monad-execution monad-rpc\"\$" line
 for i in 0 1 2; do less=("${whole[@]}"); unset "less[i]"; check "refuses-a-line-without-${whole[i]%%=*}" 1 'give NEED, PAUSES and RUN' line "${less[@]}"; done
 for i in 0 1 2; do more=("${whole[@]}"); more[i]="y${more[i]}"; check "refuses-a-letter-before-${whole[i]%%=*}" 1 'give NEED, PAUSES and RUN' line "${more[@]}"; done
 for i in 0 1 2; do for j in 0 1 2; do [ $i = $j ] || { twice=("${whole[@]}"); twice[i]=${whole[j]}; check "refuses-${whole[j]%%=*}-in-the-place-of-${whole[i]%%=*}" 1 'give NEED, PAUSES and RUN' line "${twice[@]}"; }; done; done
@@ -296,7 +296,7 @@ printf '{"fields":{"message":"proposed_block","round":"%s","block_ts_ms":"%s"}}\
 J
 for name in systemctl reboot; do printf '#!/bin/bash\necho "ran: %s $*"; date +%%s%%3N > "$Q.ran"\n' "$name" > "$D/bin/$name"; done; printf '#!/bin/bash\necho "ran: my-upgrade.sh"\n' > "$D/my-upgrade.sh"; chmod +x "$D"/bin/* "$D/my-upgrade.sh"
 commands() { awk -v n="$1" '/^```bash$/ { i++; on = 1; next } /^```$/ { on = 0 } on && i == n' README.md; }                  # the n-th block of them
-part() { sed -nE "s/^bash wait-for-pause\\.sh NEED=([0-9]+) \"PAUSES=([^\"]*)\" \"RUN=([^\"]*)\"\$/\\$2/p" <<<"$1"; }          # of the line in it: 1 NEED, 2 the list, 3 the command
+part() { sed -nE "s/^bash 'wait-for-pause\\.sh' NEED=([0-9]+) \"PAUSES=([^\"]*)\" \"RUN=([^\"]*)\"\$/\\$2/p" <<<"$1"; }          # of the line in it: 1 NEED, 2 the list, 3 the command
 of() { local l; l=$(part "$1" 2); echo "${l%%-*}"; }                                                                            # your last round before its first pause
 alone() { env -u NEED -u PAUSES -u RUN Q="$D/calls" PATH="$D/bin:$PATH" TMUX=x "$@"; }                                         # with the pretend log of this block
 logged() { if [ -e "$D/wait-for-pause.log" ]; then sed 's/^/log: /' "$D/wait-for-pause.log"; else echo "no log"; fi; }
@@ -305,7 +305,7 @@ pasted() {  # what is pasted, and your last round before its first pause: what t
   out=$(cd "$D" && alone NEED=1 PAUSES="$2-$(($2 + 3000))" "RUN=echo ran: the one of before" FIRST="$2" timeout 60 bash -c "$1" 2>&1); code=$?; out+=$'\n'$(logged)
   printf '%s\ncommands: %s, exit %s\n' "$out" "$(grep -cE '^(log: )?ran: ' <<<"$out")" "$code"
 }
-restart=$(commands 1); upgrade=$(commands 2); form=$(sed -nE 's/^ *<pre>(bash wait-for-pause\.sh .*)<\/pre>$/\1/p' index.html)
+restart=$(commands 1); upgrade=$(commands 2); form=$(sed -nE "s/^ *<pre>(bash 'wait-for-pause\.sh' .*)<\/pre>\$/\1/p" index.html)
 for what in restart upgrade; do
   text=${!what}; line=$(tail -n 1 <<<"$text"); need=$(part "$text" 1); command=$(part "$text" 3); pair=$(part "$text" 2 | grep -oE '^[0-9]+-[0-9]+'); pair=${pair:-1000-1001}; first=${pair%-*}; long=$(( (${pair#*-} - first) * 3 / 10 ))
   [ "$what" = restart ] && ran='systemctl restart monad-bft monad-execution monad-rpc' || ran='my-upgrade\.sh'
@@ -317,32 +317,42 @@ done
 check page-the-form-of-the-upgrade-is-refused 0 'give the list of pauses ;; ^no log$ ;; ^commands: 0, exit 1$' pasted "$form" 1000
 
 # What a paste can lose: every start and every end of the text, sign by sign; the whole text again over every part of it that was left at the prompt; a line
-# break at every place; any one sign. All of them go to an interactive bash with the start of the script beside it, up to where it has checked what it was
-# given. There it says what it took, and returns 1, then 0: whatever else runs has run without a wait. The commands of the README, and two of one word: with
-# the name before the quotes, those two run at once when the line breaks before them. Whatever the script takes is the whole line; only a single sign that is
-# lost can leave another line that it takes, with a smaller NEED for one, but nothing runs beside it
-mkdir "$D/lost" && cp "$D/my-upgrade.sh" "$D/lost/" && { sed '/^command -v setsid /,$d' wait-for-pause.sh; echo 'echo "script: $NEED|$PAUSES|$RUN"; exit "$CODE"; }'; } > "$D/lost/wait-for-pause.sh"
+# break at every place. All of them go to an interactive bash with the start of the script beside it, up to where it has checked what it was given. There it
+# says what it took, and returns 1, then 0: whatever else runs has run without a wait, and what the script takes is the whole line. The commands of the README,
+# and two of one word: with the name before the quotes, those two run at once when the line breaks before them. The file of an upgrade may have any name, and
+# one can be left from the last time: beside the script lie files called as every start of its name, and one called NEED=300. Without quotes around the name of
+# the script, a line cut or broken in front of .sh ran the first, and one that began with the sh of that name the last (the fourteenth review, Codex, 23
+# December).
+# Then every part lost in the middle, one sign or more, with my-upgrade.sh alone beside the script. Here the script may take another line, with a smaller NEED
+# for one, but nothing runs beside it. With double quotes around the name of the script two of them met, and bash "./my-upgrade.sh" was left. For any name this
+# does not hold, bash 'wait.sh' for one, and the texts promise only a start, an end and a line break
+mkdir "$D/lost" "$D/middle" && cp "$D/my-upgrade.sh" "$D/lost/" && cp "$D/my-upgrade.sh" "$D/middle/" && { sed '/^command -v setsid /,$d' wait-for-pause.sh; echo 'echo "script: $NEED|$PAUSES|$RUN"; exit "$CODE"; }'; } > "$D/lost/wait-for-pause.sh" && cp "$D/lost/wait-for-pause.sh" "$D/middle/"
+name=wait-for-pause.sh; for ((k = 1; k < ${#name}; k++)); do printf 'echo "ran: the file %s"\n' "${name:0:k}" > "$D/lost/${name:0:k}"; done; echo 'echo "ran: the file NEED=300"' > "$D/lost/NEED=300"
 cat > "$D/lost.py" <<'L'
 import concurrent.futures as cf, os, subprocess, sys
 text, right = sys.argv[1], "script: " + "|".join(sys.argv[2:])
+MIDDLE = os.environ.get("MIDDLE")
 def losses(t):
+    if MIDDLE: yield from (("a part in the middle", t[:i] + t[j:]) for i in range(1, len(t)) for j in range(i + 1, len(t))); return
     for k in range(len(t) + 1):
         yield from (("the start", t[k:]), ("the end", t[:k]), ("again over a part", t[:k] + t), ("a line break", t[:k] + "\n" + t[k:]))
-        if k < len(t): yield "one sign", t[:k] + t[k + 1:]
 def one(job):
     (how, t), code = job
-    out = subprocess.run(["bash", "--norc", "-i"], input=t + "\n", cwd="lost", env={**os.environ, "CODE": code}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True).stdout.split("\n")
+    out = subprocess.run(["bash", "--norc", "-i"], input=t + "\n", cwd="middle" if MIDDLE else "lost", env={**os.environ, "CODE": code}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True).stdout.split("\n")
     calls = [l for l in out if l.startswith("script: ")]; other = [l for l in out if l.startswith("ran: ")]
-    if how != "one sign": other += [l for l in calls if l != right]
+    if not MIDDLE: other += [l for l in calls if l != right]
     return how, t, calls.count(right), other
-with cf.ThreadPoolExecutor(8) as ex: got = list(ex.map(one, [(l, code) for code in "10" for l in losses(text)]))
+with cf.ThreadPoolExecutor(8) as ex: got = list(ex.map(one, [(l, code) for code in ("0" if MIDDLE else "10") for l in losses(text)]))
 bad = [g for g in got if g[3]]
 for how, t, _, other in bad[:3]: print(f"{how} lost: {t!r}\n  {other}")
 print(f"{len(got)} pastes, {sum(g[2] for g in got)} calls of the script with the whole line, {len(bad)} with anything else")
 L
 lost() { (cd "$D" && alone timeout 60 python3 -I lost.py "$1" "$(part "$1" 1)" "$(part "$1" 2)" "$(part "$1" 3)"); }
 for what in restart upgrade; do check "readme-the-$what-with-a-part-lost" 0 '^[0-9]+ pastes, [1-9][0-9]* calls of the script with the whole line, 0 with anything else$' lost "${!what}"; done
-for word in reboot "$D/lost/my-upgrade.sh"; do check "a-command-of-one-word-with-a-part-lost-${word##*/}" 0 '^[0-9]+ pastes, [1-9][0-9]* calls of the script with the whole line, 0 with anything else$' lost "${upgrade/bash my-upgrade.sh/$word}"; done
+for name in wait-for-pause NEED=300; do check "an-upgrade-called-$name-with-a-part-lost" 0 '^[0-9]+ pastes, [1-9][0-9]* calls of the script with the whole line, 0 with anything else$' lost "${upgrade/my-upgrade.sh/$name}"; done
+for word in reboot "$D/lost/my-upgrade.sh"; do check "a-command-of-one-word-with-a-part-lost-${word##*/}" 0 '^[0-9]+ pastes, [1-9][0-9]* calls of the script with the whole line, 0 with anything else$' lost "${upgrade/bash .\/my-upgrade.sh/$word}"; done
+one=${upgrade/bash .\/my-upgrade.sh/reboot}; for what in readme-the-restart readme-the-upgrade a-command-of-one-word; do text=${what##*-}; text=${text/word/one}
+  MIDDLE=1 check "$what-with-its-middle-lost" 0 '^[0-9]+ pastes, 0 calls of the script with the whole line, 0 with anything else$' lost "$(tail -n 1 <<<"${!text}")"; done
 
 # ---- the walk through the whole path after the eleventh review (22 December): a copy of the script that is not whole. The log is in the pause already, so
 # that the whole file runs the command; every cut of it after a line, the empty file too, and one in every 97 bytes must not

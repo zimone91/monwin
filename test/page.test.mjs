@@ -39,7 +39,7 @@ test('the command for the node holds only pauses of the chosen length or longer,
     p.$('longest').dispatch('click');
     await p.ask(109);
     const code = p.$('code').textContent, list = listOf(code), pairs = list.split(' ').map((x) => x.split('-').map(Number));
-    assert.equal(code, `# mainnet, validator 109\nbash wait-for-pause.sh NEED=160 "PAUSES=${list}" "RUN=systemctl restart monad-bft monad-execution monad-rpc"`);
+    assert.equal(code, `# mainnet, validator 109\nbash 'wait-for-pause.sh' NEED=160 "PAUSES=${list}" "RUN=systemctl restart monad-bft monad-execution monad-rpc"`);
     for (const [a, b] of pairs) assert.ok((b - a) * 0.3 >= 239.9, `${a}-${b} is shorter than 4 minutes`);
   } finally { p.rpc.stop(); }
 });
@@ -117,7 +117,7 @@ test('О the last lines of the command line are the command of the page, or its 
     }
     // the first of the two lines names the network that was asked, testnet too (what no test noticed, 3, the twelfth review)
     p.rpc.use(NETWORKS, 'testnet'); p.$('min').value = '240'; p.$('min').dispatch('change'); await p.ask(109, 'testnet'); const onPage = p.$('code').textContent, said = cli(p.rpc, ['109', 'testnet', '240'], { net: 'testnet' });
-    assert.match(onPage, /^# testnet, validator 109\nbash wait-for-pause\.sh NEED=160 "PAUSES=\d/); assert.ok(said.out.startsWith('testnet, epoch ') && said.out.endsWith(`\n${onPage}\n`), `testnet: the page says\n${onPage}\nand the command line\n${said.out}`);
+    assert.match(onPage, /^# testnet, validator 109\nbash 'wait-for-pause\.sh' NEED=160 "PAUSES=\d/); assert.ok(said.out.startsWith('testnet, epoch ') && said.out.endsWith(`\n${onPage}\n`), `testnet: the page says\n${onPage}\nand the command line\n${said.out}`);
     let clip = null; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { clip = t; } }, configurable: true });
     p.$('copy').dispatch('click'); await new Promise((r) => setTimeout(r, 0)); assert.equal(clip, onPage, 'Copy takes another text than the one on the page');
   } finally { delete navigator.clipboard; p.rpc.stop(); }
@@ -159,7 +159,7 @@ test('№ 2 the command says its network and validator; "Copied" goes with a new
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { clip = t; } }, configurable: true });
   const length = (v) => { p.$('min').value = v; p.$('min').dispatch('change'); };   // another length: other pauses in the command
   try {
-    await p.ask(109); assert.match(p.$('code').textContent, /^# mainnet, validator 109\nbash wait-for-pause\.sh NEED=160 "PAUSES=\d/, p.$('code').textContent);
+    await p.ask(109); assert.match(p.$('code').textContent, /^# mainnet, validator 109\nbash 'wait-for-pause\.sh' NEED=160 "PAUSES=\d/, p.$('code').textContent);
     p.$('copy').dispatch('click'); await settle();
     assert.equal(p.$('copy').textContent, 'Copied'); assert.equal(clip, p.$('code').textContent);
     length('300'); await settle();                                   // within the 4 s of "Copied"
@@ -227,13 +227,13 @@ test('the share under the table says its epoch: of the running one, or of the ne
 test('r4 2.1 the drawing breaks while the form changes to another validator: its command and Copy go anyway, and nothing escapes', async () => {
   const p = await page(PLAIN);
   try {
-    await p.ask(109); assert.match(p.$('code').textContent, /validator 109\nbash wait-for-pause\.sh NEED=160 "PAUSES=\d/);
+    await p.ask(109); assert.match(p.$('code').textContent, /validator 109\nbash 'wait-for-pause\.sh' NEED=160 "PAUSES=\d/);
     p.$('strip').replaceChildren = () => { throw new Error('the drawing broke'); };      // from now on draw() throws at its first step
     let escaped = null;
     try { p.$('id').value = '104'; p.$('id').dispatch('input'); } catch (e) { escaped = e; }
     for (let i = 0; i < 5; i++) await settle();
     assert.equal(p.$('out').hidden, true); assert.equal(p.$('copy').hidden, true);
-    assert.doesNotMatch(p.$('code').textContent, /bash wait-for-pause|systemctl|validator 109/, p.$('code').textContent); assert.equal(escaped, null, String(escaped));
+    assert.doesNotMatch(p.$('code').textContent, /bash '?wait-for-pause|systemctl|validator 109/, p.$('code').textContent); assert.equal(escaped, null, String(escaped));
   } finally { p.rpc.stop(); delete p.$('strip').replaceChildren; }
 });
 
