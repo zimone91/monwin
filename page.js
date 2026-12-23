@@ -160,7 +160,7 @@ function fresh() { $('fresh').textContent = `Calculated at ${utc(at)} UTC, ${spa
  * still ahead by the forecast, as wait-for-pause.sh takes them, in the order of time, of the chosen length (fit is) and of TAKES rounds or
  * more, which the script needs with NEED (a slow chain makes shorter ones long enough in seconds), the first ROWS of them. Never one of
  * the longest shown for want of others. One line holds all that the script gets, and the script runs the restart itself. The names stand
- * inside the quotes: no part of the line is a restart on its own, so a line that was cut or broken in copying restarts nothing.
+ * inside the quotes: then neither a part lost in copying nor a line break restarts anything without the check of the script.
  */
 function command(fit = view().fit) {
   const size = `${$('min').value / 60} minutes`, ahead = (p) => byE(p.from) > 0, takes = (p) => p.to - p.from >= TAKES;     // ahead even of the fastest server

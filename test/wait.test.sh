@@ -142,25 +142,38 @@ check refuses-an-empty-list 1 'give the list of pauses' run ""
 check an-empty-argument-is-not-the-old-list 1 'give the list of pauses' w PAUSES=1000-2000 timeout 60 bash "$T/wfp" ""
 for n in 0 abc 10000 -5; do check "refuses-NEED=$n" 1 'NEED is the number of seconds' w NEED=$n timeout 60 bash "$T/wfp" "1000-2000"; done
 
-# what the line has to give, by its names, in any order, and nothing of what the shell has from before (after the twelfth review, Codex, 23 December)
+# what the line has to give, by its names and in this order, and nothing of what the shell has from before (after the twelfth and the thirteenth review, Codex,
+# 23 December). With NEED at the end, a paste that lost its last sign gave 30 seconds for 300. Nor does a second PAUSES stand in for a NEED that is missing
 whole=(NEED=160 PAUSES=1000-2000 "RUN=touch $T/run/ran")
 line() { w NEED=160 PAUSES=1000-2000 "RUN=touch $T/run/ran" timeout 60 bash -c 'cd "$1" && shift && exec bash "$@"' _ "$T/run" "$PWD/wait-for-pause.sh" "$@"; }
-check takes-nothing-from-the-shell 1 'give NEED, PAUSES and RUN, for example: bash wait-for-pause\.sh NEED=160 "PAUSES=' line
+check takes-nothing-from-the-shell 1 'give NEED, PAUSES and RUN, in this order, for example: bash wait-for-pause\.sh NEED=160 "PAUSES=' line
 for i in 0 1 2; do less=("${whole[@]}"); unset "less[i]"; check "refuses-a-line-without-${whole[i]%%=*}" 1 'give NEED, PAUSES and RUN' line "${less[@]}"; done
 for i in 0 1 2; do more=("${whole[@]}"); more[i]="y${more[i]}"; check "refuses-a-letter-before-${whole[i]%%=*}" 1 'give NEED, PAUSES and RUN' line "${more[@]}"; done
-check refuses-a-name-twice 1 'give the list of pauses' line NEED=160 NEED=160 "${whole[2]}"
+for i in 0 1 2; do for j in 0 1 2; do [ $i = $j ] || { twice=("${whole[@]}"); twice[i]=${whole[j]}; check "refuses-${whole[j]%%=*}-in-the-place-of-${whole[i]%%=*}" 1 'give NEED, PAUSES and RUN' line "${twice[@]}"; }; done; done
+for o in '0 2 1' '1 0 2' '1 2 0' '2 0 1' '2 1 0'; do read -r i j k <<<"$o"; check "refuses-the-order-$i$j$k" 1 'in this order' line "${whole[i]}" "${whole[j]}" "${whole[k]}"; done
 check refuses-a-list-out-of-its-quotes 1 'give NEED, PAUSES and RUN' line NEED=160 PAUSES=1000-2000 3000-4000 "${whole[2]}"
+check refuses-a-command-out-of-its-quotes 1 'give NEED, PAUSES and RUN' line NEED=160 PAUSES=1000-2000 RUN=touch "$T/run/ran"
 check refuses-a-line-break-in-the-list 1 'give the list of pauses' line NEED=160 $'PAUSES=1000-2000\n3000-4000' "${whole[2]}"
-q "999 0|1004 0"; check takes-the-three-in-any-order 0 "^Your command: touch $T/run/ran\$ ;; ^Round 1004\. Checking whether the command may run\. What it prints goes to $T/run/wait-for-pause\.log\.\$" line "${whole[2]}" "${whole[1]}" "${whole[0]}"
-for run in '' '  ' $'touch\n'"$T/run/ran" "touch $T/run/ran"$'\r'; do check "refuses-the-command-$(printf %q "${run/"$T/run/"/}")" 1 'RUN is your command, in one line' line NEED=160 PAUSES=1000-2000 "RUN=$run"; done
-check refuses-a-command-that-bash-cannot-read 1 'bash cannot read the command: touch ' line NEED=160 PAUSES=1000-2000 "RUN=touch $T/run/ran; echo \"x"
+q "999 0|1004 0"; check takes-the-three-in-their-order 0 "^Your command: touch $T/run/ran\$ ;; ^Round 1004\. Checking whether the command may run\. What it prints goes to $T/run/wait-for-pause\.log\.\$" line "${whole[@]}"
+# RUN is plain words: a remark behind # took the last quote of a line that had lost its start, and the rest ran without the check (4 of the thirteenth review)
+t="touch $T/run/ran"; for run in '' ' ' " $t" "$t " "touch  $T/run/ran" $'touch\n'"$T/run/ran" "$t"$'\r' "$t # v0.17.1" "$t; true" "$t &" "$t | cat" "$t > x" 'touch $PWD/ran' 'touch `pwd`/ran' "touch '$T/run/ran'" "touch \"$T/run/ran\"" 'touch ~/ran' 'touch *' "($t)" "$t \\" '!x' 'a,b'; do
+  check "refuses-the-command-$(printf %q "${run//"$T/run/"/}")" 1 'RUN is your command in plain words' line NEED=160 PAUSES=1000-2000 "RUN=$run"; done
+for run in 'no-such-program x' 'exit 0' 'A=1 touch x' "$T/run/nothing-here"; do check "refuses-a-program-that-is-not-there-${run%% *}" 1 "there is no program ${run%% *} here" line NEED=160 PAUSES=1000-2000 "RUN=$run"; done
 printf 'command() { [ "${2:-}" != setsid ] && builtin command "$@"; }\n' > "$T/nosetsid"; check refuses-without-setsid 1 'setsid is needed' env BASH_ENV="$T/nosetsid" Q="$T/q" PATH="$T/bin:$PATH" bash "$T/wfp" "1000-2000"
-q "999 0|1004 0"; check returns-what-the-command-returns 43 'Checking whether' line NEED=160 PAUSES=1000-2000 "RUN=exit 43"
-# its log: a line before the wait, with the time in UTC, then all that the command prints; one run after the other; for its owner only, whatever the umask
-rm -f "$T/run/wait-for-pause.log"
-logs() { umask 022; TZ=Asia/Tokyo line NEED=160 PAUSES=1000-2000 "RUN=echo out; echo err >&2; umask" > /dev/null; stat -c 'mode %a' "$T/run/wait-for-pause.log"; date -u 'now %Y-%m-%dT%H'; cat "$T/run/wait-for-pause.log"; }
-hour=$(date -u '+%Y-%m-%dT%H'); q "999 0|1004 0"; check the-log-of-the-command 0 "^mode 600\$ ;; ^$hour:[0-9]{2}:[0-9]{2}Z NEED=160 PAUSES=1000-2000 RUN=echo out; echo err >&2; umask\$ ;; ^out\$ ;; ^err\$ ;; ^0022\$" logs
+printf 'exit 43\n' > "$T/run/end43.sh"; printf 'sleep 0.5; exit 43\n' > "$T/run/slow43.sh"; printf 'echo out; echo err >&2; umask\n' > "$T/run/says.sh"
+q "999 0|1004 0"; check returns-what-the-command-returns 43 'Checking whether' line NEED=160 PAUSES=1000-2000 "RUN=bash end43.sh"
+# its log: a line before the wait, with the time in UTC, then all that the command prints; one run after the other; for its owner only, whatever the umask and
+# whatever it was before
+rm -f "$T/run/wait-for-pause.log"; echo before > "$T/run/wait-for-pause.log"; chmod 644 "$T/run/wait-for-pause.log"
+logs() { umask 022; TZ=Asia/Tokyo line NEED=160 PAUSES=1000-2000 "RUN=bash says.sh" > /dev/null; stat -c 'mode %a' "$T/run/wait-for-pause.log"; date -u 'now %Y-%m-%dT%H'; cat "$T/run/wait-for-pause.log"; }
+hour=$(date -u '+%Y-%m-%dT%H'); q "999 0|1004 0"; check the-log-of-the-command 0 "^mode 600\$ ;; ^before\$ ;; ^$hour:[0-9]{2}:[0-9]{2}Z NEED=160 PAUSES=1000-2000 RUN=bash says\.sh\$ ;; ^out\$ ;; ^err\$ ;; ^0022\$" logs
 q "999 0|1004 0"; logs > /dev/null 2>&1; if [ "$(grep -c ' NEED=160 ' "$T/run/wait-for-pause.log")" = 2 ]; then echo "ok   a-second-run-goes-under-the-first"; else echo "FAIL a-second-run-goes-under-the-first"; cat "$T/run/wait-for-pause.log"; bad=$((bad + 1)); fi
+# the bash in between takes no settings from the environment: a file of BASH_ENV would be read after the last check, and what it does would come before the command
+echo 'echo from BASH_ENV >&2' > "$T/env"; between() { : > "$T/run/wait-for-pause.log"; BASH_ENV="$T/env" line NEED=160 PAUSES=1000-2000 "RUN=touch $T/run/ran"; echo "in the log: $(grep -c . "$T/run/wait-for-pause.log")"; [ -e "$T/run/ran" ]; }
+q "999 0|1004 0"; check the-bash-in-between-reads-no-settings 0 '^from BASH_ENV$ ;; ^in the log: 1$' between
+# a trace that the login passed on ends as the last check begins: what it writes from there on goes to the terminal, and a held one would keep the start
+traced() { w SHELLOPTS=braceexpand:hashall:interactive-comments:xtrace timeout 60 bash -c 'cd "$1" && shift && exec bash "$@"' _ "$T/run" "$PWD/wait-for-pause.sh" "${whole[@]}" 2>&1 | sed '1,/^Round 1004\. Checking/d' | tr '\n' ';'; }
+q "999 0|1004 0"; check a-trace-ends-as-the-last-check-begins 0 '^\+ set \+x \+v \+m;$' traced
 mv "$T/run/wait-for-pause.log" "$T/run/old.log"; mkdir "$T/run/wait-for-pause.log"; q "999 0|1004 0"; check refuses-a-log-that-is-a-folder 1 'wait-for-pause\.log in this folder is not a plain file' line "${whole[@]}"; rmdir "$T/run/wait-for-pause.log"
 ln -s "$T/run/old.log" "$T/run/wait-for-pause.log"; q "999 0|1004 0"; check refuses-a-log-that-is-a-link 1 'is not a plain file' line "${whole[@]}"; rm "$T/run/wait-for-pause.log"
 printf 'exec() { [ $# -gt 0 ] || return 1; builtin exec "$@"; }\n' > "$T/nolog"; q "999 0|1004 0"; check refuses-a-log-that-it-cannot-open 1 'cannot write wait-for-pause\.log in this folder' env BASH_ENV="$T/nolog" Q="$T/q" PATH="$T/bin:$PATH" bash -c 'builtin exec bash "$1" "1000-2000"' _ "$T/wfp"
@@ -170,7 +183,7 @@ printf '[ -t 0 ] || [ -t 1 ] || [ -t 2 ] || (: < /dev/tty) || ! ! read -r -p "Go
 q "999 0|1004 0"; check the-command-has-no-terminal 0 'Checking whether' w "MARK=$T/run/ran" timeout 60 python3 -I "$T/pty.py" bash -c 'cd "$1" && [ -t 0 ] && bash "$2" NEED=160 PAUSES=1000-2000 "RUN=bash ask.sh"' _ "$T/run" "$PWD/wait-for-pause.sh"
 # the script as the only process of its terminal, as in "tmux new -d 'bash wait-for-pause.sh ...'": setsid stays there and waits. With all of it taken from the
 # terminal nobody held that any more, and it closed as the command started: no code came back, and the hang-up could have come before the command had left it
-q "999 0|1004 0"; check alone-in-its-terminal-it-stays-until-the-command-has-ended 43 'Checking whether' w timeout 60 python3 -I "$T/pty.py" env -C "$T/run" bash "$PWD/wait-for-pause.sh" NEED=160 PAUSES=1000-2000 "RUN=sleep 0.5; exit 43"
+q "999 0|1004 0"; check alone-in-its-terminal-it-stays-until-the-command-has-ended 43 'Checking whether' w timeout 60 python3 -I "$T/pty.py" env -C "$T/run" bash "$PWD/wait-for-pause.sh" NEED=160 PAUSES=1000-2000 "RUN=bash slow43.sh"
 
 # when the log cannot be trusted
 q "999 -60000"; check a-block-from-the-future-is-not-fresh 1 'no fresh round in the log' run "1000-2000"
@@ -190,9 +203,9 @@ q "999 0|1022 0"; check past-the-end-it-checks-and-refuses 1 '^Round 1022\. Chec
 # 250.9 and 250.1 ms are 251 (250.1 is 250 when counted down or rounded), and 250.0 ms is 250
 got=$(bash -c 'eval "$(grep "^young() " wait-for-pause.sh)"; AHEAD_MS=2000; STALE_MS=5000; unset EPOCHREALTIME; for t in 1000.250900 1000.250100 1000.250000; do EPOCHREALTIME=$t; young 1000000; printf "%s %s;" "$?" "$ms"; done')
 if [ "$got" = "0 251;0 251;0 250;" ]; then echo "ok   the-age-of-a-block-counts-up-from-microseconds"; else echo "FAIL the-age-of-a-block-counts-up-from-microseconds: $got, not 0 251;0 251;0 250;"; bad=$((bad + 1)); fi
-# a read that works and finds nothing (1.3 of the fourth review, 1.2.5 of the fifth): one line, and a refusal
+# a read that works and finds nothing (1.3 of the fourth review, 1.2.5 of the fifth): one line below the command, and a refusal
 q "none"; out=$(run "1000-2000" 2>&1); code=$?
-if [ "$code" = 1 ] && [ "$(wc -l <<<"$out")" = 1 ] && grep -q '^wait-for-pause: no fresh round in the log of monad-ledger-tail' <<<"$out"; then echo "ok   an-empty-log-gives-one-line-and-a-refusal"
+if [ "$code" = 1 ] && [ "$(grep -vc '^Your command: ' <<<"$out")" = 1 ] && grep -q '^wait-for-pause: no fresh round in the log of monad-ledger-tail' <<<"$out"; then echo "ok   an-empty-log-gives-one-line-and-a-refusal"
 else echo "FAIL an-empty-log-gives-one-line-and-a-refusal: exit $code"; sed 's/^/     /' <<<"$out"; bad=$((bad + 1)); fi
 
 # the script is ended while it waits: the command does not run
@@ -224,7 +237,7 @@ cat > "$T/last.sh" <<'L'
 eval "$(grep -E '^(die|young)\(\) ' wait-for-pause.sh)"
 uptime_s() { up=1000; }
 AHEAD_MS=2000; FAST_MS=250; HANDOFF=4; STALE_MS=5000; NEED=160; need=640
-up=0; end=100; from=1000; now=1004; to=2000; stamp=$(( ${EPOCHREALTIME/[.,]/} / 1000 )); RUN="touch $1"; LOG=x; exec 3> /dev/null
+up=0; end=100; from=1000; now=1004; to=2000; stamp=$(( ${EPOCHREALTIME/[.,]/} / 1000 )); RUN="touch $1"; run=(touch "$1"); LOG=x; exec 3> /dev/null
 eval "$(sed -n '/^echo .*Checking whether the command may run/,/^exec setsid /p' wait-for-pause.sh)"
 L
 check the-last-check-reads-the-clock-itself 1 'round 1000 did not come in time' bash "$T/last.sh" "$T/run/ran"
@@ -304,14 +317,14 @@ done
 check page-the-form-of-the-upgrade-is-refused 0 'give the list of pauses ;; ^no log$ ;; ^commands: 0, exit 1$' pasted "$form" 1000
 
 # What a paste can lose: every start and every end of the text, sign by sign; the whole text again over every part of it that was left at the prompt; a line
-# break at every place; any one sign. All of them go to an interactive bash with a script beside it that only says what it was given, and returns 1, then 0:
-# whatever else runs has run without a wait. The commands of the README, and two of one word: with the name before the quotes, those two run at once when
-# the line breaks before them. What the script itself is given is the whole line, or too few things, or a line break in one of them, and those it refuses
-# (above); a single sign that is lost can leave a line that it takes, with a smaller NEED for one, but nothing runs beside it
-mkdir "$D/lost" && cp "$D/my-upgrade.sh" "$D/lost/" && printf 'printf "script: "; for a; do printf "%%s|" "${a//$'"'\\\\n'"'/@}"; done; echo; exit "$CODE"\n' > "$D/lost/wait-for-pause.sh"
+# break at every place; any one sign. All of them go to an interactive bash with the start of the script beside it, up to where it has checked what it was
+# given. There it says what it took, and returns 1, then 0: whatever else runs has run without a wait. The commands of the README, and two of one word: with
+# the name before the quotes, those two run at once when the line breaks before them. Whatever the script takes is the whole line; only a single sign that is
+# lost can leave another line that it takes, with a smaller NEED for one, but nothing runs beside it
+mkdir "$D/lost" && cp "$D/my-upgrade.sh" "$D/lost/" && { sed '/^command -v setsid /,$d' wait-for-pause.sh; echo 'echo "script: $NEED|$PAUSES|$RUN"; exit "$CODE"; }'; } > "$D/lost/wait-for-pause.sh"
 cat > "$D/lost.py" <<'L'
 import concurrent.futures as cf, os, subprocess, sys
-text, right = sys.argv[1], "script: " + "".join(a + "|" for a in sys.argv[2:])
+text, right = sys.argv[1], "script: " + "|".join(sys.argv[2:])
 def losses(t):
     for k in range(len(t) + 1):
         yield from (("the start", t[k:]), ("the end", t[:k]), ("again over a part", t[:k] + t), ("a line break", t[:k] + "\n" + t[k:]))
@@ -320,14 +333,14 @@ def one(job):
     (how, t), code = job
     out = subprocess.run(["bash", "--norc", "-i"], input=t + "\n", cwd="lost", env={**os.environ, "CODE": code}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True).stdout.split("\n")
     calls = [l for l in out if l.startswith("script: ")]; other = [l for l in out if l.startswith("ran: ")]
-    if how != "one sign": other += [l for l in calls if l != right and l.count("|") == 3 and "@" not in l]
+    if how != "one sign": other += [l for l in calls if l != right]
     return how, t, calls.count(right), other
 with cf.ThreadPoolExecutor(8) as ex: got = list(ex.map(one, [(l, code) for code in "10" for l in losses(text)]))
 bad = [g for g in got if g[3]]
 for how, t, _, other in bad[:3]: print(f"{how} lost: {t!r}\n  {other}")
 print(f"{len(got)} pastes, {sum(g[2] for g in got)} calls of the script with the whole line, {len(bad)} with anything else")
 L
-lost() { (cd "$D" && alone timeout 60 python3 -I lost.py "$1" "NEED=$(part "$1" 1)" "PAUSES=$(part "$1" 2)" "RUN=$(part "$1" 3)"); }
+lost() { (cd "$D" && alone timeout 60 python3 -I lost.py "$1" "$(part "$1" 1)" "$(part "$1" 2)" "$(part "$1" 3)"); }
 for what in restart upgrade; do check "readme-the-$what-with-a-part-lost" 0 '^[0-9]+ pastes, [1-9][0-9]* calls of the script with the whole line, 0 with anything else$' lost "${!what}"; done
 for word in reboot "$D/lost/my-upgrade.sh"; do check "a-command-of-one-word-with-a-part-lost-${word##*/}" 0 '^[0-9]+ pastes, [1-9][0-9]* calls of the script with the whole line, 0 with anything else$' lost "${upgrade/bash my-upgrade.sh/$word}"; done
 
@@ -392,6 +405,9 @@ check ctrl-c-in-the-wait-and-no-command-runs 0 '^in a read: no$ ;; \^C ;; ^comma
 check without-that-key-the-command-runs 0 '^in a read: no$ ;; ^commands: 1$' pressed "$restart" 4 0 ' s. NEED=160 s.' 1.5 'no key' 6
 check ctrl-c-in-a-read-of-the-log-and-no-command-runs 0 '^in a read: yes$ ;; \^C ;; ^commands: 0$' pressed "$restart" 3 0.8 read:3 0.3 Ctrl-C 6
 check without-that-key-in-a-read-the-command-runs 0 '^in a read: yes$ ;; ^commands: 1$' pressed "$restart" 3 0.8 read:3 0.3 'no key' 6
+# the same in the very first read, when the script has said nothing yet but that it has the whole line (4.3 and 5 of the thirteenth review)
+check ctrl-c-in-the-first-read-and-no-command-runs 0 '^in a read: yes$ ;; ^Your command: ;; \^C ;; ^no log$ ;; ^commands: 0$' pressed "$restart" 1 0.8 read:1 0.3 Ctrl-C 6
+check without-that-key-in-the-first-read-the-command-runs 0 '^in a read: yes$ ;; ^commands: 1$' pressed "$restart" 1 0.8 read:1 0.3 'no key' 6
 printf 'set -e; echo "ran: stop"; for i in 1 2 3 4 5; do echo "it installs, $i"; sleep .3; done; echo "ran: start"; exit 43\n' > "$D/my-upgrade.sh"
 check the-prompt-comes-back-with-the-code-of-the-command 0 '^log: ran: start$ ;; ^the code is 43$ ;; ^commands: 2$' pressed "$upgrade"$'\n'"echo \"the code is \$?\"" 1 0 'log:ran: stop' 0.1 'no key' 8 'the code is 43'
 for key in Ctrl-C Ctrl-Z 'Ctrl-\' Ctrl-S 'a closed window'; do
@@ -402,27 +418,34 @@ done
 # before its check has to check again and refuse, since the block is older than STALE_MS then; one that has checked runs the command at once. A process that
 # bash makes with & took the key after the check, and fg started the command three seconds late. The second time with the job control of the shell passed on
 cat > "$D/held.py" <<'H'
-import os, pathlib, pty, select, shutil, signal, subprocess, sys, time
-text, tries = sys.argv[1], int(sys.argv[2])
-if len(sys.argv) == 3:                                              # all tries side by side, each in a folder of its own
-    out = [p.communicate()[0].split() for p in [subprocess.Popen([sys.executable, "-I", __file__, text, str(tries), str(i)], stdout=subprocess.PIPE, text=True) for i in range(tries)]]
+import os, pathlib, pty, re, select, shutil, signal, subprocess, sys, time
+text, tries, key = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+if len(sys.argv) == 4:                                              # all tries side by side, each in a folder of its own
+    out = [p.communicate()[0].split() for p in [subprocess.Popen([sys.executable, "-I", __file__, text, str(tries), key, str(i)], stdout=subprocess.PIPE, text=True) for i in range(tries)]]
     late = [int(o[0]) for o in out if o and o[0] != "none"]; print(f"{tries} tries, {len(late)} ran, the latest {max(late, default=-1)} ms after the read of the log"); sys.exit()
-here = pathlib.Path(sys.argv[3] + ".try"); here.mkdir(); shutil.copy("wait-for-pause.sh", here); os.chdir(here); q = os.environ["Q"] = str(pathlib.Path("calls").absolute()); pid, fd = pty.fork(); seen = b""
+here = pathlib.Path(sys.argv[4] + ".try"); here.mkdir(); shutil.copy("wait-for-pause.sh", here); os.chdir(here); q = os.environ["Q"] = str(pathlib.Path("calls").absolute()); pid, fd = pty.fork(); seen = b""
 if pid == 0: os.execvp("bash", ["bash", "--noprofile", "--norc", "-i"])
 def pump(seconds, words=None):
     global seen
     end = time.monotonic() + seconds
-    while time.monotonic() < end and not (words and words in seen):
+    while time.monotonic() < end and not (words and re.search(words, seen)):
         if select.select([fd], [], [], .0002)[0]:
             try: seen += os.read(fd, 65536)
             except OSError: return
-pump(10, b"$ "); os.write(fd, text.encode() + b"\n"); pump(20, b"Checking whether")
-for _ in range(120): os.write(fd, b"\x1a"); pump(.0003)
-pump(3); os.write(fd, b"\nfg\n"); pump(2.5); os.kill(pid, signal.SIGKILL)
+# the line itself, not a trace of it. Ctrl-S waits for its end: a key before that holds the script in front of the check, and the check then refuses
+pump(10, rb"\$ "); os.write(fd, text.encode() + b"\n"); pump(20, rb"\nRound \d+\. Checking whether" + (b"" if key == "Ctrl-Z" else rb"[^\n]*\n"))
+for _ in range(120 if key == "Ctrl-Z" else 1): os.write(fd, {"Ctrl-Z": b"\x1a", "Ctrl-S": b"\x13"}[key]); pump(.0003)
+pump(3); os.write(fd, {"Ctrl-Z": b"\nfg\n", "Ctrl-S": b"\x11"}[key]); pump(2.5); os.kill(pid, signal.SIGKILL)
 print(int(open(q + ".ran").read()) - int(open(q + ".at").read()) if os.path.exists(q + ".ran") else "none")
 H
-held() { local h; h=$(mktemp -d "$D/held.XXXXXX") && cp wait-for-pause.sh "$h/" && (cd "$h" && alone STALE_MS=1000 FIRST="$(of "$1")" PS1='$ ' TERM=dumb timeout 60 python3 -I "$D/held.py" "$1" 12); }
-check ctrl-z-at-the-last-check-starts-nothing-late 0 '^12 tries, [1-9][0-9]* ran, the latest [0-9]{1,3} ms after the read of the log$' held "$restart"
-check ctrl-z-at-the-last-check-with-job-control-passed-on 0 '^12 tries, [1-9][0-9]* ran, the latest [0-9]{1,3} ms after the read of the log$' held $'export SHELLOPTS\n'"$restart"
+held() {  # the text, the key, and what the login brought along
+  local h; h=$(mktemp -d "$D/held.XXXXXX") && cp wait-for-pause.sh "$h/" && (cd "$h" && alone STALE_MS=1000 FIRST="$(of "$1")" PS1='$ ' TERM=dumb timeout 60 env "${@:3}" python3 -I "$D/held.py" "$1" 12 "$2"); }
+check ctrl-z-at-the-last-check-starts-nothing-late 0 '^12 tries, [1-9][0-9]* ran, the latest [0-9]{1,3} ms after the read of the log$' held "$restart" Ctrl-Z
+check ctrl-z-at-the-last-check-with-job-control-passed-on 0 '^12 tries, [1-9][0-9]* ran, the latest [0-9]{1,3} ms after the read of the log$' held $'export SHELLOPTS\n'"$restart" Ctrl-Z
+# Ctrl-S right after the line on the last check, and Ctrl-Q three seconds later. A bash that starts then may print a warning on a locale that this machine does not
+# have, or a trace: on a held terminal the start waited for Ctrl-Q, minutes after the check (1 of the thirteenth review)
+check ctrl-s-at-the-last-check-starts-nothing-late 0 '^12 tries, [1-9][0-9]* ran, the latest [0-9]{1,3} ms after the read of the log$' held "$restart" Ctrl-S
+check ctrl-s-at-the-last-check-with-another-locale 0 '^12 tries, [1-9][0-9]* ran, the latest [0-9]{1,3} ms after the read of the log$' held "$restart" Ctrl-S LC_ALL=ru_RU.UTF-8
+check ctrl-s-at-the-last-check-with-a-trace-passed-on 0 '^12 tries, [1-9][0-9]* ran, the latest [0-9]{1,3} ms after the read of the log$' held "$restart" Ctrl-S SHELLOPTS=braceexpand:hashall:interactive-comments:xtrace
 
 echo "failed: $bad"; [ "$bad" = 0 ]

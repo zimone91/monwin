@@ -8,11 +8,12 @@
 # NEED: the seconds your command needs from its start until the node is in sync again, with room to spare.
 # PAUSES: each pair is your last round before a pause and your first round after it. The list comes from the page or from pauses.py. It
 # has to be the one for this network and this validator, which the script cannot check.
-# RUN: your command, one line. It runs on its own when the pause starts, so it has to bring the node back without you. No key and no
+# RUN: your command, in plain words: only letters, digits and / . _ @ : = + - can stand in it. No shell reads it, so anything else goes
+# into a script of your own. It runs on its own when the pause starts, so it has to bring the node back without you. No key and no
 # closed window reaches it, and it cannot ask you anything. What it prints goes to wait-for-pause.log, in the folder where you start the
 # script.
-# The names stand inside the quotes, so that no part of the line is your command on its own: if the line was cut or broken in copying,
-# your command does not run.
+# The three stand in this order, and the names inside the quotes. So neither a part lost in copying nor a line break makes the line run
+# your command without the check.
 #
 # It takes the first pause of the list whose first round is still ahead and that holds NEED and 17 rounds more: 4 after your last
 # round, 9 for the clocks and 4 for the step to your command. It runs your command only when the newest round
@@ -33,10 +34,9 @@
 # too little of the pause is left, it does not run your command and returns 1.
 set -uo pipefail
 die() { echo "wait-for-pause: $*" >&2; exit 1; }
-FORM='give NEED, PAUSES and RUN, for example: bash wait-for-pause.sh NEED=160 "PAUSES=131601362-131602431 131604765-131605913" "RUN=systemctl restart monad-bft monad-execution monad-rpc"'
-[ $# = 3 ] || die "$FORM"
-NEED="" PAUSES="" RUN="" LOG=wait-for-pause.log                         # only what the line gives counts, not what the shell has from before
-for a; do case $a in NEED=*) NEED=${a#*=} ;; PAUSES=*) PAUSES=${a#*=} ;; RUN=*) RUN=${a#*=} ;; *) die "$FORM" ;; esac; done
+FORM='give NEED, PAUSES and RUN, in this order, for example: bash wait-for-pause.sh NEED=160 "PAUSES=131601362-131602431 131604765-131605913" "RUN=systemctl restart monad-bft monad-execution monad-rpc"'
+[[ $# = 3 && $1 == NEED=* && $2 == PAUSES=* && $3 == RUN=* ]] || die "$FORM"
+NEED=${1#*=} PAUSES=${2#*=} RUN=${3#*=} LOG=wait-for-pause.log           # only what the line gives counts, not what the shell has from before
 UNIT=${UNIT:-monad-ledger-tail}; STALE_MS=${STALE_MS:-5000}; READ_S=${READ_S:-10}; SLACK=${SLACK:-100}
 CLEAR=4; LATE=60                    # rounds after the last own round: from here on our block is out, by the log; from here on it is too late
 FAST_MS=250; AHEAD_MS=2000          # assumed: a round takes at least this; the clocks of the node and of the block differ by at most this
@@ -50,8 +50,8 @@ last=0; for p in $PAUSES; do
   (( 10#${p%-*} < 10#${p#*-} )) || die "in $p the first round is not before the second one"
   (( 10#${p%-*} >= last )) || die "the pauses of the list do not follow each other at $p; the pauses of one validator always do. Take a new list"
   last=$((10#${p#*-})); done
-[[ $RUN == *[![:space:]]* && $RUN != *[$'\n\r']* ]] || die "RUN is your command, in one line. Put more into a script of your own, for example \"RUN=bash my-upgrade.sh\""
-bash -n -c "$RUN" 2>/dev/null || die "bash cannot read the command: $RUN"
+[[ $RUN =~ ^[A-Za-z0-9/._@:=+-]+(\ [A-Za-z0-9/._@:=+-]+)*$ ]] || die "RUN is your command in plain words: letters, digits and / . _ @ : = + - only. Put anything else into a script of your own, for example \"RUN=bash my-upgrade.sh\""
+read -ra run <<<"$RUN"; type -P "${run[0]}" >/dev/null || die "there is no program ${run[0]} here"
 command -v setsid >/dev/null || die "setsid is needed to run the command"
 command -v python3 >/dev/null || die "python3 is needed to read the log"
 [[ ${EPOCHREALTIME:-} =~ ^[0-9]+[.,][0-9]{6}$ ]] || die "bash 5 or later is needed: the script reads its clock in microseconds from EPOCHREALTIME"
@@ -100,6 +100,8 @@ look() { local g; g=$(fresh) && [ -n "$g" ] && young "${g#* }" && echo "$g"; }
 # A read that fails ends the script, wherever it is.
 uptime_s() { local u; read -r u _ < /proc/uptime && [[ $u =~ ^[0-9]+ ]] || die "cannot read /proc/uptime"; up=${BASH_REMATCH[0]}; }
 
+# Before the first read, so that a person sees at once whether the script has the whole line.
+echo "Your command: $RUN"
 for _ in 1 2 3 4 5; do got=$(look) && break; sleep 1; done
 [ -n "$got" ] || die "no fresh round in the log of $UNIT. Is the node in sync, and does the service run? To start it: systemctl start $UNIT"
 now=${got% *}
@@ -117,8 +119,7 @@ left=$(( (from - now) * 3 / 10 )); end=$(( t0 + left * 4 / 3 + SLACK ))
 # The log of the command, opened once and before the wait: a folder or a disk that takes none ends the script here. It is for its owner
 # only, because a command can print a password, as systemctl status does with that of the keys of monad-bft.
 [[ ! -L $LOG && ( ! -e $LOG || -f $LOG ) ]] || die "$LOG in this folder is not a plain file"
-( umask 077; : >> "$LOG" ) && exec 3>> "$LOG" && TZ=UTC printf '%(%FT%TZ)T NEED=%s PAUSES=%s-%s RUN=%s\n' -1 "$NEED" "$from" "$to" "$RUN" >&3 || die "cannot write $LOG in this folder"
-echo "Your command: $RUN"
+( umask 077; : >> "$LOG" ) && chmod 600 "$LOG" && exec 3>> "$LOG" && TZ=UTC printf '%(%FT%TZ)T NEED=%s PAUSES=%s-%s RUN=%s\n' -1 "$NEED" "$from" "$to" "$RUN" >&3 || die "cannot write $LOG in this folder"
 echo "Round $now. The next pause starts after round $from, in about $((left / 60)) min $((left % 60)) s, and lasts about $(( (to - from) * 3 / 10 )) s. NEED=$NEED s."
 shown=""
 while :; do
@@ -140,16 +141,19 @@ echo "Round $now. Checking whether the command may run. What it prints goes to $
 # is not up, the block is still fresh by the same rule as every read, and NEED fits, counted from this moment, with the clocks as far
 # apart as they may be and a second for the step to your command. From here on no key ends or holds the script, nothing is written and
 # nothing is opened. The command then takes the place of the script. A new process, as & makes one, takes Ctrl-Z for a moment, and fg
-# could start it minutes later without a check; so could job control that came with the environment, and set +m turns that off.
-set +m; trap '' INT QUIT TSTP
+# could start it minutes later without a check. set +x +v +m turns off what can come with the environment: a trace, which a terminal
+# stopped with Ctrl-S would hold, and job control, which brings Ctrl-Z back.
+set +x +v +m; trap '' INT QUIT TSTP
 uptime_s
 (( up < end )) || die "round $from did not come in time"
 young "$stamp" || die "round $now of the log is no longer fresh. Run it again"
 # What is left of the pause after the margins: the age of the block with the clocks as far apart as they may be, and the step.
 (( lag = (ms + AHEAD_MS + FAST_MS - 1) / FAST_MS, rest = to - now - lag - HANDOFF, rest >= need )) || { (( rest > 0 )) || rest=0
   die "round $now: $rest rounds of the pause are left after the margins for the clocks and for the step to the command, and NEED=$NEED s may take $need. Run it again"; }
-# The command gets a session of its own, without a terminal: no key and no closed window reaches it. setsid itself stays at the terminal
-# and waits: with nobody there, a terminal that runs only this script would close before the end.
+# The command gets a session of its own, without a terminal: no key and no closed window reaches it. setsid itself keeps the input of
+# the terminal and waits: with nobody there, a terminal that runs only this script would close before the end. Its output goes to the
+# log from the first moment: a new bash can print a warning, on the locale for one, and a terminal stopped with Ctrl-S would hold the
+# start there. With -p this bash takes no settings from the environment.
 # shellcheck disable=SC2016
-exec setsid -w bash -c 'exec bash -c -- "$1" < /dev/null >&3 2>&1 3>&-' _ "$RUN"
+exec setsid -w bash -p -c 'exec "$@" < /dev/null' _ "${run[@]}" >&3 2>&1 3>&-
 }

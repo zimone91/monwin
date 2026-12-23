@@ -118,7 +118,9 @@ test('О the last lines of the command line are the command of the page, or its 
     // the first of the two lines names the network that was asked, testnet too (what no test noticed, 3, the twelfth review)
     p.rpc.use(NETWORKS, 'testnet'); p.$('min').value = '240'; p.$('min').dispatch('change'); await p.ask(109, 'testnet'); const onPage = p.$('code').textContent, said = cli(p.rpc, ['109', 'testnet', '240'], { net: 'testnet' });
     assert.match(onPage, /^# testnet, validator 109\nbash wait-for-pause\.sh NEED=160 "PAUSES=\d/); assert.ok(said.out.startsWith('testnet, epoch ') && said.out.endsWith(`\n${onPage}\n`), `testnet: the page says\n${onPage}\nand the command line\n${said.out}`);
-  } finally { p.rpc.stop(); }
+    let clip = null; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { clip = t; } }, configurable: true });
+    p.$('copy').dispatch('click'); await new Promise((r) => setTimeout(r, 0)); assert.equal(clip, onPage, 'Copy takes another text than the one on the page');
+  } finally { delete navigator.clipboard; p.rpc.stop(); }
 });
 
 test('Н the list of names proves nothing by what it lacks, and a version from the future is not shown', async () => {
