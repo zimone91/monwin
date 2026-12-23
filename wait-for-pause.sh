@@ -1,7 +1,8 @@
 #!/bin/bash
+{  # up to the brace at the end: bash reads all of it before it runs any, so a copy cut short runs nothing, and a file written over changes no wait
 # MONwin: waits on the node for a pause between the blocks of your Monad validator, then returns. It changes nothing on the machine.
 #
-#   NEED=160 bash wait-for-pause.sh "131601362-131602431 131604765-131605913" && systemctl restart monad-bft monad-execution monad-rpc
+#   env NEED=160 bash wait-for-pause.sh "131601362-131602431 131604765-131605913" && systemctl restart monad-bft monad-execution monad-rpc
 #
 # NEED: the seconds your command needs from the moment this script returns until the node is in sync again, with room to spare.
 # It takes the first pause of the list whose first round is still ahead and that holds NEED and 17 rounds more: 4 after your last
@@ -13,15 +14,15 @@
 # holds the script for more than a second between its last check and your command. Your own block need not be in the log, and where
 # the start of the next epoch is in doubt, your last round may be one in doubt. Measure your own restart.
 #
-# Run it inside tmux. The wait can take an hour, and a lost connection can end it. What you put after && runs on its own when the
+# Run it inside tmux. The wait can take hours, and a lost connection can end it. What you put after && runs on its own when the
 # pause starts, so it has to bring the node back without you.
 #
 # Each pair is your last round before a pause and your first round after it. The list comes from the page or from pauses.py.
 # The current round is read from the log of monad-ledger-tail, a service of the monad package, from the round and block_ts_ms fields
 # of its proposed_block lines. Nothing promises that format. A round is 1 to 15 digits, in a string or as a whole JSON number. If the
 # newest round has a time the script cannot read, or two, or if a proposed block gives its round in another form, or a line gives a
-# key twice, that read finds no round, and the script takes no older one in its place. A later read may find one. Run as root, or as a
-# user who may read that log. Needs Linux, for /proc/uptime, bash 5 or later, for EPOCHREALTIME, and journalctl, timeout and python3,
+# key twice, that read finds no round, and the script takes no older one in its place. A later read may find one. Run as root: sudo
+# after && could stop to ask for a password. Needs Linux, for /proc/uptime, bash 5 or later, for EPOCHREALTIME, and journalctl, timeout and python3,
 # which Ubuntu has.
 # Returns 1 if it cannot tell the round, if no pause of the list is long enough, if it missed the start, or if too little of the pause is left.
 set -uo pipefail
@@ -102,7 +103,7 @@ done
 [ -n "${TMUX:-}${STY:-}" ] || echo "Note: this does not look like tmux. If the connection drops, the wait can end."
 uptime_s; t0=$up
 left=$(( (from - now) * 3 / 10 )); end=$(( t0 + left * 4 / 3 + SLACK ))
-echo "Round $now. The next pause starts after round $from, in about $((left / 60)) min $((left % 60)) s, and lasts about $(( (to - from) * 3 / 10 )) s. NEED=$NEED s. Ctrl-C to stop waiting."
+echo "Round $now. The next pause starts after round $from, in about $((left / 60)) min $((left % 60)) s, and lasts about $(( (to - from) * 3 / 10 )) s. NEED=$NEED s."
 shown=""
 while :; do
   got=$(look)
@@ -129,3 +130,4 @@ young "$stamp" || die "round $now of the log is no longer fresh. Run it again"
 (( lag = (ms + AHEAD_MS + FAST_MS - 1) / FAST_MS, rest = to - now - lag - HANDOFF, rest >= need )) || { (( rest > 0 )) || rest=0
   die "round $now: $rest rounds of the pause are left after the margins for the clocks and for the step to the command, and NEED=$NEED s may take $need. Run it again"; }
 exit 0
+}

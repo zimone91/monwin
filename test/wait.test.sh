@@ -107,7 +107,7 @@ stop, pair, mark, made, second = float(sys.argv[1]), sys.argv[2], sys.argv[3], s
 pid, fd = pty.fork()
 if pid == 0: os.execvp("bash", ["bash", "-c", "stty ixon; bash wait-for-pause.sh '%s' && touch '%s'" % (pair, mark)])
 out = b""
-while b"Ctrl-C to stop waiting." not in out: out += os.read(fd, 4096)
+while b" s. NEED=160 s." not in out: out += os.read(fd, 4096)
 os.write(fd, b"\x13")                                                   # Ctrl-S, then Ctrl-Q `stop` seconds after the stamp of the second round is made
 for _ in range(600):
     if os.path.exists(made) and second in open(made).read().split(): break
@@ -197,7 +197,7 @@ eval "$(grep -E '^(die|young)\(\) ' wait-for-pause.sh)"
 uptime_s() { up=1000; }
 AHEAD_MS=2000; FAST_MS=250; HANDOFF=4; STALE_MS=5000; NEED=160; need=640
 up=0; end=100; from=1000; now=1004; to=2000; stamp=$(( ${EPOCHREALTIME/[.,]/} / 1000 ))
-eval "$(sed -n '/Checking whether the command may run\."$/,$p' wait-for-pause.sh)"
+eval "$(sed -n '/Checking whether the command may run\."$/,/^exit 0$/p' wait-for-pause.sh)"
 L
 check the-last-check-reads-the-clock-itself 1 'round 1000 did not come in time' bash "$T/last.sh"
 # a read of /proc/uptime that fails ends the script in uptime_s itself
@@ -251,7 +251,7 @@ D=$(mktemp -d) && [ -n "$D" ] && [ -d "$D" ] && mkdir "$D/bin" && cp wait-for-pa
 trap 'rm -rf -- "$D"' EXIT
 cat > "$D/bin/journalctl" <<'J'
 #!/bin/bash
-echo >> "$Q"; r=$((FIRST + 4)); [ "$(wc -l < "$Q")" -gt 1 ] || r=$((FIRST - 1))
+sleep "${NAP:-0}"; echo >> "$Q"; r=$((FIRST + ${JUMP:-4})); [ "$(wc -l < "$Q")" -gt "${HOLD:-1}" ] || r=$((FIRST - 1))
 printf '{"fields":{"message":"proposed_block","round":"%s","block_ts_ms":"%s"}}\n' "$r" "$(date +%s%3N)"
 J
 printf '#!/bin/bash\necho "ran: systemctl $*"\n' > "$D/bin/systemctl"; printf 'echo "ran: my-upgrade.sh"\n' > "$D/my-upgrade.sh"; chmod +x "$D/bin/journalctl" "$D/bin/systemctl"
@@ -272,5 +272,53 @@ for what in restart upgrade; do
   check "readme-a-letter-before-the-line-of-the-$what" 0 '^commands: 0, exit 127$' pasted "y$line" "$first"
 done
 check page-the-form-of-the-upgrade-is-refused 0 'give the list of pauses ;; ^commands: 0, exit 1$' pasted "$form" 1000
+
+# ---- the walk through the whole path after the eleventh review (22 December): a copy of the script that is not whole. The command after && waits for
+# nothing but an exit 0, and that is what bash gives at the end of a file cut short: without the braces, half of all cuts let the command run at once.
+# With them only an empty file and the first line alone do, and those give no answer to the try without a list that the steps ask for
+alone() { env -u NEED -u PAUSES Q="$D/calls" PATH="$D/bin:$PATH" TMUX=x "$@"; }                                                 # with the pretend log of this block
+cuts() {  # every cut after a line from the second on, and one in every 97 bytes after them: none may return 0
+  local k n b; : > "$D/calls"; n=$(wc -l < wait-for-pause.sh); b=$(wc -c < wait-for-pause.sh)
+  for ((k = 2; k < n; k++)); do head -n "$k" wait-for-pause.sh > "$D/cut.sh"; ! alone FIRST=1000 HOLD=1000000 timeout 5 bash "$D/cut.sh" 1000-3000 > /dev/null 2>&1 || { echo "cut after line $k it returns 0"; return 1; }; done
+  for ((k = $(head -n 2 wait-for-pause.sh | wc -c); k < b - 1; k += 97)); do head -c "$k" wait-for-pause.sh > "$D/cut.sh"; ! alone FIRST=1000 HOLD=1000000 timeout 5 bash "$D/cut.sh" 1000-3000 > /dev/null 2>&1 || { echo "cut after byte $k it returns 0"; return 1; }; done
+  echo "none of the cuts returns 0"
+}
+check a-copy-cut-short-runs-nothing 0 '^none of the cuts returns 0$' cuts
+check a-whole-copy-tried-without-a-list-answers 1 '^wait-for-pause: give the list of pauses' env -u PAUSES bash wait-for-pause.sh
+# the file is written over in place while the script waits, as scp does it, by one with a shorter header; then the log jumps to 400 rounds into the pause
+over() {
+  cp wait-for-pause.sh "$D/over.sh"; : > "$D/calls"; : > "$D/over.out"
+  ( cd "$D" && alone FIRST=1000 HOLD=4 JUMP=400 timeout 60 bash -c 'bash over.sh 1000-2000 && echo "ran: the command"; echo "exit $?"' > "$D/over.out" 2>&1 ) &
+  for _ in $(seq 100); do grep -q 'NEED=160 s\.' "$D/over.out" && break; sleep .05; done
+  { head -n 1 wait-for-pause.sh; tail -c +"$1" wait-for-pause.sh; } > "$D/over.sh"; wait $!; cat "$D/over.out"
+}
+for less in 1400 1700 2000; do check "a-file-written-over-changes-no-wait-$less" 0 'missed the start of the pause: round 1400 ;; ^exit 1$' over $less; done
+
+# 1 of the eleventh review: a key goes to what runs on the terminal when it arrives, and that can be the upgrade. The commands of the README in an
+# interactive bash on a terminal of its own; the key goes in so many seconds after the script said that it waits, or after the upgrade stopped the node
+cat > "$D/keys.py" <<'K'
+import os, pty, select, signal, sys, time
+text, mark, after, key = sys.argv[1:]; pid, fd = pty.fork(); seen = b""
+if pid == 0: os.execvp("bash", ["bash", "--noprofile", "--norc", "-i"])
+def pump(seconds, until=None):                                      # reads what the terminal shows for so long, or until it shows this
+    global seen
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and not (until and until in seen):
+        if select.select([fd], [], [], .05)[0]:
+            try: seen += os.read(fd, 65536)
+            except OSError: return
+pump(10, b"$ "); os.write(fd, text.encode() + b"\n"); pump(20, mark.encode()); pump(float(after)); os.write(fd, {"Ctrl-C": b"\x03", "Ctrl-Z": b"\x1a"}[key]); pump(6); os.kill(pid, signal.SIGKILL)
+print(seen.decode(errors="replace").replace("\r", ""))
+K
+printf 'echo "ran: stop"; sleep 2; echo "ran: start"\n' > "$D/my-upgrade.sh"
+pressed() {  # the text, its first round, how many reads give the round before it, the seconds of a read, then the mark, the seconds after it, the key
+  local out; : > "$D/calls"; out=$(cd "$D" && alone FIRST="$2" HOLD="$3" NAP="$4" PS1='$ ' TERM=dumb timeout 60 python3 -I keys.py "$1" "$5" "$6" "$7" 2>&1)
+  printf '%s\ncommands: %s\n' "$out" "$(grep -c 'ran: ' <<<"$out")"
+}
+of() { local l; l=$(part "$(tail -n 1 <<<"$1")" 2); echo "${l%%-*}"; }                                                          # the first round of the list in it
+check ctrl-c-in-the-wait-and-no-command-runs 0 '\^C ;; ^commands: 0$' pressed "$restart" "$(of "$restart")" 4 0 ' s. NEED=160 s.' 1.5 Ctrl-C
+check ctrl-c-in-a-read-of-the-log-and-no-command-runs 0 '\^C ;; ^commands: 0$' pressed "$restart" "$(of "$restart")" 4 0.8 ' s. NEED=160 s.' 1.2 Ctrl-C
+check a-late-ctrl-c-does-not-cut-the-upgrade 0 '^ran: stop$ ;; \^C ;; ran: start$ ;; ^commands: 2$' pressed "$upgrade" "$(of "$upgrade")" 1 0 'ran: stop' 0.5 Ctrl-C
+check a-late-ctrl-z-does-not-hold-the-upgrade 0 '^ran: stop$ ;; \^Z ;; ran: start$ ;; ^commands: 2$' pressed "$upgrade" "$(of "$upgrade")" 1 0 'ran: stop' 0.5 Ctrl-Z
 
 echo "failed: $bad"; [ "$bad" = 0 ]

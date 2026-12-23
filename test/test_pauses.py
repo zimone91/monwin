@@ -24,6 +24,7 @@ class Pauses(unittest.TestCase):
         for args in (["109", "mainnet", "0", "extra"], ["0"], ["007"], ["109", "testnet", "00000"], []):
             r = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(HERE), "pauses.py"), *args], capture_output=True, text=True, env=env, timeout=120)
             self.assertEqual(r.returncode, 1, args); self.assertIn("MONwin: pauses between the blocks", r.stderr, args)
+            self.assertEqual(r.stderr.strip(), pauses.__doc__.strip(), args)          # the whole of it, to the words on the times at its end
 
     # ---- the third review (Codex, 20 December): № 8 and № 10
     def test_slow_headers_end_in_time(self):         # the time of an answer counts from the connection on, the headers too

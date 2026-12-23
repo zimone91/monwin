@@ -27,7 +27,7 @@
     <p id="rw-facts"></p>
     <div id="rw-next" class="rw-next">
       <span id="rw-what"></span><b id="rw-clock"></b><span id="rw-when"></span>
-      <p class="rw-card-note">These times are a forecast from the moment the page read the chain. They can be off by seconds or by minutes, and the page may not notice, however fresh the reading looks: the chain can change its pace, and your computer can sleep or have its clock set. Do not restart by them. <code>wait-for-pause.sh</code> starts your command when the pause has begun: it goes by the round itself, from the log of your node. How to use it is below.</p>
+      <p class="rw-card-note">These times are a forecast from the moment the page read the chain. They can be off by seconds or by minutes, and the page may not notice, however fresh the reading looks: the chain can change its pace, and your computer can sleep or have its clock set. Do not restart by them. <code>wait-for-pause.sh</code> goes by the round itself, from the log of your node: it waits for the pause, and your command runs right after it. How to use it is below.</p>
     </div>
     <div class="rw-line"><div class="rw-strip" id="rw-strip"></div><div class="rw-tip" id="rw-tip" role="tooltip" hidden></div></div>
     <div class="rw-scale" aria-hidden="true"><span>now</span><span>+1 h</span><span>+2 h</span><span>+3 h</span></div>
@@ -44,18 +44,19 @@
     <summary>Let your node wait for the pause</summary>
     <p>The times above are a forecast. A small script on the node is what decides: it reads the round from the log of the node and returns when the pause has started.</p>
     <ol>
-      <li>Copy <a href="wait-for-pause.sh" download>wait-for-pause.sh</a> to the node. Read it first: it is short, and you will run it as root.</li>
-      <li>Open tmux on the node. The wait can take an hour, and a lost connection can end it.</li>
+      <li>Copy <a href="wait-for-pause.sh" download>wait-for-pause.sh</a> to the node. Read it first: it is short, and you will run it as root. Then run <code>bash wait-for-pause.sh</code> there, without a list. It has to answer <code>give the list of pauses</code>. If it says nothing, or something else, the copy is not whole. Do not go on with it: with an empty file, your command would run at once.</li>
+      <li>Open tmux on the node as root. The wait can take hours, and a lost connection can end it. In the middle of an upgrade, it can leave the node stopped. Do not put <code>sudo</code> after <code>&amp;&amp;</code>: it can stop to ask for the password, and the node then restarts when somebody types it, not when the pause begins.</li>
       <li>Paste the command, both lines. The first one names the network and the validator. Check them and where the list came from, because the script does not. The command holds only pauses whose first round is still ahead by the forecast and that hold 657 rounds or more, as the script needs with <code>NEED=160</code>. With a smaller <code>NEED</code>, put shorter pauses into it, from the table above, or from <code>pauses.py</code> where a narrow screen hides their rounds. For a plain restart:</li>
     </ol>
     <pre id="rw-code">Type your validator ID above, then the command stands here.</pre>
     <button id="rw-copy" class="rw-plain" type="button" hidden>Copy</button>
     <p>Leave out <code>monad-rpc</code> if your node does not run it.</p>
     <p><code>NEED</code> is how many seconds your command needs, from the moment the script returns until the node is in sync again. A plain restart of ours took 77 seconds, so 160 leaves room. An upgrade, a reboot or a long sync takes longer: measure it on your own node and set <code>NEED</code> to that. The script skips a pause that leaves less than <code>NEED</code> after its start. It assumes that a round takes at least 0.25 seconds and that the clocks differ by less than two seconds; no rule of the protocol says so. At the start it checks again, with the age of the newest round counted up, so a pause that only just fits can still be refused then. From that check to your command it allows a second at most.</p>
-    <p><strong>What stands after <code>&amp;&amp;</code> runs by itself when the pause starts,</strong> maybe when you are away. So it has to bring the node back and check that it is in sync, without you. The plain restart above does not check that. A failed upgrade can leave the node stopped: try the way back on testnet first.</p>
-    <p>If you want to be there when your command runs, stay at the terminal. Before you paste the line, decide whether to restart: from then on everything runs by itself. Do not take the end of the script as a signal to restart by hand: what it prints can reach your screen late, for example if your computer slept. Ctrl-C ends the wait, and your command does not run. Once your command has started, do not interrupt it: an upgrade cut off between the stop and the start can leave the node stopped. A late screen can still show the wait by then, so press Ctrl-C only well before the pause.</p>
+    <p><strong>What stands after <code>&amp;&amp;</code> runs by itself when the pause starts,</strong> maybe when you are away. So it must not ask anything, and it has to bring the node back and check that it is in sync. The plain restart above does not check that. A failed upgrade can leave the node stopped: try the way back on testnet first.</p>
+    <p>When you paste the line, you agree to the restart: from then on everything runs by itself. You can stay at the terminal and watch. Do not act by what you see there, because the screen can be late, for example if your computer slept. The end of the script is no signal to restart by hand. Ctrl-C ends the wait only if it reaches the node before your command starts. Later it only brings the prompt back: the restart or the upgrade goes on. So look at the services before you start anything else.</p>
     <p>For an upgrade, write a script that stops the node, installs the new version and starts it again. Try it on testnet. Then change two things in the command above, <code>NEED</code> and what stands after <code>&amp;&amp;</code>:</p>
-    <pre>env NEED=300 bash wait-for-pause.sh "the pauses of the command above" &amp;&amp; bash my-upgrade.sh</pre>
+    <pre>env NEED=300 bash wait-for-pause.sh "the pauses of the command above" &amp;&amp; setsid -w bash my-upgrade.sh</pre>
+    <p><code>setsid -w</code> keeps the keys of the terminal away from your script. Without it, a late Ctrl-C could cut the upgrade off between the stop and the start.</p>
     <p>The script reads the round from the log of <code>monad-ledger-tail</code>, so that service has to run. It needs Linux and bash 5 or later.</p>
   </details>
 

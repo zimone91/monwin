@@ -1082,7 +1082,7 @@ test('r7 2.4 the lead: the card counts the doubt about the start of each pause, 
   }
 });
 
-// ---- 2.1 to 2.4 of the eighth review (Codex, 22 December): the page forecasts, and wait-for-pause.sh starts the command. The card says one
+// ---- 2.1 to 2.4 of the eighth review (Codex, 22 December): the page forecasts, and the command runs after wait-for-pause.sh. The card says one
 // length with the table, the strip and the command line; the doubt also when a pause may have begun, as "or more", since a chain that
 // changed its pace before the reading, a sleep or a clock that is set add to it; and in no state a word of when to restart
 const said = (p) => ['what', 'clock', 'when'].map((x) => p.$(x).textContent).join(' | ');
