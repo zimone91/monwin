@@ -163,7 +163,7 @@ printf 'exit 0\n' > "$T/bin/not-to-run"; for run in 'no-such-program x' 'exit 0'
 printf 'command() { [ "${2:-}" != setsid ] && builtin command "$@"; }\n' > "$T/nosetsid"; check refuses-without-setsid 1 'setsid is needed' env BASH_ENV="$T/nosetsid" Q="$T/q" PATH="$T/bin:$PATH" bash "$T/wfp" "1000-2000"
 printf 'exit 43\n' > "$T/run/end43.sh"; printf 'sleep 0.5; exit 43\n' > "$T/run/slow43.sh"; printf 'echo out; echo err >&2; umask\n' > "$T/run/says.sh"
 q "999 0|1004 0"; check returns-what-the-command-returns 43 'Checking whether' line NEED=160 PAUSES=1000-2000 "RUN=bash end43.sh"
-# a file that bash is to run is looked for before the first read and before the script says that it has the whole line: a wrong name shows at once, not hours
+# a file that bash is to run is looked for before the first read and before the script prints the command: a missing file shows at once, not hours
 # later with 127. In this folder, by its path, and in the PATH, as bash looks for it. It is not looked for again: a file that goes away in the wait gives 127
 reads() { cat "$T/q.made" 2>/dev/null | grep -c .; }; mkdir "$T/run/folder" "$T/run/in-both"; echo 'exit 43' | tee "$T/bin/in-the-path" > "$T/bin/in-both"; early() { line NEED=160 PAUSES=1000-2000 "$@"; local c=$?; echo "reads: $(reads)"; return $c; }
 for f in ./end34.sh end34.sh "$T/end43.sh" ./folder folder in-both ./end43.sh/x; do q "999 0|1004 0"; check "refuses-a-file-that-is-not-there-${f##*/tmp*/}" 1 "^wait-for-pause: there is no file $f here for bash to run\$ ;; ^reads: 0\$" early "RUN=bash $f"; done
@@ -338,19 +338,13 @@ for what in restart upgrade; do
 done
 check page-the-form-of-the-upgrade-is-refused 0 'give the list of pauses ;; ^no log$ ;; ^commands: 0, exit 1$' pasted "$form" 1000
 
-# The looks of the README after a lost connection, taken out of it (2 and 3 of the sixteenth review, Codex, 23 December). The third finds the line of the last wait
-# among all that commands print: one ends without a line break, so that the next wait begins on its line, and each prints a time and NEED= of its own at its end, and
-# a zero byte, at which grep without -a names a binary file and shows no line (the lead, 23 December)
-look() { sed -n '/^If the connection was lost/,/^That leaves three cases/p' README.md | sed -nE "s/^$1\\. [^\`]*\`([^\`]*)\`.*/\\1/p"; }
-mkdir "$D/looks" && cp wait-for-pause.sh "$D/looks/"; printf 'printf "%%s NEED=300 elapsed=4\\0" "$(date -u +%%FT%%TZ)"\n' > "$D/looks/timed.sh"
-last() { local first third; third=$(look 3); for first in 1000 5000; do : > "$D/calls"; (cd "$D/looks" && alone FIRST=$first timeout 20 bash wait-for-pause.sh NEED=160 "PAUSES=$first-$((first + 2000))" "RUN=bash ./timed.sh") > /dev/null 2>&1; done; (cd "$D/looks" && bash -c "$third") | tr -d '\0'; }
-check readme-the-third-look-finds-the-last-wait 0 '^.* NEED=300 elapsed=4[0-9T:-]+Z NEED=160 PAUSES=5000-7000 RUN=bash \./timed\.sh$' last
-# the first look sees an upgrade as long as bash stays, and not one that has left bash: so the README asks an upgrade to keep it. In the background of this test
+# The first look of the README after a lost connection, taken out of it (2 of the sixteenth review, Codex, 23 December): it sees an upgrade as long as bash stays,
+# and not one that has left bash, so the README asks an upgrade to keep it. In the background of this test
 # setsid has no terminal to stand at, so that nothing else names the upgrade, as after a lost connection
-printf '{\nsleep 4.0625\n}\n' > "$D/looks/stays.sh"; printf '{\nexec sleep 4.0625\n}\n' > "$D/looks/leaves.sh"
+look=$(sed -nE 's/^1\. `([^`]*)` lists what bash runs.*/\1/p' README.md); mkdir "$D/looks" && cp wait-for-pause.sh "$D/looks/"; printf '{\nsleep 4.0625\n}\n' > "$D/looks/stays.sh"; printf '{\nexec sleep 4.0625\n}\n' > "$D/looks/leaves.sh"
 seen() {
   local name; for name in stays leaves; do : > "$D/calls"; (cd "$D/looks" && alone FIRST=1000 bash wait-for-pause.sh NEED=160 PAUSES=1000-3000 "RUN=bash ./$name.sh") > /dev/null 2>&1 &
-    sleep 2; echo "$name: $(bash -c "$(look 1)" | grep -c "[0-9] bash \./$name\.sh\$") seen, $(pgrep -cxf 'sleep 4.0625') at work"; wait; done
+    sleep 2; echo "$name: $(bash -c "$look" | grep -c "[0-9] bash \./$name\.sh\$") seen, $(pgrep -cxf 'sleep 4.0625') at work"; wait; done
 }
 check readme-the-first-look-sees-an-upgrade-that-keeps-bash 0 '^stays: 1 seen, 1 at work$ ;; ^leaves: 0 seen, 1 at work$' seen
 
