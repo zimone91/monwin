@@ -341,6 +341,14 @@ cuts() {
   cp wait-for-pause.sh "$D/cut.sh"; try || { echo "the whole file does not run the command"; return 1; }; echo "only the whole file runs the command"
 }
 check a-copy-cut-short-runs-nothing 0 '^only the whole file runs the command$' cuts
+# the same for an upgrade of a person's own, 1 of the twelfth review: with all of it between { and }, as the README says, a cut after any line does nothing;
+# without them a cut leaves the node stopped
+own() {
+  local k; printf '%s\n' '#!/bin/bash' '{' 'set -e' 'echo "ran: stop"' 'echo "ran: install"' 'echo "ran: start"' '}' > "$D/own.sh"; grep -v '^[{}]$' "$D/own.sh" > "$D/bare.sh"
+  for ((k = 0; k < 7; k++)); do head -n "$k" "$D/own.sh" > "$D/cut.sh"; [ -z "$(bash "$D/cut.sh" 2>/dev/null)" ] || { echo "cut after line $k it does something"; return 1; }; done
+  echo "whole: $(bash "$D/own.sh" | tr '\n' ' ')"; head -n 3 "$D/bare.sh" > "$D/cut.sh"; echo "cut without them: $(bash "$D/cut.sh" | tr '\n' ' ')"
+}
+check an-upgrade-between-braces-cut-short-does-nothing 0 '^whole: ran: stop ran: install ran: start $ ;; ^cut without them: ran: stop $' own
 # the file is written over in place while the script waits, as scp does it, by one with a shorter header; then the log jumps to 400 rounds into the pause
 over() {
   cp wait-for-pause.sh "$D/over.sh"; : > "$D/calls"; : > "$D/over.out"; rm -f "$D/ran"

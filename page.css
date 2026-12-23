@@ -27,6 +27,7 @@
 .rw li { margin-bottom: 6px; }
 .rw a { color: var(--rw-go); }
 .rw code, .rw pre { font-family: var(--rw-mono); font-size: 14px; }
+.rw code { overflow-wrap: anywhere; }
 .rw :focus-visible { outline: 2px solid var(--rw-go); outline-offset: 2px; }
 .rw [hidden] { display: none; }
 

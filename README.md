@@ -21,7 +21,7 @@ The page can also show the name of a validator and whether its node runs the ver
 ## Use it
 
 1. Take the command from the page, or from the last two lines of `python3 pauses.py 109`. For testnet, add the network: `python3 pauses.py 132 testnet`. The command holds only pauses whose first round is still ahead by the forecast and that hold 657 rounds or more, as the script needs with `NEED=160`. The script checks for itself, by the log of the node: it takes a pause only before its start, and only if `NEED` fits before its end. With a smaller `NEED`, put shorter pauses into the command, from the table of the page or from the list of `pauses.py`. On a narrow screen the table hides their rounds, so take them from `pauses.py`. Copy both lines. The first one names the network and the validator. Check them, because the script on the node does not.
-2. Copy `wait-for-pause.sh` to the node. Read it first: it is short, and you will run it as root.
+2. Copy `wait-for-pause.sh` to the node. Read it first: it is short, and you will run it as root. Then run `sha256sum wait-for-pause.sh` there. It has to give `64bb481c83ce1fc18f886eb9728ce240c325a9affb66eadac67f04bc4d47133b`. If it gives another sum, the copy is not this file: copy it again.
 3. Open tmux on the node as root, in the folder of the script. The wait can take hours, and a lost connection can end it.
 4. Paste the command. For a plain restart:
 
@@ -40,7 +40,7 @@ If you change the line, leave the names `PAUSES` and `RUN` inside the quotes. Th
 
 When you paste the line, you agree to the restart: from then on everything runs by itself. You can stay at the terminal and watch. Do not act by what you see there, because the screen can be late, for example if your computer slept. Ctrl-C ends the wait only if it reaches the node before the last check. Later no key does anything, and the prompt comes back when your command has ended. If you do not know how a wait ended, look at the services and at `wait-for-pause.log` first. Until then start nothing else, no second wait either.
 
-For an upgrade, write a script that stops the node, installs the new version and starts it again. If a step fails, the script itself has to go back to the old version and start the node, because nobody is there to do it. Try both ways on testnet, and set `NEED` to the longer one. Put the script into `RUN`. This one has a pause that holds 300 seconds:
+For an upgrade, write a script that stops the node, installs the new version and starts it again. If a step fails, the script itself has to go back to the old version and start the node, because nobody is there to do it. Try both ways on testnet, and set `NEED` to the longer one. Put the whole script between a line with `{` and a line with `}`. Bash then reads all of it before it runs any of it, so a copy that lost its end does nothing. Copy it to the folder of `wait-for-pause.sh`. There `sha256sum my-upgrade.sh` has to give the same sum as where you tried it. Do not change either file until your command has ended. Put the script into `RUN`. This one has a pause that holds 300 seconds:
 
 ```bash
 # mainnet, validator 109

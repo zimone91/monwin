@@ -115,6 +115,9 @@ test('О the last lines of the command line are the command of the page, or its 
       p.$('min').value = String(min); p.$('min').dispatch('change'); await p.ask(id); const onPage = p.$('code').textContent, said = cli(p.rpc, [String(id), 'mainnet', String(min)]);
       assert.equal(listOf(onPage) !== null, some, onPage); assert.ok(said.out.endsWith(`\n${onPage}\n`), `${id}, ${min} s: the page says\n${onPage}\nand the command line\n${said.out}`);
     }
+    // the first of the two lines names the network that was asked, testnet too (what no test noticed, 3, the twelfth review)
+    p.rpc.use(NETWORKS, 'testnet'); p.$('min').value = '240'; p.$('min').dispatch('change'); await p.ask(109, 'testnet'); const onPage = p.$('code').textContent, said = cli(p.rpc, ['109', 'testnet', '240'], { net: 'testnet' });
+    assert.match(onPage, /^# testnet, validator 109\nbash wait-for-pause\.sh NEED=160 "PAUSES=\d/); assert.ok(said.out.startsWith('testnet, epoch ') && said.out.endsWith(`\n${onPage}\n`), `testnet: the page says\n${onPage}\nand the command line\n${said.out}`);
   } finally { p.rpc.stop(); }
 });
 
