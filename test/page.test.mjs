@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { browser, fakeRpc, restore, PLAIN } from './dom.mjs';
+import { browser, fakeRpc, restore, listOf, COMMAND, PLAIN } from './dom.mjs';
 import { NETWORKS, findPauses } from '../chain.js';
 
 let n = 0, current = null;                                            // current: the page of the test that runs
@@ -33,13 +33,13 @@ test('the command for the node holds only pauses of the chosen length or longer,
   try {
     await p.ask(97);                                                // a large validator: this schedule has no pause of 4 minutes for it
     assert.match(p.$('caption').textContent, /^No pause of 4 minutes or longer/);
-    assert.doesNotMatch(p.$('code').textContent, /PAUSES=/, p.$('code').textContent); assert.equal(p.$('copy').hidden, true);
+    assert.doesNotMatch(p.$('code').textContent, COMMAND, p.$('code').textContent); assert.equal(p.$('copy').hidden, true);
     p.$('longest').dispatch('click');                               // the longest ones are for looking only
-    assert.doesNotMatch(p.$('code').textContent, /PAUSES=/, p.$('code').textContent);
+    assert.doesNotMatch(p.$('code').textContent, COMMAND, p.$('code').textContent);
     p.$('longest').dispatch('click');
     await p.ask(109);
-    const code = p.$('code').textContent, list = code.match(/PAUSES="([^"]+)"/)[1], pairs = list.split(' ').map((x) => x.split('-').map(Number));
-    assert.equal(code, `# mainnet, validator 109\nPAUSES="${list}"\nenv NEED=160 bash wait-for-pause.sh "$PAUSES" && systemctl restart monad-bft monad-execution monad-rpc`);
+    const code = p.$('code').textContent, list = listOf(code), pairs = list.split(' ').map((x) => x.split('-').map(Number));
+    assert.equal(code, `# mainnet, validator 109\nenv NEED=160 bash wait-for-pause.sh "${list}" && systemctl restart monad-bft monad-execution monad-rpc`);
     for (const [a, b] of pairs) assert.ok((b - a) * 0.3 >= 239.9, `${a}-${b} is shorter than 4 minutes`);
   } finally { p.rpc.stop(); }
 });
@@ -107,11 +107,14 @@ test('8.4 an ID after the # that is not a whole number: no request at all', asyn
 // ---- the second review of the fixes: О and Н
 const cli = (rpc, args, more = {}) => JSON.parse(execFileSync('python3', ['-I', fileURLToPath(new URL('./find.py', import.meta.url)), JSON.stringify({ net: 'mainnet', cli: args, rpc: rpc.urls, by: rpc.by, ...more })], { encoding: 'utf8' }).trim().split('\n').at(-1));
 
-test('О the command line lists the pauses that the page puts into its command', async () => {
+test('О the last lines of the command line are the command of the page, or its words where there is none', async () => {
   const p = await page(PLAIN);
   try {
-    await p.ask(109); const onPage = p.$('code').textContent.match(/PAUSES="([^"]+)"/)[1], said = cli(p.rpc, ['109', 'mainnet', '240']);
-    assert.equal(said.out.match(/PAUSES="([^"]*)"/)?.[1], onPage, said.out);
+    // 109 has a command; 97 no pause of 4 minutes; with 10 minutes 97 has none either
+    for (const [id, min, some] of [[109, 240, true], [109, 600, true], [97, 240, false], [97, 600, false]]) {
+      p.$('min').value = String(min); p.$('min').dispatch('change'); await p.ask(id); const onPage = p.$('code').textContent, said = cli(p.rpc, [String(id), 'mainnet', String(min)]);
+      assert.equal(listOf(onPage) !== null, some, onPage); assert.ok(said.out.endsWith(`\n${onPage}\n`), `${id}, ${min} s: the page says\n${onPage}\nand the command line\n${said.out}`);
+    }
   } finally { p.rpc.stop(); }
 });
 
@@ -134,10 +137,10 @@ test('№ 2 another ID or network in the form, not asked yet: the answer and its
     ['testnet', () => { p.$('net').value = 'testnet'; p.$('net').dispatch('change'); }]];
   try {
     for (const [what, change] of changes) {
-      await p.ask(109); assert.match(p.$('code').textContent, /PAUSES=/, what);
+      await p.ask(109); assert.ok(listOf(p.$('code').textContent), p.$('code').textContent);
       change();
       assert.equal(p.$('out').hidden, true, what); assert.equal(p.$('copy').hidden, true, what);
-      assert.doesNotMatch(p.$('code').textContent, /PAUSES=/, `${what}: ${p.$('code').textContent}`);
+      assert.doesNotMatch(p.$('code').textContent, COMMAND, `${what}: ${p.$('code').textContent}`);
     }
     // a reading on its way when the field changes: it is not shown, and the button works again
     p.$('net').value = 'mainnet'; p.$('id').value = '109'; p.$('form').requestSubmit(); type('1090');
@@ -151,7 +154,7 @@ test('№ 2 the command says its network and validator; "Copied" goes with a new
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { clip = t; } }, configurable: true });
   const length = (v) => { p.$('min').value = v; p.$('min').dispatch('change'); };   // another length: other pauses in the command
   try {
-    await p.ask(109); assert.match(p.$('code').textContent, /^# mainnet, validator 109\nPAUSES="/, p.$('code').textContent);
+    await p.ask(109); assert.match(p.$('code').textContent, /^# mainnet, validator 109\nenv NEED=160 bash wait-for-pause\.sh "\d/, p.$('code').textContent);
     p.$('copy').dispatch('click'); await settle();
     assert.equal(p.$('copy').textContent, 'Copied'); assert.equal(clip, p.$('code').textContent);
     length('300'); await settle();                                   // within the 4 s of "Copied"
@@ -173,10 +176,10 @@ test('№ 3 times of blocks that are no dates: a reading shows nothing, and says
   const odd = await fakeRpc({ ...PLAIN, servers: [{ time_shift: 0x100000000000 }, { by: 'other', time_shift: 0x100000000000 }] });
   process.on('unhandledRejection', seen);
   try {
-    await p.ask(109); assert.match(p.$('code').textContent, /PAUSES=/);
+    await p.ask(109); assert.ok(listOf(p.$('code').textContent), p.$('code').textContent);
     odd.use(NETWORKS); await p.ask(109);                             // Show pauses again, on such a chain: the answer before goes too
     assert.equal(p.$('out').hidden, true); assert.match(p.$('state').textContent, /cannot be right/, p.$('state').textContent);
-    assert.doesNotMatch(p.$('code').textContent, /PAUSES=/, p.$('code').textContent); assert.equal(p.$('copy').hidden, true);
+    assert.doesNotMatch(p.$('code').textContent, COMMAND, p.$('code').textContent); assert.equal(p.$('copy').hidden, true);
     p.tick(); p.$('min').dispatch('change');                         // nothing throws
     assert.deepEqual(errors.map(String), []);
   } finally { process.off('unhandledRejection', seen); p.rpc.stop(); odd.stop(); }
@@ -219,13 +222,13 @@ test('the share under the table says its epoch: of the running one, or of the ne
 test('r4 2.1 the drawing breaks while the form changes to another validator: its command and Copy go anyway, and nothing escapes', async () => {
   const p = await page(PLAIN);
   try {
-    await p.ask(109); assert.match(p.$('code').textContent, /validator 109\nPAUSES=/);
+    await p.ask(109); assert.match(p.$('code').textContent, /validator 109\nenv NEED=160 bash wait-for-pause\.sh "\d/);
     p.$('strip').replaceChildren = () => { throw new Error('the drawing broke'); };      // from now on draw() throws at its first step
     let escaped = null;
     try { p.$('id').value = '104'; p.$('id').dispatch('input'); } catch (e) { escaped = e; }
     for (let i = 0; i < 5; i++) await settle();
     assert.equal(p.$('out').hidden, true); assert.equal(p.$('copy').hidden, true);
-    assert.doesNotMatch(p.$('code').textContent, /PAUSES=|validator 109/, p.$('code').textContent); assert.equal(escaped, null, String(escaped));
+    assert.doesNotMatch(p.$('code').textContent, /bash wait-for-pause|systemctl|validator 109/, p.$('code').textContent); assert.equal(escaped, null, String(escaped));
   } finally { p.rpc.stop(); delete p.$('strip').replaceChildren; }
 });
 
@@ -235,10 +238,10 @@ test('r4 2.1 the asked ID with a space, or any field the browser does not accept
     ['"109" that the browser still calls invalid', () => { p.$('id').value = '109'; p.$('id').dispatch('invalid'); }]];
   try {
     for (const [what, change] of changes) {
-      p.$('id').value = '109'; await p.ask(109); assert.match(p.$('code').textContent, /PAUSES=/, what);
+      p.$('id').value = '109'; await p.ask(109); assert.ok(listOf(p.$('code').textContent), p.$('code').textContent);
       change();
       assert.equal(p.$('out').hidden, true, what); assert.equal(p.$('copy').hidden, true, what);
-      assert.doesNotMatch(p.$('code').textContent, /PAUSES=/, `${what}: ${p.$('code').textContent}`);
+      assert.doesNotMatch(p.$('code').textContent, COMMAND, `${what}: ${p.$('code').textContent}`);
     }
   } finally { p.rpc.stop(); }
 });
@@ -311,9 +314,9 @@ test('r4 2.9 a slow chain: a pause long enough in seconds but under 657 rounds i
     await p.ask(109); const rows = p.$('rows').querySelectorAll('tr').map((tr) => tr.textContent), code = p.$('code').textContent;
     assert.ok(rows.some((x) => x.includes('131566329-131566834')), 'the pause of 505 rounds, 5 min 03 s, is not in the table');
     assert.doesNotMatch(code, /131566329-131566834/, code);
-    for (const x of code.match(/PAUSES="([^"]*)"/)?.[1].split(' ') ?? []) { const [a, b] = x.split('-').map(Number); assert.ok(b - a >= 657, `${x} in the command`); }
-    const said = cli(p.rpc, ['109', 'mainnet', '240']);                // the command line lists it, and leaves it out of PAUSES as the page does
-    assert.match(said.out, /131566329-131566834/, said.out); assert.equal(said.out.match(/PAUSES="([^"]*)"/)?.[1], code.match(/PAUSES="([^"]*)"/)?.[1], said.out);
+    for (const x of listOf(code)?.split(' ') ?? []) { const [a, b] = x.split('-').map(Number); assert.ok(b - a >= 657, `${x} in the command`); }
+    const said = cli(p.rpc, ['109', 'mainnet', '240']);                // the command line lists it, and leaves it out of the command as the page does
+    assert.match(said.out, /131566329-131566834/, said.out); assert.ok(listOf(code), code); assert.ok(said.out.endsWith(`\n${code}\n`), said.out);
   } finally { p.rpc.stop(); }
 });
 test('r4 2.10в a stake of 1 wei in the running set: its share is of this epoch, and the page says no Infinity or NaN', async () => {
@@ -344,7 +347,7 @@ test('r4 2.10б a new reading of the same block does not make the list of versio
 
 // ---- 2.6 of the fifth review (Codex, 21 December): the command went stale apart from the rows of the table, and a clock set back
 // made pauses that were over look ahead
-const pairs = (text) => text.match(/PAUSES="([^"]*)"/)?.[1].split(' ').filter(Boolean) ?? [];
+const pairs = (text) => listOf(text)?.split(' ') ?? [];
 test('r5 2.6 the first pause of the command, not one of the rows of Longest, leaves the command once it begins, with no new drawing', async () => {
   // PLAIN, 0.6 s a round, the newest block 131410653 in round 131571643: the command begins with 131571663-131572326, 20 rounds or 12 s
   // on, which is not one of the 12 longest. 210 s later no row of the table has begun, so the table is not drawn again.
@@ -367,7 +370,7 @@ test('r5 2.6 the first round of a pause is now: it is in the table until 4 round
     await p.ask(109); const tr = p.$('rows').querySelectorAll('tr').find((x) => Number(x.dataset.from) === 131567533);
     assert.ok(tr, 'the pause is not in the table'); assert.ok(pairs(p.$('code').textContent).length > 0, p.$('code').textContent);
     assert.ok(!pairs(p.$('code').textContent).includes(OVER), p.$('code').textContent);
-    const said = cli(p.rpc, ['109']);                                // the command line lists it, and leaves it out of PAUSES
+    const said = cli(p.rpc, ['109']);                                // the command line lists it, and leaves it out of the command
     assert.match(said.out, /  131567533-131568639(  may have begun)?\n/, said.out); assert.ok(!pairs(said.out).includes(OVER), said.out);
     assert.match(said.out, /whose first round is still ahead/, said.out);
   } finally { p.rpc.stop(); }
@@ -409,7 +412,7 @@ test('r5 2.6 a pause of exactly 657 rounds is in the command of both programs', 
   try {
     await p.ask(182); assert.equal(pairs(p.$('code').textContent)[0], '131567953-131568610', p.$('code').textContent);
     const said = cli(p.rpc, ['182', 'mainnet', '240']); assert.equal(pairs(said.out)[0], '131567953-131568610', said.out);
-    assert.match(said.out, /PAUSES holds only pauses whose first round is still ahead by the forecast and that hold 657 rounds or more, as wait-for-pause\.sh needs with NEED=160\. /, said.out);
+    assert.match(said.out, /The command holds only pauses whose first round is still ahead by the forecast and that hold 657 rounds or more, as wait-for-pause\.sh needs with NEED=160\. /, said.out);
   } finally { p.rpc.stop(); }
 });
 
@@ -433,7 +436,7 @@ test('r5 2.10 a first reading whose file of names comes back after three minutes
     const q = p.ask(109); await until(() => asked, 'the file of names to be asked for'); await h.quiet();     // the chain is read, the names are not
     p.pass(181); p.jump(-181); release(); await q;                   // 181 s by performance.now, none by the clock of this computer
     assert.match(p.$('state').textContent, /took too long/, p.$('state').textContent); assert.equal(p.$('out').hidden, true);
-    assert.doesNotMatch(p.$('code').textContent, /PAUSES=/);
+    assert.doesNotMatch(p.$('code').textContent, COMMAND);
   } finally { globalThis.fetch = inner; h.restore(); p.rpc.stop(); }
 });
 
@@ -487,7 +490,7 @@ test('r5 2.9 the clock of this computer set 610 s back after a reading with a ve
   } finally { back(); p.rpc.stop(); }
 });
 
-test('r5 2.6 a pause left out of PAUSES only because it has begun: the command line says why, with every printed pause of 657 rounds or more', async () => {
+test('r5 2.6 a pause left out of the command only because it has begun: the command line says why, with every printed pause of 657 rounds or more', async () => {
   // the lead's mutant q16: the old condition, a printed pause of fewer than 657 rounds, says nothing here. 4 s a round, the newest block
   // in round 131567533, where 131567533-131568639 begins; with pauses of 45 minutes or longer, every printed one has 675 rounds or more
   const rpc = await fakeRpc({ ...PLAIN, tip: 131406543, round_seconds: 4 });
@@ -495,7 +498,7 @@ test('r5 2.6 a pause left out of PAUSES only because it has begun: the command l
     const said = cli(rpc, ['109', 'mainnet', '2700']);
     assert.match(said.out, /  131567533-131568639\n/, said.out); assert.ok(!pairs(said.out).includes('131567533-131568639'), said.out);
     for (const m of said.out.matchAll(/  (\d+)-(\d+)\n/g)) assert.ok(m[2] - m[1] >= 657, `${m[1]}-${m[2]} is printed with fewer than 657 rounds`);
-    assert.match(said.out, /PAUSES holds only pauses whose first round is still ahead by the forecast and that hold 657 rounds or more, as wait-for-pause\.sh needs with NEED=160\. /, said.out);
+    assert.match(said.out, /The command holds only pauses whose first round is still ahead by the forecast and that hold 657 rounds or more, as wait-for-pause\.sh needs with NEED=160\. /, said.out);
   } finally { rpc.stop(); }
 });
 
@@ -507,7 +510,7 @@ test('r6 after a reading the page asks the servers nothing more by itself: ten m
     p.pass(600); p.tick();
     document.hidden = true; document.dispatchEvent({ type: 'visibilitychange' }); document.hidden = false; document.dispatchEvent({ type: 'visibilitychange' });
     for (let i = 0; i < 40; i++) await settle();
-    assert.equal(h.seen - seen, 0, `${h.seen - seen} requests went out after the reading`); assert.match(p.$('code').textContent, /PAUSES=/);
+    assert.equal(h.seen - seen, 0, `${h.seen - seen} requests went out after the reading`); assert.ok(listOf(p.$('code').textContent), p.$('code').textContent);
   } finally { h.restore(); p.rpc.stop(); }
 });
 
@@ -537,9 +540,9 @@ test('r6 Show pauses again reads the chain anew: the old answer goes at once, an
   try {
     await p.ask(109); await h.quiet(); const seen = h.seen;
     p.$('form').requestSubmit();
-    assert.equal(p.$('out').hidden, true, 'the old answer stayed while the new reading ran'); assert.doesNotMatch(p.$('code').textContent, /PAUSES=/);
+    assert.equal(p.$('out').hidden, true, 'the old answer stayed while the new reading ran'); assert.doesNotMatch(p.$('code').textContent, COMMAND);
     for (let i = 0; i < 600 && p.$('go').disabled; i++) await settle();
-    assert.ok(h.seen > seen, 'no new request'); assert.equal(p.$('out').hidden, false); assert.match(p.$('code').textContent, /PAUSES=/);
+    assert.ok(h.seen > seen, 'no new request'); assert.equal(p.$('out').hidden, false); assert.ok(listOf(p.$('code').textContent), p.$('code').textContent);
   } finally { h.restore(); p.rpc.stop(); }
 });
 
@@ -550,9 +553,9 @@ test('r6 a page writes only into the document it was loaded into: a reading that
     const q = p.ask(109); await until(() => held.count >= 2, 'the requests for the newest blocks');
     const next = browser(p.start);                                   // the document of the next test, while this page still reads
     held.done(); held.release(); await q;
-    assert.equal(p.$('out').hidden, false, 'the page did not answer in its own document'); assert.match(p.$('code').textContent, /PAUSES=/);
+    assert.equal(p.$('out').hidden, false, 'the page did not answer in its own document'); assert.ok(listOf(p.$('code').textContent), p.$('code').textContent);
     assert.equal(next.$('out').hidden, true, 'the page showed its answer in another document');
-    assert.doesNotMatch(next.$('code').textContent, /PAUSES=/, next.$('code').textContent); assert.equal(next.$('state').textContent, '', next.$('state').textContent);
+    assert.doesNotMatch(next.$('code').textContent, COMMAND, next.$('code').textContent); assert.equal(next.$('state').textContent, '', next.$('state').textContent);
   } finally { h.restore(); p.rpc.stop(); }
 });
 
@@ -564,7 +567,7 @@ test('r6 2.5 one server keeps its answer for the newest block 12 s: the pause th
   const p = await page({ ...PLAIN, tip: 131406515, servers: [{ by: 'Foundation', hold_latest: 12 }, { by: 'other' }] });
   try {
     await p.ask(109);
-    assert.equal(p.$('out').hidden, false, p.$('state').textContent); assert.match(p.$('code').textContent, /PAUSES="/, p.$('code').textContent);
+    assert.equal(p.$('out').hidden, false, p.$('state').textContent); assert.ok(listOf(p.$('code').textContent), p.$('code').textContent);
     assert.doesNotMatch(p.$('code').textContent, /131567533-131568639/, p.$('code').textContent);
   } finally { p.rpc.stop(); }
 });
@@ -989,7 +992,7 @@ test('r7 2.8 a drawing that fails shows nothing of the answer and says so, at th
     await p.ask(109); assert.equal(p.$('out').hidden, false);
     fail('known'); await p.ask(97); mend('known');
     assert.equal(p.$('out').hidden, true, 'the section is shown'); assert.equal(p.$('copy').hidden, true, 'Copy is shown');
-    assert.match(p.$('state').textContent, /could not draw this answer/, p.$('state').textContent); assert.doesNotMatch(p.$('code').textContent, /PAUSES=/);
+    assert.match(p.$('state').textContent, /could not draw this answer/, p.$('state').textContent); assert.doesNotMatch(p.$('code').textContent, COMMAND);
     p.pass(1); p.tick(); assert.equal(p.$('out').hidden, true, 'a second later');
     await p.ask(109); assert.equal(p.$('out').hidden, false, p.$('state').textContent); assert.equal(p.$('state').textContent, '');
     fail('fresh'); p.pass(1); p.tick(); mend('fresh');                  // fresh() writes every second
@@ -1014,8 +1017,8 @@ test('r7 2.8 the dates of the page and of the command line: from the newest bloc
   }
 });
 // 2.10 of the seventh review: a ROWS of 13 on the page passed every test. PLAIN, 109, pauses of 3 minutes: the page lists 12, and the
-// command line prints the same 12 and the same PAUSES
-test('r7 2.10, r8 2.3 PLAIN, 109, pauses of 3 minutes: the command line prints the rows of the table, 12 of them, with their lengths, and the PAUSES of the command', async () => {
+// command line prints the same 12 and the same command
+test('r7 2.10, r8 2.3 PLAIN, 109, pauses of 3 minutes: the command line prints the rows of the table, 12 of them, with their lengths, and the same command', async () => {
   const p = await page(PLAIN);
   try {
     p.$('min').value = '180'; p.$('min').dispatch('change'); await p.ask(109);
@@ -1024,7 +1027,7 @@ test('r7 2.10, r8 2.3 PLAIN, 109, pauses of 3 minutes: the command line prints t
     assert.equal(rows.length, 12); assert.deepEqual(printed, rows, said.out);
     const lengths = said.out.split('\n').filter((l) => /^ {2}\d\d:\d\d UTC /.test(l)).map((l) => l.match(/UTC +(\d+ min \d\d s)/)[1]);
     assert.deepEqual(lengths, p.$('rows').querySelectorAll('tr').map((tr) => tr.children[3].textContent), said.out);
-    assert.equal(said.out.match(/^PAUSES="([^"]*)"/m)?.[1], p.$('code').textContent.match(/PAUSES="([^"]*)"/)?.[1], said.out);
+    assert.ok(listOf(p.$('code').textContent)); assert.ok(said.out.endsWith(`\n${p.$('code').textContent}\n`), said.out);
   } finally { p.rpc.stop(); }
 });
 
@@ -1186,6 +1189,8 @@ test('r9 7 pauses of the length asked for, but none of 657 rounds: the page says
   const p = await page({ ...PLAIN, round_seconds: 4 });                 // 97 at 4 s a round: 131613909-131613999 lasts 5 min 44 s in 90 rounds
   try {
     await p.ask(97); assert.ok(p.$('rows').children.length > 0, p.$('state').textContent); assert.equal(p.$('copy').hidden, true);
-    assert.equal(p.$('code').textContent, 'No pause of 4 minutes or longer has both the 657 rounds that wait-for-pause.sh needs with NEED=160 and a first round still ahead by the forecast, so there is no command.');
+    const why = 'No pause of 4 minutes or longer has both the 657 rounds that wait-for-pause.sh needs with NEED=160 and a first round still ahead by the forecast, so there is no command.', said = cli(p.rpc, ['97']);
+    assert.equal(p.$('code').textContent, why); assert.ok(said.out.endsWith(`\n${why}\n`), said.out); assert.doesNotMatch(said.out, COMMAND, said.out);
+    assert.doesNotMatch(said.out, /The command holds/, said.out);                 // what a command holds is said only where there is one
   } finally { p.rpc.stop(); }
 });

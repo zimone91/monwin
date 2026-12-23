@@ -124,7 +124,7 @@ class Pauses(unittest.TestCase):
             c = pauses.Chain("mainnet"); sent = dict(zip(c.pair, (first, second)))
             c.one = lambda i, calls, read: read(pauses.Got([{"number": "0x3e8", "timestamp": hex(1797600000), "slotNumber": "0x1388"}], sent[c.pair[i]], (102, 9)))
             self.assertEqual(c.height()[3:5], (100, 7), "the clock of the computer, and the one that does not jump")
-    # Codex: the first round of 131609516-131610596 is 12 rounds ahead of the newest one. 3.59 s after the question PAUSES leaves it out by the
+    # Codex: the first round of 131609516-131610596 is 12 rounds ahead of the newest one. 3.59 s after the question the command leaves it out by the
     # shortest round, 269/900 s, and would not by 0.3. 4.91 s after it, 4.81 s after the answer, its start is 16 rounds ahead: not yet by the
     # longest round, 271/900 s, so the list still holds it as one that may have begun, and would not by 0.3
     def test_main_counts_by_the_shortest_and_the_longest_round(self):
@@ -138,7 +138,7 @@ class Pauses(unittest.TestCase):
             try:
                 with contextlib.redirect_stdout(out): pauses.main(["109"])
             finally: pauses.find_pauses, pauses.time = real
-            self.assertEqual(re.search('PAUSES="([^"]*)"', out.getvalue()).group(1), "131611000-131612000", "%s s: %s" % (now, out.getvalue()))
+            self.assertEqual(re.search('^env NEED=160 bash wait-for-pause.sh "([^"]*)" && ', out.getvalue(), re.M).group(1), "131611000-131612000", "%s s: %s" % (now, out.getvalue()))
             self.assertIn(row, out.getvalue(), "%s s after the question" % now)
 
 if __name__ == "__main__": unittest.main()

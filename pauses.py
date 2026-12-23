@@ -4,14 +4,15 @@
   python3 pauses.py 109                     mainnet, pauses of 4 minutes and longer
   python3 pauses.py 132 testnet 300         testnet, 5 minutes and longer
 
-It lists the first 12 pauses ahead that are long enough in seconds by the forecast. Its last line, PAUSES, picks on its own
-among all the pauses ahead that are long enough: the first 12 in the order of time whose first round is still ahead by the
-forecast and that hold 657 rounds or more, as wait-for-pause.sh needs with NEED=160. On a slow chain the two lists can differ
-far from any start. With the same data, the same length of a round and the same length asked for, that last line holds the same
-pauses as the command of the page. Each counts from its own reading, so even two readings made at once can differ by a pause
-that starts within seconds, by one whose length is right at the limit, or by one at the end of the known schedule. The last line
-can go straight to wait-for-pause.sh, which checks the pauses again by the log of the node. Do not restart by the times printed
-here: they are a forecast, and the script starts your command by the round in that log."""
+It lists the first 12 pauses ahead that are long enough in seconds by the forecast. Its last two lines are the command for the
+node, as the page writes it: a comment with the network and the validator, and one line to run there. The command picks on its
+own among all the pauses ahead that are long enough: the first 12 in the order of time whose first round is still ahead by the
+forecast and that hold 657 rounds or more, as wait-for-pause.sh needs with NEED=160. On a slow chain the list and the command
+can differ far from any start. With the same data, the same length of a round and the same length asked for, the page gives the
+same command. Each counts from its own reading, so even two readings made at once can differ by a pause that starts within
+seconds, by one whose length is right at the limit, or by one at the end of the known schedule. The script checks the pauses
+again by the log of the node. Do not restart by the times printed here: they are a forecast, and the script starts your command
+by the round in that log."""
 import bisect, datetime as dt, json, random, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -46,7 +47,7 @@ WINDOW, POSTS = 1.1, 4                               # seconds over which `rate`
 CLEAR, ROWS = 4, 12                                  # rounds after our last block when a pause has begun, as in wait-for-pause.sh; pauses in the list
 NEED = 160                                           # seconds a restart needs, as the command of the page gives it to wait-for-pause.sh
 TAKES = -(-NEED * 1000 // 250) + CLEAR + 9 + 4       # rounds a pause needs before the script takes it with NEED, as the script counts them
-                                                     # (0.25 s a round, 9 rounds for the clocks, 4 for the step): PAUSES holds no shorter pause
+                                                     # (0.25 s a round, 9 rounds for the clocks, 4 for the step): the command holds no shorter pause
 
 class Refused(Exception):
     """MONwin gives no pauses, and the message says why."""
@@ -505,7 +506,7 @@ def main(args):
     utc = lambda x: hm(r["tip_time"] + (x - tip) * pace)   # the time of the day of round x, from the newest block both servers had, as on the page
     # the two bounds of the newest round when this is printed, as the page counts them: early by the larger of the two clocks since each
     # question of the reading, late by the smaller since the answers that gave the newest block. A pause leaves the list once the early bound
-    # is past its end, and PAUSES once it is past its first round; one past its start by the early bound only may have begun
+    # is past its end, and the command once it is past its first round; one past its start by the early bound only may have begun
     early, late = bounds(r["told"], r["pair"], tip, r["latest"], pace, (time.time(), time.monotonic()), r["fast"], r["slow"])
     # not on by the forecast, not over, and long enough from the start shown, the first round + CLEAR: the rows of the page. A length of 1 s
     # or more from that start leaves out every pair without a round after it
@@ -522,9 +523,13 @@ def main(args):
             s = int(lasts(a, b) + 0.5); lines.append("  %s UTC  %2d min %02d s  %d-%d%s" % (utc(a + CLEAR), s // 60, s % 60, a, b, "  may have begun" if a + CLEAR <= early else ""))
     except (ValueError, OverflowError, OSError): sys.exit(dates)          # fromtimestamp: a time that is no date after all
     if good: lines.append("These times are a forecast, to the minute. Do not restart by them: wait-for-pause.sh starts your command when the pause has begun, by the round in the log of the node.")
-    if (early - late) * pace >= 1: lines.append("The newest round is uncertain by %d s or more. PAUSES leaves out every pause that may have begun by the highest round a server named." % int((early - late) * pace))
-    if any(p not in takes for p in good): lines.append("PAUSES holds only pauses whose first round is still ahead by the forecast and that hold %d rounds or more, as wait-for-pause.sh needs with NEED=%d. The script checks them again by the log of the node. Among the pauses of %d s and longer, PAUSES holds the first %d such pauses in the order of time." % (TAKES, NEED, short, ROWS))
-    lines.append('PAUSES="%s"' % " ".join("%d-%d" % p for p in takes))
+    if (early - late) * pace >= 1: lines.append("The newest round is uncertain by %d s or more. The command leaves out every pause that may have begun by the highest round a server named." % int((early - late) * pace))
+    if takes and any(p not in takes for p in good): lines.append("The command holds only pauses whose first round is still ahead by the forecast and that hold %d rounds or more, as wait-for-pause.sh needs with NEED=%d. The script checks them again by the log of the node. Among the pauses of %d s and longer, it holds the first %d such pauses in the order of time." % (TAKES, NEED, short, ROWS))
+    # the last lines are the command, or why there is none, both in the words of the page (command() in page.js)
+    size = "%d minutes" % (short // 60) if short % 60 == 0 and short > 60 else "%d s" % short
+    if takes: lines.append('# %s, validator %d\nenv NEED=%d bash wait-for-pause.sh "%s" && systemctl restart monad-bft monad-execution monad-rpc' % (net, vid, NEED, " ".join("%d-%d" % p for p in takes)))
+    elif good: lines.append("No pause of %s or longer has both the %d rounds that wait-for-pause.sh needs with NEED=%d and a first round still ahead by the forecast, so there is no command." % (size, TAKES, NEED))
+    else: lines.append("No pause of %s or longer to wait for." % size)
     print("\n".join(lines))
 
 if __name__ == "__main__": main(sys.argv[1:])

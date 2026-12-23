@@ -159,14 +159,14 @@ function fresh() { $('fresh').textContent = `Calculated at ${utc(at)} UTC, ${spa
  * The command for the node, counted anew every second and before Copy, not only when the page is drawn: only pauses whose first round is
  * still ahead by the forecast, as wait-for-pause.sh takes them, in the order of time, of the chosen length (fit is) and of TAKES rounds or
  * more, which the script needs with NEED (a slow chain makes shorter ones long enough in seconds), the first ROWS of them. Never one of
- * the longest shown for want of others. NEED stands behind env: a letter left at the prompt then breaks the line. Without env, yNEED=... would
- * only set another variable, and the script would count with its own 160.
+ * the longest shown for want of others. One line holds all that the script gets, NEED behind env: a letter left at the prompt then breaks it.
+ * With variables set before it, yNEED=... or yPAUSES=... would only set another one, and those of before would stay in force.
  */
 function command(fit = view().fit) {
   const size = `${$('min').value / 60} minutes`, ahead = (p) => byE(p.from) > 0, takes = (p) => p.to - p.from >= TAKES;     // ahead even of the fastest server
   const code = fit.filter((p) => takes(p) && ahead(p)).slice(0, ROWS);
   // the first line says for which network and validator the list is, as the answer says: a list of another one has rounds of its own
-  const text = code.length ? `# ${shown.net}, validator ${shown.id}\nPAUSES="${code.map((p) => `${p.from}-${p.to}`).join(' ')}"\nenv NEED=${NEED} bash wait-for-pause.sh "$PAUSES" && systemctl restart monad-bft monad-execution monad-rpc`
+  const text = code.length ? `# ${shown.net}, validator ${shown.id}\nenv NEED=${NEED} bash wait-for-pause.sh "${code.map((p) => `${p.from}-${p.to}`).join(' ')}" && systemctl restart monad-bft monad-execution monad-rpc`
     : fit.length ? `No pause of ${size} or longer has both the ${TAKES} rounds that wait-for-pause.sh needs with NEED=${NEED} and a first round still ahead by the forecast, so there is no command.` : `No pause of ${size} or longer to wait for.`;
   return { text, any: code.length > 0 };
 }

@@ -9,7 +9,7 @@ We needed it for our own node. On 16 December 2026 we moved validator 109 to v0.
 | File | What it does |
 |---|---|
 | `index.html`, `page.css`, `page.js` | A page. Type a validator ID and see the pauses as far ahead as the schedule is known. |
-| `pauses.py` | The same calculation in the terminal. It lists the first 12 pauses ahead that are long enough in seconds, 4 minutes by default. Its last line, `PAUSES`, picks on its own among all the pauses ahead that are long enough: the first 12 in the order of time whose first round is still ahead by the forecast and that hold 657 rounds or more, as `wait-for-pause.sh` needs with `NEED=160`. The script checks them again by the log of the node. On a slow chain the two lists can differ far from any start. The page and the terminal count alike. With the same data, the same length of a round and the same length asked for, the last line holds the same pauses as the command of the page. Each counts from its own reading, though, so even two readings made at once can differ: by a pause that starts within seconds, by one whose length is right at the limit, as a round may come out a little longer in one reading, or by one at the end of the known schedule. The tests check both on the same data. Needs Python 3 and nothing else. |
+| `pauses.py` | The same calculation in the terminal. It lists the first 12 pauses ahead that are long enough in seconds, 4 minutes by default. Its last two lines are the command for the node, as the page writes it. The command picks on its own among all the pauses ahead that are long enough: the first 12 in the order of time whose first round is still ahead by the forecast and that hold 657 rounds or more, as `wait-for-pause.sh` needs with `NEED=160`. The script checks them again by the log of the node. On a slow chain the list and the command can differ far from any start. The page and the terminal count alike. With the same data, the same length of a round and the same length asked for, they give the same command. Each counts from its own reading, though, so even two readings made at once can differ: by a pause that starts within seconds, by one whose length is right at the limit, as a round may come out a little longer in one reading, or by one at the end of the known schedule. The tests check both on the same data. Needs Python 3 and nothing else. |
 | `wait-for-pause.sh` | Runs on the node, waits until a pause starts, then returns. |
 | `schedule.js`, `chain.js` | The calculation behind the page. |
 | `validators.py` | Writes the names for the page. |
@@ -20,15 +20,14 @@ The page can also show the name of a validator and whether its node runs the ver
 
 ## Use it
 
-1. Take the list of pauses from the page or from `python3 pauses.py 109`. For testnet, add the network: `python3 pauses.py 132 testnet`. The command holds only pauses whose first round is still ahead by the forecast and that hold 657 rounds or more, as the script needs with `NEED=160`. The script checks for itself, by the log of the node: it takes a pause only before its start, and only if `NEED` fits before its end. With a smaller `NEED`, take shorter pauses from the table of the page or from the list of `pauses.py`. On a narrow screen the table hides their rounds, so take them from `pauses.py`. The first line of the page's command names the network and the validator. Check them, because the script on the node does not.
+1. Take the command from the page, or from the last two lines of `python3 pauses.py 109`. For testnet, add the network: `python3 pauses.py 132 testnet`. The command holds only pauses whose first round is still ahead by the forecast and that hold 657 rounds or more, as the script needs with `NEED=160`. The script checks for itself, by the log of the node: it takes a pause only before its start, and only if `NEED` fits before its end. With a smaller `NEED`, put shorter pauses into the command, from the table of the page or from the list of `pauses.py`. On a narrow screen the table hides their rounds, so take them from `pauses.py`. Copy both lines. The first one names the network and the validator. Check them, because the script on the node does not.
 2. Copy `wait-for-pause.sh` to the node. Read it first: it is short, and you will run it as root.
 3. Open tmux on the node. The wait can take an hour, and a lost connection can end it. In the middle of an upgrade, it can leave the node stopped.
-4. Paste the pauses and the command. For a plain restart:
+4. Paste the command. For a plain restart:
 
 ```bash
 # mainnet, validator 109
-PAUSES="131601362-131602431 131604765-131605913"
-env NEED=160 bash wait-for-pause.sh "$PAUSES" && systemctl restart monad-bft monad-execution monad-rpc
+env NEED=160 bash wait-for-pause.sh "131601362-131602431 131604765-131605913" && systemctl restart monad-bft monad-execution monad-rpc
 ```
 
 Leave out `monad-rpc` if your node does not run it. This restart starts the services again and does not check that the node is in sync.
@@ -39,10 +38,11 @@ Leave out `monad-rpc` if your node does not run it. This restart starts the serv
 
 If you want to be there when your command runs, stay at the terminal. Before you paste the line, decide whether to restart: from then on everything runs by itself. Do not take the end of the script as a signal to restart by hand: what it prints can reach your screen late, for example if your computer slept. Ctrl-C ends the wait, and your command does not run. Once your command has started, do not interrupt it: an upgrade cut off between the stop and the start can leave the node stopped. A late screen can still show the wait by then, so press Ctrl-C only well before the pause.
 
-For an upgrade, write a script that stops the node, installs the new version and starts it again, and put it in place of the restart, with the `NEED` that it takes:
+For an upgrade, write a script that stops the node, installs the new version and starts it again. In the command, put it in place of the restart and set `NEED` to what it takes. This one has a pause that holds 300 seconds:
 
 ```bash
-env NEED=300 bash wait-for-pause.sh "$PAUSES" && bash my-upgrade.sh
+# mainnet, validator 109
+env NEED=300 bash wait-for-pause.sh "131578300-131580316" && bash my-upgrade.sh
 ```
 
 Read the release notes, prepare the config and download the packages before the wait, so that the stop stays short.

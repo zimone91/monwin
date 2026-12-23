@@ -242,10 +242,11 @@ check young-1999999-us-ahead 0 '^fresh -1999$' yg 1699999998.000001 170000000000
 check young-2000000-us-ahead 0 '^fresh -2000$' yg 1699999998.000000 1700000000000
 check young-2000001-us-ahead 1 '' yg 1699999997.999999 1700000000000
 
-# ---- the tenth review (Codex, 22 December): the commands of the README, the restart and the upgrade, pasted as they stand, with a pretend log and
-# with a pretend systemctl and a pretend upgrade that only say that they ran. A letter left at the prompt from before sticks to the front of what
-# is pasted. "yNEED=300 bash ..." would only set another variable, and the script would count with its own 160; "yPAUSES=..." would leave the list
-# of before. So NEED stands behind env, and the list under a comment: the letter breaks those. The block has a folder of its own: $T is a stamp by now
+# ---- the tenth and the eleventh review (Codex, 22 December): the commands of the README, the restart and the upgrade, and the form of the upgrade on
+# the page, pasted as they stand, with a pretend log and with a pretend systemctl and a pretend upgrade that only say that they ran. A letter left at
+# the prompt from before sticks to the front of what is pasted. Where a line set a variable first, "yNEED=300" left the 160 of the script in force and
+# "yPAUSES=..." the list of before, of another validator. Now one line holds both, NEED behind env, under a comment: the letter breaks the line, or
+# the comment and nothing else. The shell has such a list from before. The block has a folder of its own: $T is a stamp by now
 D=$(mktemp -d) && [ -n "$D" ] && [ -d "$D" ] && mkdir "$D/bin" && cp wait-for-pause.sh "$D/" || { echo "cannot make a temporary folder"; exit 1; }
 trap 'rm -rf -- "$D"' EXIT
 cat > "$D/bin/journalctl" <<'J'
@@ -255,17 +256,21 @@ printf '{"fields":{"message":"proposed_block","round":"%s","block_ts_ms":"%s"}}\
 J
 printf '#!/bin/bash\necho "ran: systemctl $*"\n' > "$D/bin/systemctl"; printf 'echo "ran: my-upgrade.sh"\n' > "$D/my-upgrade.sh"; chmod +x "$D/bin/journalctl" "$D/bin/systemctl"
 commands() { awk -v n="$1" '/^```bash$/ { i++; on = 1; next } /^```$/ { on = 0 } on && i == n' README.md; }                  # the n-th block of them
-pasted() {  # your last round before the pause, the list that the shell has from before, what is pasted: what comes out, how many commands ran, the exit
+part() { sed -nE "s/^.*env NEED=([0-9]+) bash wait-for-pause\\.sh \"([^\"]*)\" && .*\$/\\$2/p" <<<"$1"; }                            # 1 its NEED, 2 its list
+pasted() {  # what is pasted, and your last round before its first pause: what comes out, how many commands ran, the exit
   local out code; : > "$D/calls"
-  out=$(cd "$D" && env -u NEED -u PAUSES Q="$D/calls" FIRST="$1" PATH="$D/bin:$PATH" TMUX=x timeout 60 bash -c "PAUSES='$2'"$'\n'"$3" 2>&1); code=$?
+  out=$(cd "$D" && env -u NEED Q="$D/calls" FIRST="$2" PAUSES="$2-$(($2 + 3000))" PATH="$D/bin:$PATH" TMUX=x timeout 60 bash -c "$1" 2>&1); code=$?
   printf '%s\ncommands: %s, exit %s\n' "$out" "$(grep -c '^ran: ' <<<"$out")" "$code"
 }
-restart=$(commands 1); upgrade=$(commands 2); line=$(tail -n 1 <<<"$restart"); list=$(sed -n 's/^PAUSES="\(.*\)"$/\1/p' <<<"$restart"); first=${list%%-*}
-need() { grep -oE 'NEED=[0-9]+' <<<"$1"; }
-check readme-the-restart 0 "^Round .* starts after round $first, .* $(need "$restart") s\\. ;; ^ran: systemctl restart monad-bft monad-execution monad-rpc\$ ;; ^commands: 1, exit 0\$" pasted "$first" 1-2 "$restart"
-check readme-a-letter-before-the-line-of-the-restart 0 '^commands: 0, exit 127$' pasted "$first" "$list" "y$line"
-check readme-a-letter-before-the-whole-restart 0 "^Round .* starts after round $first, .* $(need "$restart") s\\. ;; ^commands: 1, exit 0\$" pasted "$first" 1-2 "y$restart"
-check readme-the-upgrade 0 "^Round .* starts after round 1000, .* $(need "$upgrade") s\\. ;; ^ran: my-upgrade\\.sh\$ ;; ^commands: 1, exit 0\$" pasted 1000 1000-3000 "$upgrade"
-check readme-a-letter-before-the-upgrade 0 '^commands: 0, exit 127$' pasted 1000 1000-3000 "y$upgrade"
+restart=$(commands 1); upgrade=$(commands 2); form=$(sed -nE 's/^ *<pre>(env NEED=.*)<\/pre>$/\1/p' index.html | sed 's/&amp;/\&/g')
+for what in restart upgrade; do
+  text=${!what}; line=$(tail -n 1 <<<"$text"); pair=$(part "$line" 2 | grep -oE '^[0-9]+-[0-9]+'); pair=${pair:-1000-1001}; first=${pair%-*}; long=$(( (${pair#*-} - first) * 3 / 10 ))
+  [ "$what" = restart ] && ran='systemctl restart monad-bft monad-execution monad-rpc' || ran='my-upgrade\.sh'
+  right="^Round .* starts after round $first, .* lasts about $long s\\. NEED=$(part "$line" 1) s\\. ;; ^ran: $ran\$ ;; ^commands: 1, exit 0\$"
+  check "readme-the-$what" 0 "$right" pasted "$text" "$first"
+  check "readme-a-letter-before-the-$what" 0 "$right" pasted "y$text" "$first"
+  check "readme-a-letter-before-the-line-of-the-$what" 0 '^commands: 0, exit 127$' pasted "y$line" "$first"
+done
+check page-the-form-of-the-upgrade-is-refused 0 'give the list of pauses ;; ^commands: 0, exit 1$' pasted "$form" 1000
 
 echo "failed: $bad"; [ "$bad" = 0 ]

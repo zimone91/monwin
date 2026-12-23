@@ -4,10 +4,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readFileSync } from 'node:fs';
-import { fakeRpc, PLAIN } from './dom.mjs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fakeRpc, listOf, PLAIN } from './dom.mjs';
 
 const MF = 'Foundation', GS = 'other', SECONDS = 90, FIND_PY = fileURLToPath(new URL('./find.py', import.meta.url));
 const python = (q) => new Promise((ok) => execFile('python3', ['-I', FIND_PY, JSON.stringify(q)], { timeout: SECONDS * 1000, maxBuffer: 1 << 26 }, (err, out, errText) => {
@@ -344,7 +346,7 @@ test('the share of a validator that is only in the next set is said to be of the
   const newest = async (rpc) => {                                  // both programs, the pair fixed (A and B), and the command line
     const out = await run(rpc, 109, true), tip = await rpc.round(131406000);
     for (const [who, r] of Object.entries(out)) { assert.ok(!r.error, `${who}: ${r.error}`); assert.equal(r.tip, tip, `${who}: the newest round`); }
-    const cli = await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by, fixed: true }), pairs = cli.out.match(/PAUSES="([^"]*)"/)?.[1].split(' ').filter(Boolean) ?? [];
+    const cli = await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by, fixed: true }), pairs = listOf(cli.out ?? '')?.split(' ') ?? [];
     assert.ok(pairs.length > 0, cli.out); assert.ok(!pairs.includes(OVER), `the command holds ${OVER}, which ended before the newest block`);
     assert.equal(pairs[0], '131576549-131577465', cli.out);
   };
@@ -478,7 +480,7 @@ const HM = (t) => new Date(t * 1000).toISOString().slice(11, 16);
 test('r6 2.5 one server keeps its answer for the newest block 12 s: the command line holds no pause that began meanwhile', () =>
   scene({ ...PLAIN, tip: 131406515, servers: [{ by: MF, hold_latest: 12 }, { by: GS }] }, async (rpc) => {
     const cli = await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by, fixed: true });
-    assert.match(cli.out ?? '', /PAUSES="/, JSON.stringify(cli)); assert.doesNotMatch(cli.out.match(/PAUSES="[^"]*"/)[0], /131567533-131568639/, cli.out);
+    assert.ok(listOf(cli.out ?? ''), JSON.stringify(cli)); assert.doesNotMatch(listOf(cli.out), /131567533-131568639/, cli.out);
     assert.match(cli.out, /  131567533-131568639  may have begun\n/, cli.out);         // in the list as one that may have begun, as in the table of the page
   }));
 test('r6 2.5 the last 30 blocks each 4 s later than the one before: the command line counts the times of the day from the newest block', () => {
@@ -513,17 +515,17 @@ test('r6 2.5 the edge of a minute on the command line: the time of a pause is th
 
 // 2.9 of the sixth review: the limit of the command line, from what it prints, against what it says of itself; the README has the same
 // number (schedule.test.mjs takes it from the code)
-test('r6 2.9 the command line lists the first 12 pauses ahead and says so; PAUSES holds no more, in the order of time, and its note says so (2.11, 11); the README says that number', () =>
+test('r6 2.9 the command line lists the first 12 pauses ahead and says so; the command holds no more, in the order of time, and its note says so (2.11, 11); the README says that number', () =>
   scene(PLAIN, async (rpc) => {
     const cli = await python({ net: 'mainnet', cli: ['109', 'mainnet', '180'], rpc: rpc.urls, by: rpc.by, fixed: true }), out = cli.out ?? JSON.stringify(cli);
     const printed = out.split('\n').filter((l) => /^ {2}\d\d:\d\d UTC /.test(l)), [, said] = out.match(/ahead by the forecast, the first (\d+):/) ?? [];
     assert.ok(said, `the command line does not say how many it lists: ${out}`); assert.equal(printed.length, Number(said), out);
-    const pairs = (out.match(/^PAUSES="([^"]*)"/m)?.[1] ?? '').split(' ').filter(Boolean).map((x) => Number(x.split('-')[0]));
-    assert.ok(pairs.length > 0 && pairs.length <= Number(said), out); assert.deepEqual(pairs, [...pairs].sort((a, b) => a - b), 'PAUSES in the order of time');
-    // remainder 11: a pause of the list that PAUSES leaves out, and one beyond the list that it holds; its note then says the limit
+    const pairs = (listOf(out)?.split(' ') ?? []).map((x) => Number(x.split('-')[0]));
+    assert.ok(pairs.length > 0 && pairs.length <= Number(said), out); assert.deepEqual(pairs, [...pairs].sort((a, b) => a - b), 'the command in the order of time');
+    // remainder 11: a pause of the list that the command leaves out, and one beyond the list that it holds; its note then says the limit
     const listed = printed.map((l) => Number(l.match(/ (\d+)-\d+$/)[1])), { NEED, TAKES } = await import('../chain.js');
     assert.ok(listed.some((x) => !pairs.includes(x)) && pairs.some((x) => !listed.includes(x)), `the case of remainder 11 is not there: ${out}`);
-    const note = `PAUSES holds only pauses whose first round is still ahead by the forecast and that hold ${TAKES} rounds or more, as wait-for-pause.sh needs with NEED=${NEED}. The script checks them again by the log of the node. Among the pauses of 180 s and longer, PAUSES holds the first ${said} such pauses in the order of time.`;
+    const note = `The command holds only pauses whose first round is still ahead by the forecast and that hold ${TAKES} rounds or more, as wait-for-pause.sh needs with NEED=${NEED}. The script checks them again by the log of the node. Among the pauses of 180 s and longer, it holds the first ${said} such pauses in the order of time.`;
     assert.ok(out.split('\n').includes(note), `the command line does not print "${note}": ${out}`);
     const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
     for (const x of [`It lists the first ${said} pauses ahead`, `the first ${said} in the order of time`]) assert.ok(readme.includes(x), `README.md lacks "${x}"`);
@@ -600,7 +602,7 @@ test('r4 2.9 rounds without a block after H: both programs count from the round 
   scene({ ...PLAIN, tip: 131406000, offsets: [[0, 160990], [131405971, 162990]] }, async (rpc) => {
     const out = await run(rpc, 109), tip = await rpc.round(131406000);
     for (const [who, r] of Object.entries(out)) { assert.ok(!r.error, `${who}: ${r.error}`); assert.equal(r.tip, tip, `${who}: the newest round`); }
-    const cli = await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by }), pairs = cli.out.match(/PAUSES="([^"]*)"/)?.[1].split(' ').filter(Boolean) ?? [];
+    const cli = await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by }), pairs = listOf(cli.out ?? '')?.split(' ') ?? [];
     assert.ok(pairs.length > 0, cli.out); for (const p of pairs) assert.ok(Number(p.split('-')[0]) + 4 > tip, `${p} began before round ${tip}`);
   }));
 test('r4 2.9 a round of the newest block below that of H and the blocks after it: both programs refuse', async () => {
@@ -737,7 +739,7 @@ test('r5 2.10 an answer whose Content-Length is over 4 MB: its body is not read,
   const fresh = async (scenario) => {                              // the newest round of the chain, and the command line holds no pause that is over
     await each(scenario, async (who, rpc, r) => { assert.ok(!r.error, `${who}: ${r.error}`); assert.equal(r.tip, await rpc.round(131406000), `${who}: the newest round`); });
     await scene(scenario, async (rpc) => {
-      const cli = await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by, fixed: true }), pairs = cli.out?.match(/PAUSES="([^"]*)"/)?.[1].split(' ').filter(Boolean) ?? [];
+      const cli = await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by, fixed: true }), pairs = listOf(cli.out ?? '')?.split(' ') ?? [];
       assert.ok(pairs.length > 0, JSON.stringify(cli)); assert.ok(!pairs.includes(OVER), `the command holds ${OVER}, which ended before the newest block`);
       assert.equal(pairs[0], '131576549-131577465', cli.out);
     });
@@ -802,21 +804,21 @@ test('r5 2.10 an answer whose Content-Length is over 4 MB: its body is not read,
 {
   const AFTER = { ...PLAIN, tip: 131406000, offsets: [[0, 160990], [131405971, 162990]] }, OVER = '131567533-131568639';
   const cli = async (rpc) => (await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by, fixed: true })).out ?? '';
-  const pausesOf = (out) => out.match(/PAUSES="([^"]*)"/)?.[1].split(' ').filter(Boolean) ?? [];
-  test('r7 2.2 a server 30 blocks behind that gives its block right, the other its newest block 609 s early where it is asked for "latest": no pause that is over in PAUSES, and a line says how far the round is unknown', () =>
+  const pausesOf = (out) => listOf(out)?.split(' ') ?? [];
+  test('r7 2.2 a server 30 blocks behind that gives its block right, the other its newest block 609 s early where it is asked for "latest": no pause that is over in the command, and a line says how far the round is unknown', () =>
     scene({ ...AFTER, servers: [{ by: MF, lag: 30 }, { by: GS, latest_shift: -609 }, { by: MF }] }, async (rpc) => {
       const out = await cli(rpc), pairs = pausesOf(out);
-      assert.ok(pairs.length > 0, out); assert.ok(!pairs.includes(OVER), `PAUSES holds ${OVER}, which ended before the newest block of the faster server`);
+      assert.ok(pairs.length > 0, out); assert.ok(!pairs.includes(OVER), `the command holds ${OVER}, which ended before the newest block of the faster server`);
       assert.equal(pairs[0], '131576549-131577465', out); assert.doesNotMatch(out, new RegExp(`  ${OVER}`), 'the list holds it');
-      const s = Number(out.match(/The newest round is uncertain by (\d+) s or more\. PAUSES leaves out every pause that may have begun by the highest round a server named\./)?.[1]); assert.ok(s >= 600 && s <= 620, out);
+      const s = Number(out.match(/The newest round is uncertain by (\d+) s or more\. The command leaves out every pause that may have begun by the highest round a server named\./)?.[1]); assert.ok(s >= 600 && s <= 620, out);
     }));
-  test('r7 2.2 sync15: a server 16 blocks and 5 s behind, the other already at the start of a pause: PAUSES leaves it out, and the list says it may have begun', () =>
+  test('r7 2.2 sync15: a server 16 blocks and 5 s behind, the other already at the start of a pause: the command leaves it out, and the list says it may have begun', () =>
     scene({ ...PLAIN, tip: 131448530, servers: [{ by: MF, lag: 16 }, { by: GS }] }, async (rpc) => {
       const out = await cli(rpc);
       assert.ok(!pausesOf(out).includes('131609516-131610596'), out); assert.match(out, /  131609516-131610596  may have begun\n/, out);
       assert.match(out, /The newest round is uncertain by [45] s or more\./, out);
     }));
-  test('r7 2.2 sync15 with a faster server that gives no round for its newest block: the early bound takes the fewest rounds it can have, and PAUSES leaves the pause out', () =>
+  test('r7 2.2 sync15 with a faster server that gives no round for its newest block: the early bound takes the fewest rounds it can have, and the command leaves the pause out', () =>
     scene({ ...PLAIN, tip: 131448530, servers: [{ by: MF, lag: 16 }, { by: GS, bad_slots: { 131448530: null } }] }, async (rpc) => {
       const out = await cli(rpc);
       assert.ok(!pausesOf(out).includes('131609516-131610596'), out); assert.match(out, /  131609516-131610596  may have begun\n/, out);
@@ -835,7 +837,7 @@ test('r5 2.10 an answer whose Content-Length is over 4 MB: its body is not read,
   test('r7 2.3 A above block H: both servers step back 10 blocks at the second question: the reading holds, and the newest round is known only to some seconds', () =>
     scene({ ...PLAIN, tip: 131406001, offsets: [[0, 160990], [131405972, 162990]], servers: [{ by: MF, new_by_number: 1, retreat: [1, 10] }, { by: GS, new_by_number: 1, retreat: [1, 10] }] }, async (rpc) => {
       const out = await cli(rpc);
-      assert.match(out, /PAUSES="/, out); assert.match(out, /the newest block both servers had is in round 131568981\./, out);
+      assert.ok(listOf(out), out); assert.match(out, /the newest block both servers had is in round 131568981\./, out);
       assert.match(out, /The newest round is uncertain by [34] s or more\./, out);
     }));
 }
@@ -891,12 +893,12 @@ test('r7 2.2 bounds() on small examples', async () => {
 }
 
 // the lead's check of commit 3: what a server told counts for the early bound also once it gave its place (the page: page.test.mjs)
-test('r7 2.2 the lead: the fastest server tells a round past the start of a pause, then gives its place: the pause is not in PAUSES', () =>
+test('r7 2.2 the lead: the fastest server tells a round past the start of a pause, then gives its place: the pause is not in the command', () =>
   // as on the page: A 60 blocks ahead of B and C, whose clocks are 15 s ahead; their newest round 50 rounds, 15 s, before 131567533
   scene({ ...PLAIN, tip: 131406553, servers: [{ by: MF, fail_block: { 131406463: 2 } }, { by: GS, lag: 60, time_shift: 15 }, { by: MF, lag: 60, time_shift: 15 }] }, async (rpc) => {
     const out = (await python({ net: 'mainnet', cli: ['109'], rpc: rpc.urls, by: rpc.by, fixed: true })).out ?? '';
     assert.match(out, /the newest block both servers had is in round 131567483\./, out);
-    assert.doesNotMatch(out.match(/PAUSES="[^"]*"/)?.[0] ?? '', /131567533-131568639/, out); assert.match(out, /  131567533-131568639  may have begun\n/, out);
+    assert.ok(listOf(out), out); assert.doesNotMatch(listOf(out), /131567533-131568639/, out); assert.match(out, /  131567533-131568639  may have begun\n/, out);
   }));
 
 // ---- 2.7 of the seventh review (Codex, 21 December): an error whose message is no string, and a call that the answer leaves out, are a
@@ -983,3 +985,20 @@ test('r8 2.7 one server answers only the second try, a second later: height() co
     assert.equal(h.seen, Math.min(...sent.map((x) => x.mono))); assert.equal(h.seenAt, Math.min(...sent.map((x) => x.at)));
   }).finally(() => Object.assign(NETWORKS.mainnet, net));
 });
+
+// 2 of the eleventh review (Codex, 22 December): "yPAUSES=..." of the last line of pauses.py only set another variable, and the command took the
+// list of another validator that the shell had from before. What the command line prints goes into a bash as it stands, with a script and a
+// systemctl that only say what they got; that shell has such a list from before, exported too
+test('r11 2 the last two lines of pauses.py, pasted with a letter left at the prompt: the script gets the new list and no other, or nothing runs', () =>
+  scene(PLAIN, async (rpc) => {
+    const out = (await python({ net: 'mainnet', cli: ['14'], rpc: rpc.urls, by: rpc.by, fixed: true })).out ?? '', two = out.trimEnd().split('\n').slice(-2), list = listOf(out);
+    assert.ok(list, out); assert.equal(two[0], '# mainnet, validator 14', out); assert.ok(two[1].includes(list), out);
+    const dir = mkdtempSync(join(tmpdir(), 'monwin-'));
+    try {
+      writeFileSync(join(dir, 'wait-for-pause.sh'), 'echo "script: NEED=$NEED, $# list: $1"\n'); writeFileSync(join(dir, 'systemctl'), '#!/bin/bash\necho "ran: systemctl $*"\n', { mode: 0o755 });
+      const pasted = (text) => { const r = spawnSync('bash', ['-c', `export PAUSES="131601362-131602431"\n${text}`], { cwd: dir, env: { ...process.env, NEED: '35', PATH: `${dir}:${process.env.PATH}` }, encoding: 'utf8' }); return [r.stdout, r.status]; };
+      const ran = [`script: NEED=160, 1 list: ${list}\nran: systemctl restart monad-bft monad-execution monad-rpc\n`, 0];
+      assert.deepEqual(pasted(two.join('\n')), ran, 'as they stand'); assert.deepEqual(pasted(`y${two.join('\n')}`), ran, 'a letter before both lines');
+      assert.deepEqual(pasted(`y${two[1]}`), ['', 127], 'a letter before the second line'); assert.deepEqual(pasted(`${two[0]}\ny${two[1]}`), ['', 127], 'a letter between them');
+    } finally { rmSync(dir, { recursive: true }); }
+  }));

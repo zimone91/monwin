@@ -35,7 +35,7 @@ export const SKEW = 5, FAST = 0.25;
 // NEED: seconds a restart needs, as the command gives it to wait-for-pause.sh. CLEAR: rounds after the last own round from which a pause
 // has begun for the script, and for the countdown of the page. TAKES: rounds a pause needs before the script takes it with that NEED,
 // counted as the script counts them: NEED at 0.25 s a round, CLEAR after the last own round, 9 for the clocks and 4 for the step to the
-// next command, 657 in all. The command of the page and PAUSES of pauses.py hold no shorter pause.
+// next command, 657 in all. The command, of the page and of pauses.py, holds no shorter pause.
 export const NEED = 160, CLEAR = 4, TAKES = Math.ceil(NEED / FAST) + CLEAR + 9 + 4;
 
 const word = (n) => BigInt(n).toString(16).padStart(64, '0'), hexOf = (n) => '0x' + n.toString(16);
