@@ -2,46 +2,41 @@
 
   python3 -I test/fakerpc.py SCENARIO_JSON      prints "ports A B ..." when every server listens on 127.0.0.1
 
-The chain: epoch, tip, offsets [[first block, rounds minus blocks from there on], ...], now and next ({id: wei added} to the real
-stakes), round_seconds (0.3), stranger_authors ({block: id} that every server names as the author). Its last block of the epoch is
+The chain: epoch, tip, offsets [[first block, rounds minus blocks from there on], ...], now, next and before ({id: wei added} to the real
+stakes: the sets of this epoch, of the next one and of the one before it, which is that of now if it is not given), round_seconds (0.3), halts ([[block, seconds], ...]: the chain stood still for so long before that block, so it and every later one is later by that), stranger_authors ({block: id} that every server names as the author). Its last block of the epoch is
 epoch * 50000 - 1; from that block on the stakes of the next epoch are fixed (as getEpoch on mainnet shows), and the next epoch begins
 5000 rounds after its round.
 
-servers: a list, one per port, each a dict: by (the provider), slots (the newest blocks whose header holds slotNumber, the round;
-1500 by default as on most public servers, null for all of them as on one of them), and what is wrong with it: lag (blocks behind the
-tip), ignore_block (answers about its newest block whatever block is asked), tamper ({id: wei}), empty, short_multicall, duplicate_ids,
+servers: a list, one per port, each a dict: by (the provider), slots (true: its headers still hold slotNumber, a round, as those of the
+public servers did until 23 December 2026, and a wrong one, a round more than the true one: nothing may go by it), and what is wrong with it:
+lag (blocks behind the tip), ignore_block (answers about its newest block whatever block is asked), tamper ({id: wei}), empty, short_multicall, duplicate_ids,
 far_id (the last answer of every request has an id one past the last question), stuck_cursor, stale_consensus (its list of the next epoch is the one from before the end of the epoch), batch_limit (larger batches get HTTP 413), redirect (to the server that has trap: true), reverse (answers in reverse
-order), dead (HTTP 500), drip (sends its answers one byte a second), bad_slots ({block: round} it gives instead of the true one, null: no slotNumber at all), far (k: for the ten blocks around the last one of
-the epoch it gives rounds from k rounds after the true ones on, each led by the true author of its block), no_jsonrpc (answers without
-"jsonrpc": "2.0"), time_shift (seconds added to the time of every block), pad (spaces after every answer), bad_times ({block: seconds added to
-its time}), flaky_slots ({block: n}: no slotNumber in the first n answers about that block), slow (seconds before every answer),
+order), dead (HTTP 500), drip (sends its answers one byte a second), no_jsonrpc (answers without "jsonrpc": "2.0"), time_shift (seconds added to
+the time of every block), pad (spaces after every answer), bad_times ({block: seconds added to its time}), slow (seconds before every answer),
 huge ({bytes, char, header, status}: every answer is that many bytes, the right results with a field filled up with char, "x" by
 default; header: with Content-Length; status: 200 by default; an answer that the client breaks off counts in cut of /hits), garble
 ("digit" or "letter": its answer of Multicall has one hex digit more, or a last character that is no hex digit), fail_headers (an HTTP
 status for every request that asks for the header of a block by its number), fail_block ({block: n}: its first n requests that ask
 for that block by its number answer HTTP 500), bad_authors ({block: id}
-it names as the author), fail_authors (an HTTP status for every request that asks for an author), latest_shift and latest_slot (seconds
-and rounds added to its newest block only where it is asked for as "latest"), stale_by_number ([seconds, rounds] taken from its newest
-block where it is asked for by its number: an older version of it), old_latest (n: its first n answers for "latest" give an older version
-of its newest block, a second earlier and a round lower), new_by_number (n: its first n answers for its newest block asked for by its
-number give a newer version, a second later and a round higher), climb ([k, d]: the first time a server is asked for its newest block by
-its number, the chain grows by k blocks with only d rounds more, once for all servers), error_items ({block: "error", "null", "badmsg", "omitted" or "both"}:
+it names as the author; 0 is none that can be read), fail_authors (an HTTP status for every request that asks for an author), latest_shift
+(seconds added to its newest block only where it is asked for as "latest"), stale_by_number (seconds taken from its newest block where it
+is asked for by its number: an older version of it), old_latest (n: its first n answers for "latest" give an older version of its newest
+block, a second earlier), new_by_number (n: its first n answers for its newest block asked for by its number give a newer version, a second
+later), error_items ({block: "error", "null", "badmsg", "omitted" or "both"}:
 where the header of that block is asked for by its number, that one call gives an error, no result, an error whose message is no string,
 no answer at all, or an error beside the right result, and the other calls of the answer are right; "epoch" for block: the same for every
-call of getEpoch), hold_latest (seconds that it keeps back a ready answer that holds its newest block asked for as "latest": the answer says what
+call of getEpoch), epoch_says ([epoch, 1 if the next one is known, else 0]: its answer to every call of getEpoch), hold_latest (seconds that it keeps back a ready answer that holds its newest block asked for as "latest": the answer says what
 the chain was when it was asked), fail_first (n: its first n requests answer HTTP 500), retreat ([n, k]: after its first n answers for
 "latest" its newest block is k blocks lower, as a node behind the same address that lags; blocks above it are not there), author_errors
-({block: n}: its first n calls for the author of that block give an error, the other calls of the answer are right), first_latest ([n,
-k]: its first n answers for "latest" give the round k higher), by_number_slots ({block: [k1, k2, ...]}: its first answer for that block
-by its number gives the round k1 higher, the second k2 higher, and so on; then the true one). Default: two good servers. A trap server is not
-given to the programs.
+({block: n}: its first n calls for the author of that block give an error, the other calls of the answer are right). Default: two good
+servers. A trap server is not given to the programs.
 
-GET /offsets?o= sets the offsets anew: the chain then gives other rounds for blocks read before, as a server that changes its mind would.
+GET /offsets?o= sets the offsets anew: the chain then has other rounds for blocks read before, as a server that changes its mind would.
 GET /truth?id=&a=&b= on any port gives the own rounds in [a, b) of the true chain, GET /either?id=&a=&b= those that are own by the set of
 this epoch or by that of the next one, either of them, GET /round?b= the true round of block b, GET /time the
 time written in the newest block of the true chain, GET /hits how many requests a server got, how many batches it refused, the blocks its
 reads of the epoch, the lists and the stakes asked for, and times: [[seconds, calls, User-Agent]] for every request."""
-import bisect, functools, http.server, json, os, re, sys, threading, time, urllib.parse
+import bisect, http.server, json, os, re, sys, threading, time, urllib.parse
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(HERE))
 import pauses                                                 # draw() of this repository, checked against the network by the tests
 SC = json.loads(sys.argv[1]); F = json.load(open(os.path.join(HERE, "fixtures.json")))["epochs"][0]
@@ -56,21 +51,14 @@ class Set:
         self.total = t
     def leader(self, r): return self.keys[bisect.bisect_right(self.upper, pauses.draw(r) % self.total)][1]
 
-NOW, NEXT = Set(SC.get("now", {})), Set(SC.get("next", {}))
+NOW, NEXT, BEFORE = Set(SC.get("now", {})), Set(SC.get("next", {})), Set(SC.get("before", SC.get("now", {})))
 EPOCH, TIP, PACE = SC["epoch"], SC["tip"], SC.get("round_seconds", 0.3)
 SEG = sorted(SC["offsets"]); BORDER = EPOCH * 50000 - 1
 def round_of(b): return b + SEG[bisect.bisect_right([s[0] for s in SEG], b) - 1][1]
-def time_of(b): return 1797600000 + int(round_of(b) * PACE) - 39000000   # seconds, as in the header of block b
-CLIMB, CLIMBED = threading.Lock(), []
-def climb(k, d):
-    """the chain grows by k blocks at once, with only d rounds more: one time only, for all servers"""
-    global TIP
-    with CLIMB:
-        if CLIMBED: return
-        CLIMBED.append(1); SEG.append([TIP + 1, round_of(TIP) - TIP + d - k]); SEG.sort(); TIP += k
-START = round_of(BORDER) + 5000                               # the first round of the next epoch
+def time_of(b): return 1797600000 + int(round_of(b) * PACE) - 39000000 + sum(s for first, s in SC.get("halts", []) if b >= first)   # seconds, as in the header of block b
+BEGIN, START = round_of(BORDER - 50000) + 5000, round_of(BORDER) + 5000      # the first round of this epoch, and that of the next one
 def known(b): return b >= BORDER                                # the stakes of the next epoch are fixed from this block on
-def true_leader(r): return (NEXT if r >= START and TIP > BORDER else NOW).leader(r)
+def true_leader(r): return (BEFORE if r < BEGIN else NEXT if r >= START and TIP > BORDER else NOW).leader(r)
 STRANGER = {int(k): v for k, v in SC.get("stranger_authors", {}).items()}
 SERVERS = SC.get("servers") or [{"by": "Foundation"}, {"by": "other"}]
 
@@ -96,7 +84,7 @@ class Server:
                 if kind == "badmsg": raise BadMessage()
                 if kind == "omitted": raise Omitted()
                 if kind == "null": return None
-                return "0x" + word(EPOCH) + word(1 if known(b) else 0)
+                return "0x" + "".join(map(word, self.c.get("epoch_says") or (EPOCH, 1 if known(b) else 0)))
             if sel in ("fb29b729", "de66a368"):
                 ids = [r[1] for r in self.rows("consensus" if sel == "fb29b729" else "snapshot", b)]; start = int(data[10:74] or "0", 16)
                 if self.c.get("stuck_cursor"): return "0x" + word(0) + word(0) + word(96) + word(1) + word(ids[0] if ids else 1)
@@ -131,58 +119,26 @@ class Server:
                 if n >= self.c["retreat"][0]: self.back = self.c["retreat"][1]
             b = self.block(p[0])
             if b is None: return None
-            if p[0] != "latest" and b == self.height() and self.c.get("climb"): climb(*self.c["climb"])     # the answer for b stays as it was
             kind = None if p[0] == "latest" else self.c.get("error_items", {}).get(str(b))
             if kind == "error": raise ValueError("no such block here")             # do_POST makes it an error of this call alone
             if kind == "badmsg": raise BadMessage()
             if kind == "omitted": raise Omitted()
             if kind == "null": return None
             out = {"number": hex(b), "timestamp": hex(time_of(b) + self.c.get("time_shift", 0) + int(self.c.get("bad_times", {}).get(str(b), 0)))}
-            reach = self.c.get("slots", 1500)
-            if reach is None or b >= self.height() - reach: out["slotNumber"] = hex(round_of(b))
-            wrong = {**(far_rounds(self.c["far"]) if "far" in self.c else {}), **{int(k): v for k, v in self.c.get("bad_slots", {}).items()}}
-            if b in wrong:
-                if wrong[b] is None: out.pop("slotNumber", None)
-                else: out["slotNumber"] = wrong[b] if isinstance(wrong[b], str) else hex(wrong[b])      # a string goes as it is: a round that cannot be read
-            flaky = int(self.c.get("flaky_slots", {}).get(str(b), 0))
-            if flaky:
-                with self.lock: n = self.flaky.get(b, 0); self.flaky[b] = n + 1
-                if n < flaky: out.pop("slotNumber", None)
+            if self.c.get("slots"): out["slotNumber"] = hex(round_of(b) + 1)
             if p[0] == "latest" and self.c.get("old_latest"):
                 with self.lock: n = self.flaky.get("latest", 0); self.flaky["latest"] = n + 1
-                if n < self.c["old_latest"]:
-                    out["timestamp"] = hex(int(out["timestamp"], 16) - 1)
-                    if "slotNumber" in out: out["slotNumber"] = hex(int(out["slotNumber"], 16) - 1)
+                if n < self.c["old_latest"]: out["timestamp"] = hex(int(out["timestamp"], 16) - 1)
             if p[0] != "latest" and b == self.height() and self.c.get("new_by_number"):
                 with self.lock: n = self.flaky.get("by_number", 0); self.flaky["by_number"] = n + 1
-                if n < self.c["new_by_number"]:
-                    out["timestamp"] = hex(int(out["timestamp"], 16) + 1)
-                    if "slotNumber" in out: out["slotNumber"] = hex(int(out["slotNumber"], 16) + 1)
-            if p[0] == "latest" and self.c.get("first_latest") and "slotNumber" in out:
-                with self.lock: n = self.flaky.get("first_latest", 0); self.flaky["first_latest"] = n + 1
-                if n < self.c["first_latest"][0]: out["slotNumber"] = hex(int(out["slotNumber"], 16) + self.c["first_latest"][1])
-            if p[0] != "latest" and str(b) in self.c.get("by_number_slots", {}) and "slotNumber" in out:
-                with self.lock: n = self.flaky.get(("by_number", b), 0); self.flaky[("by_number", b)] = n + 1
-                ks = self.c["by_number_slots"][str(b)]
-                if n < len(ks): out["slotNumber"] = hex(int(out["slotNumber"], 16) + ks[n])
-            shift, more = (self.c.get("latest_shift", 0), self.c.get("latest_slot", 0)) if p[0] == "latest" else (-self.c.get("stale_by_number", [0, 0])[0], -self.c.get("stale_by_number", [0, 0])[1]) if b == self.height() else (0, 0)
-            out["timestamp"] = hex(int(out["timestamp"], 16) + shift)
-            if "slotNumber" in out and more: out["slotNumber"] = hex(int(out["slotNumber"], 16) + more)
-            return out
+                if n < self.c["new_by_number"]: out["timestamp"] = hex(int(out["timestamp"], 16) + 1)
+            shift = self.c.get("latest_shift", 0) if p[0] == "latest" else -self.c.get("stale_by_number", 0) if b == self.height() else 0
+            out["timestamp"] = hex(int(out["timestamp"], 16) + shift); return out
         if m == "eth_call": return self.call(p)
         raise ValueError(m)
 
 class BadMessage(Exception): """error_items "badmsg": the call gives an error whose message is an object, not a string"""
 class Omitted(Exception): """error_items "omitted": the answer leaves the call out"""
-
-@functools.lru_cache(None)
-def far_rounds(k):                                            # rounds that the authors of the ten blocks around the border lead, far ahead
-    out, r = {}, round_of(BORDER - 4) + k
-    for b in range(BORDER - 4, BORDER + 6):
-        who = STRANGER.get(b, true_leader(round_of(b)))
-        while NOW.leader(r) != who: r += 1
-        out[b] = r; r += 1
-    return out
 
 def validator(i, cons, snap):
     key = (cons.get(i) or snap.get(i) or ("02" + "00" * 32,))[0]

@@ -73,15 +73,17 @@ export function browser(start = REAL_NOW() / 1000) {
   };
 }
 
-/** The pretend RPC of test/fakerpc.py for one scenario: { urls, by, time(), settip(b), offsets(o), truth(id, a, b), either(id, a, b), hits(i), tags(i), times(i), cut(i), stop() }. use(NETWORKS) points a network at it. */
+/** The pretend RPC of test/fakerpc.py for one scenario: { urls, by, since, time(), settip(b), offsets(o), truth(id, a, b), either(id, a, b), hits(i), tags(i), times(i), cut(i), stop() }. use(NETWORKS) points a network at it. */
 export async function fakeRpc(scenario) {
   const p = spawn('python3', ['-I', fileURLToPath(new URL('./fakerpc.py', import.meta.url)), JSON.stringify(scenario)], { stdio: ['ignore', 'pipe', 'inherit'] });
   const ports = await new Promise((ok, no) => { p.stdout.on('data', (d) => { const m = String(d).match(/ports ([\d ]+)/); if (m) ok(m[1].trim().split(' ').map(Number)); }); p.on('exit', () => no(new Error('fakerpc.py stopped'))); });
   const all = ports.map((x) => `http://127.0.0.1:${x}`), servers = scenario.servers ?? [{ by: 'Foundation' }, { by: 'other' }];
   const urls = all.filter((_, i) => !servers[i].trap), by = servers.filter((s) => !s.trap).map((s) => s.by ?? 'Foundation');
+  // the block from which the search for a round begins: 100 rounds before the true round of the first block of the scenario
+  const [[b0, ahead]] = [...scenario.offsets].sort((x, y) => x[0] - y[0]), since = scenario.since ?? [b0, b0 + ahead - 100];
   return {
-    urls, by, stop: () => p.kill(),
-    use(NETWORKS, net = 'mainnet') { Object.assign(NETWORKS[net], { rpc: urls, by, rate: 1000 }); },
+    urls, by, since, stop: () => p.kill(),
+    use(NETWORKS, net = 'mainnet') { Object.assign(NETWORKS[net], { rpc: urls, by, since, rate: 1000 }); },
     round: async (b) => (await (await fetch(`${all[0]}/round?b=${b}`)).json()).round,
     time: async () => (await (await fetch(`${all[0]}/time`)).json()).time,
     settip: async (b) => (await (await fetch(`${all[0]}/settip?b=${b}`)).json()).tip,
@@ -96,9 +98,9 @@ export async function fakeRpc(scenario) {
   };
 }
 
-/** A chain as it was in epoch 2629 of mainnet, nothing wrong with it */
 /** the pauses that the command for the node holds, of the page or of the command line: only out of a whole line as both write it, else null */
 export const listOf = (text) => text.match(/^bash 'wait-for-pause\.sh' NEED=160 "PAUSES=(\d+-\d+(?: \d+-\d+)*)" "RUN=systemctl restart monad-bft monad-execution monad-rpc"$/m)?.[1] ?? null;
 /** anything of a command, whole or not: where there has to be none */
 export const COMMAND = /bash '?wait-for-pause|systemctl|PAUSES/;
-export const PLAIN = { epoch: 2629, tip: 131405040, offsets: [[0, 160990]] };
+/** a chain with the stakes of epoch 2629 of mainnet, 941 blocks into that epoch, nothing wrong with it */
+export const PLAIN = { epoch: 2629, tip: 131405940, offsets: [[0, 160090]] };

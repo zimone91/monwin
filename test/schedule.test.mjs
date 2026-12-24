@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { Schedule, draw, pauses } from '../schedule.js';
 import * as chain from '../chain.js';
@@ -99,7 +100,7 @@ test('the texts after the fourth review (Codex, 20 December): the conditions of 
     'nothing stops the script for more than a second'],
   'index.html': ['It needs Linux and bash 5 or later', 'when the length is 4 minutes'],
   'page.js': ['The next one starts at about'],
-  'pauses.py': ['at most %d of its rounds from block %d', '657 rounds or more, as wait-for-pause.sh needs with NEED=160'], 'wait-for-pause.sh': ['4 to 60 rounds past your last round', 'bash 5 or later, for EPOCHREALTIME'] };
+  'pauses.py': ['at most %d of its rounds from that block', '657 rounds or more, as wait-for-pause.sh needs with NEED=160'], 'wait-for-pause.sh': ['4 to 60 rounds past your last round', 'bash 5 or later, for EPOCHREALTIME'] };
   for (const [name, list] of Object.entries(gone)) for (const g of list) assert.ok(!files[name].includes(g), `${name} still says "${g}"`);
   for (const [name, list] of Object.entries(kept)) for (const k of list) assert.ok(files[name].includes(k), `${name} lacks "${k}"`);
   // the numbers of the texts are those of the code: the script, and the pauses that the command holds (chain.js)
@@ -127,7 +128,7 @@ test('the texts after the fifth review (Codex, 21 December): what the code no lo
     'checked by the two servers against each other, not by the clock of your device', 'the reading fails as a whole and gives no pauses at all', 'A clock of your device set forward after a reading'],
   'index.html': ['whose first round is still ahead', 'From that check to your command it allows a second at most', 'the last two lines of <code>python3 pauses.py 109</code>'],
   'page.js': ['The command takes only those of', 'has both the ${TAKES} rounds that wait-for-pause.sh needs with NEED=${NEED} and a first round still ahead by the forecast, so there is no command.'],
-  'pauses.py': ['whose first round is still ahead', 'the newest block both servers had is in round %d'],
+  'pauses.py': ['whose first round is still ahead', 'the newest block both servers had, %d, is in round %d'],
   'wait-for-pause.sh': ['Checking whether the command may run.', 'rounds of the pause are left after the margins', 'whose first round is still ahead and that holds NEED',
     'nothing\n# holds the script for more than a second between its last check and your command'] };
   for (const [name, list] of Object.entries(gone)) for (const g of list) assert.ok(!files[name].includes(g), `${name} still says "${g}"`);
@@ -358,6 +359,16 @@ test('the texts of round 9: a forecast on the page, the script that runs the com
 test('r7 2.10 ROWS is the same in page.js and in pauses.py', () => {
   const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
   assert.equal(Number(read('page.js').match(/\bROWS = (\d+)/)[1]), Number(read('pauses.py').match(/^CLEAR, ROWS = \d+, (\d+)/m)[1]));
+});
+
+// ---- 0.1.2: the round of a block comes from the authors, and the search begins at a block whose round is written in both programs. The pretend RPC of
+// the tests brings a known block of its own, so a wrong one would go by there. That of mainnet is as our own node recorded it on 23 December 2026
+test('0.1.2 the known blocks are the true ones, and both programs go by the same numbers', () => {
+  assert.deepEqual(NETWORKS.mainnet.since, [133300000, 133461653]); assert.deepEqual(NETWORKS.testnet.since, [90750000, 91420210]);
+  const js = readFileSync(new URL('../chain.js', import.meta.url), 'utf8'), names = ['LOOK', 'MID', 'FURTHER', 'SPARE', 'STILL', 'BEHIND', 'LAG', 'EPOCH_BLOCKS', 'START_DELAY', 'BATCH', 'PAGES', 'SKEW', 'FAST'];
+  const of = (name) => JSON.parse(js.match(new RegExp(`\\b${name} = (\\[[\\d, ]+\\]|[\\d.]+)`))[1]);
+  const py = execFileSync('python3', ['-B', '-c', `import json, pauses as p; print(json.dumps([p.NETWORKS["mainnet"]["since"], p.NETWORKS["testnet"]["since"], p.BACK, ${names.map((n) => 'p.' + n).join(', ')}]))`], { cwd: new URL('..', import.meta.url) });
+  assert.deepEqual(JSON.parse(py), [NETWORKS.mainnet.since, NETWORKS.testnet.since, of('BACK'), ...names.map(of)]);
 });
 
 // ---- 0.1.1: a pause at the end of the known schedule can be shorter than the least width of its bar. Then the bar reached under the hatching, which took

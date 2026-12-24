@@ -27,8 +27,8 @@ const now = () => Date.now() / 1000, steady = () => performance.now() / 1000;   
 // the time since look shorter, and a pause that is over look ahead. Both at once can: a sleep during which the clock is set back. A clock
 // set forward makes it look longer: pauses look begun earlier.
 const ago = (cal, mono) => Math.max(now() - cal, steady() - mono);
-// The two bounds of the newest round, now (bounds in chain.js). early: the highest round that the fastest server heard in this reading can
-// have reached; pauses leave the command and the list by it, and a pause on ends by it. late: the newest block both servers gave by its
+// The two bounds of the newest round, now (bounds in chain.js). early: from the highest block that any server told in this reading, with the
+// fewest rounds it can have; pauses leave the command and the list by it, and a pause on ends by it. late: the newest block both servers gave by its
 // number, counted on from the moment the later of the two had told it; the countdown to a start goes by it. The early one counts by the
 // shortest length of a round that the times of the blocks allow and the late one by the longest, so a chain that keeps the pace of those
 // blocks stays between them. One that has slowed down since, before the reading or after it, can fall behind both. One that has sped up
@@ -79,12 +79,12 @@ const entry = (id) => { const e = book?.validators?.[id]; return Array.isArray(e
 function who() {                                                      // a name is text from a stranger: textContent, nothing else
   const [name, current] = entry(shown.id), share = shown.share * 100, stake = new Intl.NumberFormat('en', { notation: 'compact', maximumSignificantDigits: 3 }).format(shown.stake);
   // by the blocks and by this computer, whichever says older: a stuck chain or a wrong clock alone does not make a list look new, and a
-  // new reading of the same block does not make it younger than it was. By the blocks is the time of block H and the time since the
+  // new reading of the same block does not make it younger than it was. By the blocks is the time of the newest one read and the time since the
   // reading (see ago), so a clock set back after it does not make the list younger: the two then are as far apart as the clock moved.
   // Where they are DRIFT apart, neither is believed.
   // the time of the list a number and the version a string, as validators.py writes them, else no version is shown
   const listAt = typeof book?.at === 'number' ? book.at : NaN, version = typeof book?.expected === 'string' ? book.expected : '';
-  const byBlocks = shown.headTime + ago(shown.seenAt, shown.seen / 1000), sure = Math.abs(byBlocks - now()) < DRIFT, key = Number.isFinite(listAt) && `${shown.net} ${listAt}`;
+  const byBlocks = shown.tipTime + ago(shown.seenAt, shown.seen / 1000), sure = Math.abs(byBlocks - now()) < DRIFT, key = Number.isFinite(listAt) && `${shown.net} ${listAt}`;
   let age = Math.max(byBlocks, now()) - listAt;
   if (key) { age = Math.max(age, aged.get(key) ?? -Infinity); aged.set(key, age); }
   $('name').textContent = name || `Validator ${shown.id}`;

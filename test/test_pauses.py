@@ -77,42 +77,41 @@ class Pauses(unittest.TestCase):
         T = 1797600000
         for blocks, seconds, taken in ((60, 5, True), (61, 5, False), (60, 6, False)):
             for low_first in (True, False):
-                c = pauses.Chain("mainnet"); a, b = c.pair; low, high = (1000, T, 5000), (1000 + blocks, T + seconds, 5000 + blocks)
+                c = pauses.Chain("mainnet"); a, b = c.pair; low, high = (1000, T), (1000 + blocks, T + seconds)
                 told, what = {a: low if low_first else high, b: high if low_first else low}, "%d blocks and %d s apart, %s first" % (blocks, seconds, "the lower" if low_first else "the higher")
-                c.one = lambda i, calls, read, c=c, told=told, high=high: read(pauses.Got([dict(zip(("number", "timestamp", "slotNumber"), map(hex, told.get(c.pair[i], high))))], (0, 0)))
-                c.blocks = lambda x, y, full=False, low=low, high=high: [(x, *(low if x == low[0] else high)[1:], 1)]
+                c.one = lambda i, calls, read, c=c, told=told, high=high: read(pauses.Got([dict(zip(("number", "timestamp"), map(hex, told.get(c.pair[i], high))))], (0, 0)))
                 got, lower = c.height(), a if low_first else b
                 if taken: self.assertEqual((got[0], lower.out), (low[0], False), what)
                 else: self.assertTrue(lower.out, what + ": the lower server stayed"); self.assertEqual(got[0], high[0], what)
 
-    # ---- the seventh review (Codex, 21 December): the rules of unfit() on small examples, as in chain.test.mjs
-    def test_unfit_small_examples(self):
-        o = lambda b, slot, sent, came, s="A": {"b": b, "slot": slot, "t": 0, "s": s, "sent": (0, sent), "came": (0, came)}
-        def said(told):
-            x = pauses.unfit(told); return x and [x[0]["slot"], x[1]["slot"], x[2]]
-        for told, want, what in (([o(10, 100, 0, 1), o(10, 100, 0, 1, "B")], None, "one block, one round, at once"),
-                                 ([o(10, 100, 0, 1), o(10, 101, 0, 1, "B")], [100, 101, True], "one block, two rounds, at once"),
-                                 ([o(10, 100, 0, 1), o(10, 101, 2, 3)], None, "a round higher later: proposed again"),
-                                 ([o(10, 101, 2, 3), o(10, 100, 0, 1)], None, "the same, the later one first in the list"),
-                                 ([o(10, 101, 0, 1), o(10, 100, 2, 3)], [101, 100, False], "a round lower later"),
-                                 ([o(10, 100, 2, 3), o(10, 101, 0, 1)], [101, 100, False], "the same, the later one first in the list"),
-                                 ([o(10, 101, 0, 2), o(10, 100, 2, 3)], [101, 100, True], "an answer that came as the other was asked: at once"),
-                                 ([o(10, 100, 0, 1), o(20, 109, 2, 3)], [100, 109, False], "10 blocks more with 9 rounds more"),
-                                 ([o(20, 119, 0, 1), o(10, 110, 2, 3)], [119, 110, False], "a step back of 10 blocks with 9 rounds"),
-                                 ([o(20, 120, 0, 1), o(10, 110, 2, 3)], None, "a step back of 10 blocks with 10 rounds")):
-            self.assertEqual(said(told), want, what)
-
     # ---- the seventh review: bounds() on small examples, as in chain.test.mjs
     def test_bounds_small_examples(self):
-        o = lambda s, b, slot, sent, came: {"s": s, "b": b, "slot": slot, "t": 0, "sent": (sent, sent), "came": (came, came)}
+        o = lambda s, b, sent, came: {"s": s, "b": b, "t": 0, "sent": (sent, sent), "came": (came, came)}
         near = lambda x, y, what: self.assertAlmostEqual(x, y, 6, what)
-        e, l = pauses.bounds([o("A", 10, 100, 0, 1), o("B", 10, 100, 0, 2)], ["A", "B"], 100, 10, 0.5, (3, 3)); near(e, 106, "early from the question"); near(l, 102, "late from the later answer")
-        e, l = pauses.bounds([o("A", 10, 100, 0, 1), o("B", 12, None, 0, 1), o("B", 10, 100, 1, 2)], ["A", "B"], 100, 10, 0.5, (3, 3)); near(e, 108, "no round: 100 + 2 blocks"); near(l, 102, "not in late")
-        e, l = pauses.bounds([o("A", 10, 100, 0, 1), o("B", 10, 100, 0, 1), o("C", 15, 200, 0, 1)], ["A", "B"], 100, 10, 0.5, (1, 1)); near(e, 202, "not in the pair: early"); near(l, 100, "not late")
-        e, l = pauses.bounds([o("A", 10, 100, 0, 1), o("B", 10, 100, 0, 2)], ["A", "B"], 100, 10, 0.5, (3, 3), 0.25, 1); near(e, 112, "early by the shortest round"); near(l, 101, "late by the longest round")
-        e, l = pauses.bounds([o("A", 10, 100, 0, 1), o("B", 10, 100, 0, 1)], ["A", "B"], 100, 10, 0.5, (11, 3)); near(e, 122, "the larger clock"); near(l, 104, "the smaller clock")
-        e, l = pauses.bounds([o("A", 10, 99, 0, 1), o("A", 10, 100, 2, 3), o("B", 10, 100, 0, 1)], ["A", "B"], 100, 10, 0.5, (4, 4)); near(l, 102, "the first answer as high")
-        e, l = pauses.bounds([o("A", 10, 100, 0, 1), o("A", 10, 100, 2, 3), o("B", 10, 100, 0, 2)], ["A", "B"], 100, 10, 0.5, (4, 4)); near(l, 104, "the first answer of each server")
+        e, l = pauses.bounds([o("A", 10, 0, 1), o("B", 10, 0, 2)], ["A", "B"], 100, 10, 0.5, (3, 3)); near(e, 106, "early from the question"); near(l, 102, "late from the later answer")
+        e, l = pauses.bounds([o("A", 10, 0, 1), o("B", 12, 0, 2)], ["A", "B"], 100, 10, 0.5, (3, 3)); near(e, 108, "a block 2 higher: 100 + 2 rounds"); near(l, 102, "as high as the newest one for late")
+        e, l = pauses.bounds([o("A", 10, 0, 1), o("B", 10, 0, 1), o("C", 110, 0, 1)], ["A", "B"], 100, 10, 0.5, (1, 1)); near(e, 202, "not in the pair: early"); near(l, 100, "not late")
+        e, l = pauses.bounds([o("A", 10, 0, 1), o("B", 10, 0, 2)], ["A", "B"], 100, 10, 0.5, (3, 3), 0.25, 1); near(e, 112, "early by the shortest round"); near(l, 101, "late by the longest round")
+        e, l = pauses.bounds([o("A", 10, 0, 1), o("B", 10, 0, 1)], ["A", "B"], 100, 10, 0.5, (11, 3)); near(e, 122, "the larger clock"); near(l, 104, "the smaller clock")
+        e, l = pauses.bounds([o("A", 9, 0, 1), o("A", 10, 2, 3), o("B", 10, 0, 1)], ["A", "B"], 100, 10, 0.5, (4, 4)); near(l, 102, "the first answer as high")
+        e, l = pauses.bounds([o("A", 10, 0, 1), o("A", 10, 2, 3), o("B", 10, 0, 2)], ["A", "B"], 100, 10, 0.5, (4, 4)); near(l, 104, "the first answer of each server")
+
+    # ---- 0.1.2: place() on small examples, as in chain.test.mjs: blocks by authors that are letters, and who leads which round from round 0 on
+    def test_place_small_examples(self):
+        def at(led, who, seconds, lo=0, hi=None, ways="one"):
+            blocks = [{"b": i, "t": seconds if i == len(who) - 1 else 0, "author": a} for i, a in enumerate(who)]
+            out = pauses.place(blocks, lambda r, x: 0 <= r < len(led) and led[r] == x, lo, len(led) if hi is None else hi, ways)
+            return out and [x["least"] if x["least"] == x["most"] else [x["least"], x["most"]] for x in out]
+        for led, who, seconds, want, what in (("ABCDE", "ABCDE", 0, [0, 1, 2, 3, 4], "a block in every round"), ("ABxCxxDE", "ABCDE", 0, [0, 1, 3, 6, 7], "three rounds without a block"),
+                                              ("ABxxxxxxCD", "ABCD", 1, [0, 1, 8, 9], "six rounds without a block"), ("ABCCDE", "ABCDE", 0, [0, 1, [2, 3], 4, 5], "one leader twice in a row"),
+                                              ("AABCD", "ABCD", 0, [[0, 1], 2, 3, 4], "the first one"), ("ABCDD", "ABCD", 0, [0, 1, 2, [3, 4]], "the last one"), ("AACBB", "ACB", 0, [[0, 1], 2, [3, 4]], "both ends"),
+                                              ("ABABAB", "AB", 1, [[0, 4], [1, 5]], "every place counts"), ("ABxxxxxxAB", "AB", 0, [[0, 8], [1, 9]], "two places as far apart as they can reach"), ("ABxxxxxxxAB", "AB", 0, None, "two places further apart"),
+                                              ("ABCDE", "ACB", 0, None, "another order"), ("ABCDE", "ABz", 0, None, "an author that leads none"), ("ABCDE", "AAB", 0, None, "two blocks do not share a round"),
+                                              ("AxxxxxxxB", "AB", 0, [0, 8], "8 rounds in 0 s"), ("AxxxxxxxxB", "AB", 0, None, "9 rounds in 0 s"), ("AxxxxxxxxxxxB", "AB", 1, [0, 12], "12 rounds in 1 s"), ("AxxxxxxxxxxxxB", "AB", 1, None, "13 rounds in 1 s")):
+            self.assertEqual(at(led, who, seconds), want, what)
+        self.assertEqual((at("ABxxxxxxxAB", "AB", 0, 0, 11, "near"), at("ABxxxxxxABAB", "AB", 0, 0, 12, "near")), ([0, 1], [[0, 8], [1, 11]]), "near: the search ends 8 rounds after the first one")
+        self.assertEqual((at("ABxxxxxxxAB", "AB", 0, 0, 11, "all"), at("ABCDE", "ACB", 0, 0, 5, "all")), ([[0, 9], [1, 10]], None), "all: both places count, and another order is no place")
+        self.assertEqual((at("ABCxx", "ABC", 0, 1), at("xxABC", "ABC", 0, 0, 2), at("xxABC", "ABC", 0, 0, 1)), (None, [2, 3, 4], None), "lo and hi are for the first block alone")
 
     # ---- the eighth review (Codex, 22 December), 2.7: the moment of a question, the earlier of two, and the two lengths of a round in main()
     def test_the_moment_of_a_question_is_after_the_wait_for_the_rate(self):
@@ -123,16 +122,16 @@ class Pauses(unittest.TestCase):
     def test_height_counts_from_the_earlier_question(self):
         for first, second in (((100, 7), (101, 8)), ((101, 8), (100, 7))):
             c = pauses.Chain("mainnet"); sent = dict(zip(c.pair, (first, second)))
-            c.one = lambda i, calls, read: read(pauses.Got([{"number": "0x3e8", "timestamp": hex(1797600000), "slotNumber": "0x1388"}], sent[c.pair[i]], (102, 9)))
-            self.assertEqual(c.height()[3:5], (100, 7), "the clock of the computer, and the one that does not jump")
+            c.one = lambda i, calls, read: read(pauses.Got([{"number": "0x3e8", "timestamp": hex(1797600000)}], sent[c.pair[i]], (102, 9)))
+            self.assertEqual(c.height()[2:4], (100, 7), "the clock of the computer, and the one that does not jump")
     # Codex: the first round of 131609516-131610596 is 12 rounds ahead of the newest one. 3.59 s after the question the command leaves it out by the
     # shortest round, 269/900 s, and would not by 0.3. 4.91 s after it, 4.81 s after the answer, its start is 16 rounds ahead: not yet by the
     # longest round, 271/900 s, so the list still holds it as one that may have begun, and would not by 0.3
     def test_main_counts_by_the_shortest_and_the_longest_round(self):
         import contextlib, io, re
-        T, told = 1797600000, [{"s": s, "b": 131448514, "slot": 131609504, "t": 0, "sent": (0, 0), "came": (0.1, 0.1)} for s in ("A", "B")]
-        r = {"net": "mainnet", "id": 109, "epoch": 2629, "in_set": True, "head": 131448484, "round": 131609474, "pace": 0.3, "fast": 269 / 900, "slow": 271 / 900, "tip": 131609504, "latest": 131448514, "head_time": T,
-             "tip_time": T, "told": told, "pair": ["A", "B"], "known_until": 131616000, "turns": 3, "pauses": [(131609516, 131610596), (131611000, 131612000)]}
+        T, told = 1797600000, [{"s": s, "b": 131448514, "t": 0, "sent": (0, 0), "came": (0.1, 0.1)} for s in ("A", "B")]
+        r = {"net": "mainnet", "id": 109, "epoch": 2629, "in_set": True, "pace": 0.3, "fast": 269 / 900, "slow": 271 / 900, "tip": 131609504, "latest": 131448514, "tip_time": T,
+              "told": told, "pair": ["A", "B"], "known_until": 131616000, "turns": 3, "pauses": [(131609516, 131610596), (131611000, 131612000)]}
         for now, row in ((3.59, "  131609516-131610596\n"), (4.91, "  131609516-131610596  may have begun\n")):
             real, out = (pauses.find_pauses, pauses.time), io.StringIO()
             pauses.find_pauses, pauses.time = lambda *a: r, types.SimpleNamespace(time=lambda: now, monotonic=lambda: now)
