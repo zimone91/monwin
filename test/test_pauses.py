@@ -98,9 +98,9 @@ class Pauses(unittest.TestCase):
 
     # ---- 0.1.2: place() on small examples, as in chain.test.mjs: blocks by authors that are letters, and who leads which round from round 0 on
     def test_place_small_examples(self):
-        def at(led, who, seconds, lo=0, hi=None, ways="one"):
+        def at(led, who, seconds, lo=0, hi=None, near=False):
             blocks = [{"b": i, "t": seconds if i == len(who) - 1 else 0, "author": a} for i, a in enumerate(who)]
-            out = pauses.place(blocks, lambda r, x: 0 <= r < len(led) and led[r] == x, lo, len(led) if hi is None else hi, ways)
+            out = pauses.place(blocks, lambda r, x: 0 <= r < len(led) and led[r] == x, lo, len(led) if hi is None else hi, near)
             return out and [x["least"] if x["least"] == x["most"] else [x["least"], x["most"]] for x in out]
         for led, who, seconds, want, what in (("ABCDE", "ABCDE", 0, [0, 1, 2, 3, 4], "a block in every round"), ("ABxCxxDE", "ABCDE", 0, [0, 1, 3, 6, 7], "three rounds without a block"),
                                               ("ABxxxxxxCD", "ABCD", 1, [0, 1, 8, 9], "six rounds without a block"), ("ABCCDE", "ABCDE", 0, [0, 1, [2, 3], 4, 5], "one leader twice in a row"),
@@ -109,8 +109,8 @@ class Pauses(unittest.TestCase):
                                               ("ABCDE", "ACB", 0, None, "another order"), ("ABCDE", "ABz", 0, None, "an author that leads none"), ("ABCDE", "AAB", 0, None, "two blocks do not share a round"),
                                               ("AxxxxxxxB", "AB", 0, [0, 8], "8 rounds in 0 s"), ("AxxxxxxxxB", "AB", 0, None, "9 rounds in 0 s"), ("AxxxxxxxxxxxB", "AB", 1, [0, 12], "12 rounds in 1 s"), ("AxxxxxxxxxxxxB", "AB", 1, None, "13 rounds in 1 s")):
             self.assertEqual(at(led, who, seconds), want, what)
-        self.assertEqual((at("ABxxxxxxxAB", "AB", 0, 0, 11, "near"), at("ABxxxxxxABAB", "AB", 0, 0, 12, "near")), ([0, 1], [[0, 8], [1, 11]]), "near: the search ends 8 rounds after the first one")
-        self.assertEqual((at("ABxxxxxxxAB", "AB", 0, 0, 11, "all"), at("ABCDE", "ACB", 0, 0, 5, "all")), ([[0, 9], [1, 10]], None), "all: both places count, and another order is no place")
+        self.assertEqual((at("ABxxxxxxxAB", "AB", 0, 0, 11, True), at("ABxxxxxxABAB", "AB", 0, 0, 12, True)), ([0, 1], [[0, 8], [1, 11]]), "near: the search ends 8 rounds after the first one")
+        self.assertEqual((at("ABxxxxxxxAB", "AB", 0, 0, 8, True), at("ABxxxxxxxAB", "AB", 0, 0, 7, True)), ([0, 1], None), "near: the first way 8 rounds before the end of the search, and 7, where another way could begin past the end")
         self.assertEqual((at("ABCxx", "ABC", 0, 1), at("xxABC", "ABC", 0, 0, 2), at("xxABC", "ABC", 0, 0, 1)), (None, [2, 3, 4], None), "lo and hi are for the first block alone")
 
     # ---- the eighth review (Codex, 22 December), 2.7: the moment of a question, the earlier of two, and the two lengths of a round in main()

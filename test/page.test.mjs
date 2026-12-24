@@ -320,9 +320,12 @@ test('r4 1.1 the clock of node after a page test, 2 of 2: it is the clock of nod
   assert.ok(Math.abs(Date.now() - (performance.timeOrigin + performance.now())) < 2000, new Date(Date.now()).toISOString());
 });
 
+// a slow chain that MONwin still reads: the network stood still for three minutes between the first group of blocks and the newest ten, 900 rounds apart,
+// so the length of a round comes out as 0.5 s
+const slowTo = (tip) => ({ tip, halts: [[tip - 400, 180]] });
 // ---- 2.9 and 2.10 (c) of the fourth review
 test('r4 2.9 a slow chain: a pause long enough in seconds but under 657 rounds is in the table, not in the command', async () => {
-  const p = await page({ ...PLAIN, round_seconds: 0.5 });
+  const p = await page({ ...PLAIN, ...slowTo(PLAIN.tip) });
   try {
     await p.ask(109); const rows = p.$('rows').querySelectorAll('tr').map((tr) => tr.textContent), code = p.$('code').textContent;
     assert.ok(rows.some((x) => x.includes('131566329-131566834')), 'the pause of 505 rounds, 4 min 11 s, is not in the table');
@@ -364,7 +367,7 @@ const pairs = (text) => listOf(text)?.split(' ') ?? [];
 test('r5 2.6 the first pause of the command, not one of the rows of Longest, leaves the command once it begins, with no new drawing', async () => {
   // PLAIN, 0.5 s a round, the newest block 131410643 in round 131571633: the command begins with 131571663-131572326, 30 rounds or 15 s
   // on, which is not one of the 12 longest. 210 s later no row of the table has begun, so the table is not drawn again.
-  const p = await page({ ...PLAIN, tip: 131410643, offsets: [[0, 160990]], round_seconds: 0.5 });
+  const p = await page({ ...PLAIN, ...slowTo(131410643), offsets: [[0, 160990]] });
   try {
     await p.ask(109); p.$('longest').dispatch('click');
     assert.equal(pairs(p.$('code').textContent)[0], '131571663-131572326', p.$('code').textContent);
@@ -378,7 +381,7 @@ test('r5 2.6 the first pause of the command, not one of the rows of Longest, lea
 test('r5 2.6 the first round of a pause is now: it is in the table until 4 rounds on, but in no command', async () => {
   // PLAIN, 0.5 s a round, 40 rounds before the pause 131567533-131568639 of 109; then a second before its countdown ends, 2 rounds after its first one: the
   // script would take it and stop at once, as the pause has begun for it
-  const OVER = '131567533-131568639', p = await page({ ...PLAIN, tip: 131406503, offsets: [[0, 160990]], round_seconds: 0.5 });
+  const OVER = '131567533-131568639', p = await page({ ...PLAIN, ...slowTo(131406503), offsets: [[0, 160990]] });
   try {
     await p.ask(109); assert.ok(pairs(p.$('code').textContent).includes(OVER), p.$('code').textContent); const row = () => p.$('rows').querySelectorAll('tr').find((x) => Number(x.dataset.from) === 131567533);
     p.tick(); p.pass(secs(row().children[2].textContent) - 1); p.tick();
@@ -386,7 +389,7 @@ test('r5 2.6 the first round of a pause is now: it is in the table until 4 round
     assert.ok(!pairs(p.$('code').textContent).includes(OVER), p.$('code').textContent);
   } finally { p.rpc.stop(); }
   // the command line lists it, and leaves it out of the command: the newest block in its first round, and the clock set back, so that the countdown waits
-  const rpc = await fakeRpc({ ...PLAIN, tip: 131406543, offsets: [[0, 160990]], round_seconds: 0.5 });
+  const rpc = await fakeRpc({ ...PLAIN, ...slowTo(131406543), offsets: [[0, 160990]] });
   try {
     const said = cli(rpc, ['109'], { back: 3600 });
     assert.match(said.out, /  131567533-131568639(  may have begun)?\n/, said.out); assert.ok(pairs(said.out).length > 0 && !pairs(said.out).includes(OVER), said.out);
@@ -395,7 +398,7 @@ test('r5 2.6 the first round of a pause is now: it is in the table until 4 round
 });
 
 test('r5 2.6 the clock of the computer set an hour back after a pause has begun: it does not come back, not in the table nor in the command', async () => {
-  const p = await page({ ...PLAIN, tip: 131410643, offsets: [[0, 160990]], round_seconds: 0.5 }), has = () => pairs(p.$('code').textContent).includes('131571663-131572326');
+  const p = await page({ ...PLAIN, ...slowTo(131410643), offsets: [[0, 160990]] }), has = () => pairs(p.$('code').textContent).includes('131571663-131572326');
   try {
     await p.ask(109); assert.ok(has(), p.$('code').textContent);
     p.pass(20); p.tick(); assert.ok(!has(), 'it began 5 s ago by the forecast');
@@ -426,7 +429,7 @@ test('r5 2.6 the command is in the order of time also when the table shows the l
 
 test('r5 2.6 a pause of exactly 657 rounds is in the command of both programs', async () => {
   // validator 182, 0.5 s a round: 131567953-131568610 has 657 rounds, 5 min 27 s
-  const p = await page({ ...PLAIN, round_seconds: 0.5 });
+  const p = await page({ ...PLAIN, ...slowTo(PLAIN.tip) });
   try {
     await p.ask(182); assert.equal(pairs(p.$('code').textContent)[0], '131567953-131568610', p.$('code').textContent);
     const said = cli(p.rpc, ['182', 'mainnet', '240']); assert.equal(pairs(said.out)[0], '131567953-131568610', said.out);
@@ -436,7 +439,7 @@ test('r5 2.6 a pause of exactly 657 rounds is in the command of both programs', 
 
 test('r5 2.6 Copy counts the command again: a pause that began since the last second is not copied, and the page asks to copy again', async () => {
   let clip = null; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { clip = t; } }, configurable: true });
-  const p = await page({ ...PLAIN, tip: 131410643, offsets: [[0, 160990]], round_seconds: 0.5 });
+  const p = await page({ ...PLAIN, ...slowTo(131410643), offsets: [[0, 160990]] });
   try {
     await p.ask(109); const shown = p.$('code').textContent; assert.equal(pairs(shown)[0], '131571663-131572326', shown);
     p.jump(20); p.$('copy').dispatch('click'); await flush();       // 20 s on, and no second of the page has ticked since
@@ -516,7 +519,7 @@ test('r19 5 a chain 400000 rounds ahead of its blocks: the command line looks fo
 test('r5 2.6 a pause left out of the command only because it has begun: the command line says why, with every printed pause of 657 rounds or more', async () => {
   // the lead's mutant q16: the old condition, a printed pause of fewer than 657 rounds, says nothing here. 0.5 s a round, the newest block
   // in round 131567533, where 131567533-131568639 begins, and the clock set back; with pauses of 340 seconds or longer, every printed one has 684 rounds or more
-  const rpc = await fakeRpc({ ...PLAIN, tip: 131406543, offsets: [[0, 160990]], round_seconds: 0.5 });
+  const rpc = await fakeRpc({ ...PLAIN, ...slowTo(131406543), offsets: [[0, 160990]] });
   try {
     const said = cli(rpc, ['109', 'mainnet', '340'], { back: 3600 });
     assert.match(said.out, /  131567533-131568639(  may have begun)?\n/, said.out); assert.ok(!pairs(said.out).includes('131567533-131568639'), said.out);
@@ -1205,7 +1208,7 @@ test('r9 2 a short pause shown for want of others may have begun: the card says 
   } finally { p.rpc.stop(); }
 });
 test('r9 7 pauses of the length asked for, but none of 657 rounds: the page says why there is no command, and that "ahead" is by the forecast', async () => {
-  const p = await page({ ...PLAIN, round_seconds: 0.5 });               // 11 at 0.5 s a round: 131594072-131594604 lasts 4 min 24 s in 532 rounds, and none is longer
+  const p = await page({ ...PLAIN, ...slowTo(PLAIN.tip) });               // 11 at 0.5 s a round: 131594072-131594604 lasts 4 min 24 s in 532 rounds, and none is longer
   try {
     await p.ask(11); assert.ok(p.$('rows').children.length > 0, p.$('state').textContent); assert.equal(p.$('copy').hidden, true);
     const why = 'No pause of 4 minutes or longer has both the 657 rounds that wait-for-pause.sh needs with NEED=160 and a first round still ahead by the forecast, so there is no command.', said = cli(p.rpc, ['11']);

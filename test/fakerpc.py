@@ -35,7 +35,7 @@ GET /offsets?o= sets the offsets anew: the chain then has other rounds for block
 GET /truth?id=&a=&b= on any port gives the own rounds in [a, b) of the true chain, GET /either?id=&a=&b= those that are own by the set of
 this epoch or by that of the next one, either of them, GET /round?b= the true round of block b, GET /time the
 time written in the newest block of the true chain, GET /hits how many requests a server got, how many batches it refused, the blocks its
-reads of the epoch, the lists and the stakes asked for, and times: [[seconds, calls, User-Agent]] for every request."""
+reads of the epoch, the lists and the stakes asked for, headers: the blocks whose headers were asked for by their numbers, and times: [[seconds, calls, User-Agent]] for every request."""
 import bisect, http.server, json, os, re, sys, threading, time, urllib.parse
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(HERE))
 import pauses                                                 # draw() of this repository, checked against the network by the tests
@@ -63,7 +63,7 @@ STRANGER = {int(k): v for k, v in SC.get("stranger_authors", {}).items()}
 SERVERS = SC.get("servers") or [{"by": "Foundation"}, {"by": "other"}]
 
 class Server:
-    def __init__(self, i, conf): self.i, self.c, self.hits, self.rejected, self.tags, self.times, self.flaky, self.lock, self.cut = i, conf, 0, 0, set(), [], {}, threading.Lock(), 0
+    def __init__(self, i, conf): self.i, self.c, self.hits, self.rejected, self.tags, self.headers, self.times, self.flaky, self.lock, self.cut = i, conf, 0, 0, set(), set(), [], {}, threading.Lock(), 0
     def height(self): return TIP - self.c.get("lag", 0) - getattr(self, "back", 0)
     def block(self, tag):                                     # the block a call speaks of, or None if this server does not have it
         b = self.height() if tag == "latest" or self.c.get("ignore_block") else int(tag, 16)
@@ -167,7 +167,7 @@ def handler(srv):
                 return self.reply({"error": "down"}, srv.c["fail_authors"])
             if srv.c.get("fail_headers") and any(q.get("method") == "eth_getBlockByNumber" and q.get("params", ["latest"])[0] != "latest" for q in qs):
                 return self.reply({"error": "down"}, srv.c["fail_headers"])
-            asked = {int(q["params"][0], 16) for q in qs if q.get("method") == "eth_getBlockByNumber" and (q.get("params") or ["latest"])[0] != "latest"}
+            asked = {int(q["params"][0], 16) for q in qs if q.get("method") == "eth_getBlockByNumber" and (q.get("params") or ["latest"])[0] != "latest"}; srv.headers |= asked
             for b, n in srv.c.get("fail_block", {}).items():
                 if int(b) in asked:
                     with srv.lock: k = srv.flaky.get(("fail", b), 0); srv.flaky[("fail", b)] = k + 1
@@ -201,7 +201,7 @@ def handler(srv):
             u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
             if u.path == "/settip": TIP = int(q["b"][0]); return self.reply({"tip": TIP})      # the chain grows: every server sees the new newest block
             if u.path == "/offsets": SEG[:] = sorted(json.loads(q["o"][0])); return self.reply({"offsets": SEG})
-            if u.path == "/hits": return self.reply({"hits": srv.hits, "rejected": srv.rejected, "tags": sorted(srv.tags), "times": srv.times, "cut": srv.cut})
+            if u.path == "/hits": return self.reply({"hits": srv.hits, "rejected": srv.rejected, "tags": sorted(srv.tags), "headers": sorted(srv.headers), "times": srv.times, "cut": srv.cut})
             if u.path == "/round": return self.reply({"round": round_of(int(q["b"][0]))})
             if u.path == "/time": return self.reply({"time": time_of(TIP)})
             i, a, b = int(q["id"][0]), int(q["a"][0]), int(q["b"][0])

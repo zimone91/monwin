@@ -1,8 +1,9 @@
 // What the schedule needs from the chain: the validators of an epoch with their stakes, and the round of a block.
 // The stakes are read at one block, H. Most servers do not give the round of a block, so it is taken from none of them and worked out from
-// the authors of blocks in a row and their times: of thirty about 900 blocks back, then of ten at the end of the epoch and of the ten up to
-// the newest block both servers have. Everything comes from two public RPC servers, of two providers where the network has them, and the
-// two have to give the same answers. Public RPC only, nothing is sent anywhere else.
+// the authors of blocks in a row and their times: of forty about 900 blocks back, then of ten at the end of the epoch and of the ten up to
+// the newest block both servers have. That works only while the network runs at its usual pace: after a stop there are no pauses until the
+// blocks that are read have come at that pace again. Everything comes from two public RPC servers, of two providers where the network has
+// them, and the two have to give the same answers. Public RPC only, nothing is sent anywhere else.
 import { Schedule, pauses } from './schedule.js';
 
 // by: who runs each server, as docs.monad.xyz listed them on 20 December 2026: the Monad Foundation or one of two other providers; two
@@ -23,10 +24,12 @@ export const NETWORKS = {
 const STAKING = '0x0000000000000000000000000000000000001000', MULTICALL = '0xcA11bde05977b3631167028862bE2a173976CA11';
 const GET = { epoch: '0x757991a8', consensus: '0xfb29b729', snapshot: '0xde66a368', validator: '0x2b6d639a', proposer: '0xfbacb0be', aggregate3: '0x82ad56cb' };
 const EPOCH_BLOCKS = 50000, START_DELAY = 5000;   // blocks in an epoch; rounds from its last block to the start of the next one
-const FIRST = 30, LOOK = 10;                      // blocks whose authors are read together: the first group, which says where the epoch stands, and the two after it
+const FIRST = 40, LOOK = 10;                      // blocks whose authors are read together: the first group, which says where the epoch stands, and the two after it
 const MID = (n) => n / 2 - 1;                     // the one of n blocks in a row, from 0, that has neighbours on both sides
-const FURTHER = 300000, SPARE = 2;                // rounds that a search goes on at most; seconds that the times of two blocks can hide (see most)
-const STILL = 15;                                 // seconds: a first group or newest blocks that took longer say that the network stood still or was very slow (see brisk)
+const FURTHER = 300000, SPARE = 2;                // rounds that the search for the first group goes on; seconds that the times of two blocks can hide (see most)
+// the usual pace: a group of blocks takes STILL seconds at most, and from the first group to another one SLOW seconds a block and STILL more (see findPauses)
+const STILL = 15, SLOW = 0.6;
+const SQUARES = 0.04;                             // the sum of the squares of the shares of the stake, at most: the chance that two rounds have the same leader
 const LEAD = LOOK - 1 - MID(LOOK) + MID(FIRST);   // blocks from the first one of the first group to the newest one, besides those of BACK
 const BEHIND = 30, LAG = 60;                      // blocks between the newest one and the one that is read; a server further behind is not used
 const BATCH = 10, PAGES = 10;                     // calls in one request (two of the public servers take no more); pages of the list of validators
@@ -358,18 +361,17 @@ const shortOf = ({ rows, why }) => why || rows.find((x) => x.why)?.why || '';
  * the times are whole seconds, and each comes from the clock of the leader of its block. In 14 287 968 stretches of ten blocks that our
  * own node recorded on mainnet from 3 November to 23 December 2026 none had more rounds than that, and none came closer to it than 7
  */
-const most = (seconds) => Math.min(FURTHER, Math.floor((seconds + SPARE) / FAST));
+const most = (seconds) => Math.floor((seconds + SPARE) / FAST);
 /**
  * The rounds that some blocks in a row can have had, from their authors: each block with least and most, the first and the last round that
  * it can stand in, or null when they fit nowhere. The author of a block leads its round (leads(round, author)), each block stands in a
  * later round than the one before it, and no more rounds lie between the first and the last than their times allow (reach). Every way to
  * place them with the first one in a round from lo to hi counts, however many rounds without a block it needs: where least and most are
- * the same, the authors leave no choice, and where they are not, nobody can tell.
- * ways: 'one': two ways that begin further apart than reach are two places, and then the answer is null too. 'near': so as well, but the
- * search ends that far after the first way found, so it is only for blocks that fit no second place: thirty of them within STILL seconds
- * (see findPauses). 'all': every way counts, wherever it begins.
+ * the same, the authors leave no choice, and where they are not, nobody can tell. Two ways that begin further apart than reach are two
+ * places, and then the answer is null too. With near the search ends that far after the first way found, so it is only for blocks that
+ * fit no second place (see findPauses). Then a way less than reach before hi is none, since another one could begin after hi.
  */
-export function place(blocks, leads, lo, hi, ways = 'one') {
+export function place(blocks, leads, lo, hi, near = false) {
   const n = blocks.length, reach = most(blocks.at(-1).t - blocks[0].t); let out = null, first;
   for (let r = lo; r <= hi; r++) {
     if (!leads(r, blocks[0].author)) continue;
@@ -377,8 +379,8 @@ export function place(blocks, leads, lo, hi, ways = 'one') {
     for (let q = r + 1; from.length < n && q <= r + reach; q++) if (leads(q, blocks[from.length].author)) from.push(q);
     if (from.length < n) continue;
     for (let q = r + reach, i = n - 1; i > 0; q--) if (leads(q, blocks[i].author)) to[i--] = q;
-    if (!out) { first = r; if (ways === 'near') hi = Math.min(hi, r + reach); }
-    if (r - first > reach && ways !== 'all') return null;
+    if (!out) { first = r; if (near) { if (r + reach > hi) return null; hi = r + reach; } }
+    if (r - first > reach) return null;
     out = blocks.map((x, i) => ({ ...x, least: Math.min(out?.[i].least ?? from[i], from[i]), most: Math.max(out?.[i].most ?? to[i], to[i]) }));
   }
   return out;
@@ -450,68 +452,72 @@ export async function findPauses(network, id, say = () => {}, limit = {}) {
   say('Finding the current round');
   const by = (set) => { const kept = new Map(); return (r, who) => { let v = kept.get(r); if (v === undefined) kept.set(r, (v = set.leader(r))); return v === who; }; };
   const ours = by(now), theirs = next && by(next);
-  const placed = (blocks, leads, lo, hi, ways) => {
-    const span = `blocks ${blocks[0].b}-${blocks.at(-1).b}`;
-    if (most(blocks.at(-1).t - blocks[0].t) < blocks.length - 1) throw new Error(`The times of ${span} from the RPC lie too close together for so many rounds: the clock of a leader may be wrong. MONwin gives no pauses from them. Try again in a minute.`);
-    const out = place(blocks, leads, lo, hi, ways);
-    if (!out) throw new Error(`The authors of ${span} do not fit one place of the schedule from the validators that the RPC gives. MONwin gives no pauses from it. Try again in a few minutes. If it stays so, look for a newer version of MONwin.`);
-    return out;
-  };
-  // The times of blocks allow far more rounds than there were when the network stood still among them, because a round without a block takes much
-  // longer than FAST. The authors then leave many places open: the newest round could come out minutes behind, and the first group could fit a wrong
-  // place. So the first group and the newest ten have to come at a normal pace. Of 677 651 stretches of thirty blocks on mainnet from 16 to 18 December
-  // 2026 two took longer than STILL, and the slowest found on testnet from 18 to 23 December took 12 s. The ten at the end of the epoch can be as slow as
-  // they like: there a doubt only makes more starts possible.
-  const brisk = (blocks) => {
-    const s = blocks.at(-1).t - blocks[0].t;
-    if (s > STILL) throw new Error(`The network stood still or was very slow around block ${blocks.at(-1).b}: ${blocks.length} blocks took ${s} s. MONwin gives no pauses now. Try again in a few minutes.`);
+  const SOON = 'Try again in a few minutes.', LATER = 'Try again in half an hour, when the next epoch has begun.';
+  // Every group of blocks has to have come at the usual pace: STILL seconds allow 68 rounds from its first block to its last, and a group that took longer has
+  // far more places to fit. Slow blocks are soon behind the groups that are read, but the ten around the end of the epoch are the same ones until the next
+  // epoch begins. again: when to try again
+  const brisk = (blocks, again) => {
+    const seconds = blocks.at(-1).t - blocks[0].t;
+    if (seconds > STILL) throw new Error(`The network stood still or was very slow around block ${blocks.at(-1).b}: ${blocks.length} blocks took ${seconds} s. MONwin gives no pauses now. ${again}`);
     return blocks;
   };
-  // The first group, looked for from the block that the code knows on; all of it is of this epoch. Everything after it goes by the round of its middle
-  // block, so it is thirty blocks: with the 68 rounds that STILL allows and the stakes of 23 December 2026, no more than 22 blocks fitted two places at
-  // once in 840 million pairs of places on each network, however the rounds without a block lay. Ten did in most pairs of mainnet. So a place that fits is
-  // the true one, and when the search ends before that place, nothing fits.
+  const placed = (blocks, leads, lo, hi, near) => {
+    const [a, z] = [blocks[0], blocks.at(-1)];
+    if (most(z.t - a.t) < blocks.length - 1) throw new Error(`The times of blocks ${a.b}-${z.b} from the RPC lie too close together for so many rounds: the clock of a leader may be wrong. MONwin gives no pauses from them. Try again in a minute.`);
+    const out = place(blocks, leads, lo, hi, near);
+    if (!out) throw new Error(`The authors of blocks ${a.b}-${z.b} do not fit one place of the schedule from the validators that the RPC gives. MONwin gives no pauses from it. Try again in a few minutes. If it stays so, look for a newer version of MONwin.`);
+    return out;
+  };
+  // The first group, looked for from the block that the code knows on; all of it is of this epoch. Everything after it goes by the round of its middle block.
+  // It is forty blocks, so that it fits no place far from its own, however the rounds without a block lie: 40 of 69 rounds can be chosen in C(69, 40) ways, so
+  // the chance that some 40 rounds of one place have the leaders of some 40 rounds of another is below C(69, 40)^2 * SQUARES^40, and with FURTHER places to
+  // try below 10^-11. On 24 December 2026 the sum of the squares was 0.0153 on mainnet and 0.0054 on testnet. A place that is only shifted by some rounds is
+  // found with the true one, and if the middle block stands in another round there, it has more than one.
+  const total = Number(now.total);
+  if (now.list.reduce((sum, v) => sum + (Number(v.stake) / total) ** 2, 0) > SQUARES) throw new Error(`A few validators hold so much of the stake of ${network} that the authors of blocks can fit two places of the schedule. MONwin gives no pauses from it. Look for a newer version of MONwin.`);
   const from = top.latest - far - LEAD, [b0, r0] = chain.net.since, least = from < b0 ? from : r0 + (from - b0);
-  const old = placed(brisk(await chain.blocks(from, from + FIRST - 1)), ours, least, least + FURTHER, 'near')[MID(FIRST)];
+  const old = placed(brisk(await chain.blocks(from, from + FIRST - 1), SOON), ours, least, least + FURTHER, true)[MID(FIRST)];
   if (old.least !== old.most) throw new Error(`The authors leave block ${old.b} in more than one round. MONwin gives no pauses from it. Try again in a minute.`);
-  // ten more, as seen from the block old: each block between them took a round, and no more rounds passed than fit into the time between them
-  const seat = (blocks, leads, ways) => {
-    const [{ b, t }] = blocks, n = Math.abs(b - old.b), m = most(Math.abs(t - old.t));
+  // Ten more, as seen from the block old: each block between them took a round, and no more rounds passed than fit into the time between them. The true place is
+  // always among those that are tried, so a second one can only take the answer away. The usual pace has two more uses. At most 2286 rounds pass from the block
+  // old to the newest one, 905 blocks on, and at most 4014 even when the page reads for 180 s, the longest it does. The next epoch begins 5000 rounds after the
+  // last block of this one or later, so as long as its set is not known, the newest block is not in it. And once it is known, its start is in doubt by 136
+  // rounds at most, so both the newest block and that doubt are far from the end of the schedule, 50000 rounds on.
+  const seat = (blocks, leads) => {
+    const [{ b, t }] = blocks, n = Math.abs(b - old.b), seconds = Math.abs(t - old.t), m = most(seconds);
     if ((b - old.b) * (t - old.t) < 0 || m < n) throw new Error(`The times of blocks ${old.b} and ${b} from the RPC cannot be right. MONwin gives no pauses from them.`);
-    return placed(blocks, leads, ...(b < old.b ? [old.least - m, old.least - n] : [old.least + n, old.least + m]), ways);
+    if (seconds > SLOW * n + STILL) throw new Error(`The network stood still or was very slow between blocks ${Math.min(b, old.b)} and ${Math.max(b, old.b)}: ${n} blocks took ${seconds} s. MONwin gives no pauses now. ${SOON}`);
+    return placed(blocks, leads, ...(b < old.b ? [old.least - m, old.least - n] : [old.least + n, old.least + m]));
   };
 
   // The next epoch begins 5000 rounds after the round of the last block of this one. Where the authors leave more than one round for that
-  // block, every start from the first of them to the last is possible, also when the network stood still there and the rounds lie far apart.
+  // block, every start from the first of them to the last is possible.
   let starts;
   if (nextKnown) {
     say('Reading the end of the epoch');
-    const end = seat(await chain.blocks(border - MID(LOOK), border - MID(LOOK) + LOOK - 1), ours, 'all')[MID(LOOK)];
+    const end = seat(brisk(await chain.blocks(border - MID(LOOK), border - MID(LOOK) + LOOK - 1), LATER), ours)[MID(LOOK)];
     starts = [...new Set([end.least, end.most])].map((r) => r + START_DELAY);
   }
   // the newest blocks last: the pair that the reading ends with says them, and no server can give its place after it. The next epoch can
   // have begun among them
   const { latest, seenAt, seen, blocks } = await newest(chain, top, H);
-  const ten = seat(brisk(blocks), nextKnown ? (r, who) => (r < starts.at(-1) && ours(r, who)) || (r >= starts[0] && theirs(r, who)) : ours);
+  const ten = seat(brisk(blocks, SOON), nextKnown ? (r, who) => (r < starts.at(-1) && ours(r, who)) || (r >= starts[0] && theirs(r, who)) : ours);
   const mid = ten[MID(LOOK)], last = ten.at(-1), tip = last.least, tipTime = last.t;
   // the earliest round in which the next epoch can begin, while its set is not known: every block up to the last one takes a round of its own
   if (!nextKnown) { const x = latest <= border ? last : old; starts = [x.least + (border - x.b) + START_DELAY]; }
   // seconds a round, counted in rounds, not in blocks. The times of blocks are whole seconds, each less than a second off the time of its
   // block: fast and slow are the shortest and the longest length they allow
   const seconds = mid.t - old.t, pace = seconds / (mid.least - old.least), fast = (seconds - 1) / (mid.most - old.least), slow = (seconds + 1) / (mid.least - old.least);
-  if (slow >= 10) throw new Error(`Blocks ${old.b} and ${mid.b} lie ${seconds} s apart by their times, too long to tell the length of a round from them: the network stood still in between, or the times are wrong. MONwin gives no pauses now. Try again in a few minutes.`);
   // the schedule is known up to end: the epoch after the next one can begin there, 50000 rounds after the first possible start of the next one
   const first = starts[0], lastStart = starts.at(-1), end = next ? first + EPOCH_BLOCKS : first;
-  if (end <= tip) throw new Error('After a long stop of the network the newest block may lie past the schedule that MONwin knows. It gives no pauses now. Try again in half an hour.');
 
   say('Counting the pauses');
   // begin a little earlier to see a pause that is already on, but never before the start of this epoch: block begin is in it, and every
   // block after that one took a round
   const mine = now.roundsOf(id, Math.max(tip - 3000, mid.most - (mid.b - begin)), first);
   if (next) {
-    // when the start of the next epoch is not known exactly, a round in doubt is the validator's if it is so by either set. The doubt can reach
-    // past end, where a third set may lead: nothing counts from there on
-    for (let r = first; r < Math.min(lastStart, end); r++) if (ours(r, id) || theirs(r, id)) mine.push(r);
+    // when the start of the next epoch is not known exactly, a round in doubt is the validator's if it is so by either set
+    for (let r = first; r < lastStart; r++) if (ours(r, id) || theirs(r, id)) mine.push(r);
     mine.push(...next.roundsOf(id, lastStart, end));
   }
   // stake, commission and share as they count in this epoch, or in the next one for a validator that only joins there

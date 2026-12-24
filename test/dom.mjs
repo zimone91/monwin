@@ -73,7 +73,7 @@ export function browser(start = REAL_NOW() / 1000) {
   };
 }
 
-/** The pretend RPC of test/fakerpc.py for one scenario: { urls, by, since, time(), settip(b), offsets(o), truth(id, a, b), either(id, a, b), hits(i), tags(i), times(i), cut(i), stop() }. use(NETWORKS) points a network at it. */
+/** The pretend RPC of test/fakerpc.py for one scenario: { urls, by, since, time(), settip(b), offsets(o), truth(id, a, b), either(id, a, b), hits(i), tags(i), headers(i), times(i), cut(i), stop() }. use(NETWORKS) points a network at it. */
 export async function fakeRpc(scenario) {
   const p = spawn('python3', ['-I', fileURLToPath(new URL('./fakerpc.py', import.meta.url)), JSON.stringify(scenario)], { stdio: ['ignore', 'pipe', 'inherit'] });
   const ports = await new Promise((ok, no) => { p.stdout.on('data', (d) => { const m = String(d).match(/ports ([\d ]+)/); if (m) ok(m[1].trim().split(' ').map(Number)); }); p.on('exit', () => no(new Error('fakerpc.py stopped'))); });
@@ -93,6 +93,7 @@ export async function fakeRpc(scenario) {
     hits: async (i) => (await (await fetch(`${all[i]}/hits`)).json()).hits,
     rejected: async (i) => (await (await fetch(`${all[i]}/hits`)).json()).rejected,
     tags: async (i) => (await (await fetch(`${all[i]}/hits`)).json()).tags,
+    headers: async (i) => (await (await fetch(`${all[i]}/hits`)).json()).headers,
     cut: async (i) => (await (await fetch(`${all[i]}/hits`)).json()).cut,
     times: async (i) => (await (await fetch(`${all[i]}/hits`)).json()).times,
   };

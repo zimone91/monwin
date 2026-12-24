@@ -27,12 +27,14 @@ NETWORKS = {
 STAKING, MULTICALL = "0x0000000000000000000000000000000000001000", "0xcA11bde05977b3631167028862bE2a173976CA11"
 GET = {"epoch": "0x757991a8", "consensus": "0xfb29b729", "snapshot": "0xde66a368", "validator": "0x2b6d639a", "proposer": "0xfbacb0be", "aggregate3": "0x82ad56cb"}
 EPOCH_BLOCKS, START_DELAY = 50000, 5000              # blocks in an epoch; rounds from its last block to the start of the next one
-FIRST, LOOK = 30, 10                                 # blocks whose authors are read together: the first group, which says where the epoch stands, and the two after it
+FIRST, LOOK = 40, 10                                 # blocks whose authors are read together: the first group, which says where the epoch stands, and the two after it
 MID = lambda n: n // 2 - 1                           # the one of n blocks in a row, from 0, that has neighbours on both sides
 LEAD = LOOK - 1 - MID(LOOK) + MID(FIRST)             # blocks from the first one of the first group to the newest one, besides those of BACK
-FURTHER, SPARE = 300000, 2                           # rounds that a search goes on at most; seconds that the times of two blocks can hide (see most)
+FURTHER, SPARE = 300000, 2                           # rounds that the search for the first group goes on; seconds that the times of two blocks can hide (see most)
 FAST = 0.25                                          # seconds a round at the least, as wait-for-pause.sh counts too: no rule of the protocol says it
-STILL = 15                                           # seconds: a first group or newest blocks that took longer say that the network stood still or was very slow (see brisk)
+STILL, SLOW = 15, 0.6                                # the usual pace: a group of blocks takes STILL seconds at most, and from the first group to another one SLOW seconds
+                                                     # a block and STILL more (see find_pauses)
+SQUARES = 0.04                                       # the sum of the squares of the shares of the stake, at most: the chance that two rounds have the same leader
 BEHIND, LAG = 30, 60                                 # blocks between the newest one and the one that is read; a server further behind is not used
 BATCH, PAGES = 10, 10                                # calls in one request (two of the public servers take no more); pages of the list of validators
 BAD = object()                                       # a field that a server gives but that cannot be read: it differs from any that can
@@ -366,15 +368,15 @@ def short_of(rows, why):
 def most(seconds):
     """the most rounds that fit between two blocks whose times are so many seconds apart, at FAST seconds a round and with SPARE seconds
     more, as most() in chain.js"""
-    return min(FURTHER, int((seconds + SPARE) // FAST))
+    return int((seconds + SPARE) // FAST)
 
-def place(blocks, leads, lo, hi, ways="one"):
+def place(blocks, leads, lo, hi, near=False):
     """the rounds that some blocks in a row can have had, from their authors, as place() in chain.js: each block with least and most, the
     first and the last round that it can stand in, or None when they fit nowhere. Its author leads the round of a block (leads(round,
     author)), each block stands in a later round than the one before it, and no more rounds lie between the first and the last than their
     times allow (reach); every way with the first one in a round from lo to hi counts, however many rounds without a block it needs.
-    ways: "one": two ways that begin further apart than reach are two places: None; "near": so as well, but the search ends that far after
-    the first way found, so it is only for blocks that fit no second place (see find_pauses); "all": every way counts, wherever it begins"""
+    Two ways that begin further apart than reach are two places: None. near: the search ends that far after the first way found, so it is only
+    for blocks that fit no second place (see find_pauses), and a way less than reach before hi is none"""
     n, reach, out, r = len(blocks), most(blocks[-1]["t"] - blocks[0]["t"]), None, lo - 1
     while r < hi:
         r += 1
@@ -390,8 +392,10 @@ def place(blocks, leads, lo, hi, ways="one"):
             q -= 1
         if not out:
             first = r
-            if ways == "near": hi = min(hi, r + reach)
-        if r - first > reach and ways != "all": return None
+            if near:
+                if r + reach > hi: return None
+                hi = r + reach
+        if r - first > reach: return None
         out = [dict(x, least=min(x.get("least", a), a), most=max(x.get("most", z), z)) for x, a, z in zip(out or blocks, early, late)]
     return out
 
@@ -451,56 +455,57 @@ def find_pauses(network, vid, say=lambda text: None):
             return kept[r] == who
         return leads
     ours, theirs = by(now), by(nxt) if nxt else None
-    def placed(blocks, leads, lo, hi, ways="one"):
-        span = "blocks %d-%d" % (blocks[0]["b"], blocks[-1]["b"])
-        if most(blocks[-1]["t"] - blocks[0]["t"]) < len(blocks) - 1: raise Refused("The times of %s from the RPC lie too close together for so many rounds: the clock of a leader may be wrong. MONwin gives no pauses from them. Try again in a minute." % span)
-        out = place(blocks, leads, lo, hi, ways)
-        if not out: raise Refused("The authors of %s do not fit one place of the schedule from the validators that the RPC gives. MONwin gives no pauses from it. Try again in a few minutes. If it stays so, look for a newer version of MONwin." % span)
-        return out
-    def brisk(blocks):
-        """the first group and the newest ten blocks have to come at a normal pace, as brisk() in chain.js: among blocks where the network stood still
-        the times allow far more rounds than there were, and the authors leave many places open. Not so at the end of the epoch, where a doubt only
-        makes more starts possible"""
-        s = blocks[-1]["t"] - blocks[0]["t"]
-        if s > STILL: raise Refused("The network stood still or was very slow around block %d: %d blocks took %d s. MONwin gives no pauses now. Try again in a few minutes." % (blocks[-1]["b"], len(blocks), s))
+    soon, later = "Try again in a few minutes.", "Try again in half an hour, when the next epoch has begun."
+    def brisk(blocks, again):
+        """a group of blocks that came at the usual pace, as brisk() in chain.js; again: when to try again"""
+        seconds = blocks[-1]["t"] - blocks[0]["t"]
+        if seconds > STILL: raise Refused("The network stood still or was very slow around block %d: %d blocks took %d s. MONwin gives no pauses now. %s" % (blocks[-1]["b"], len(blocks), seconds, again))
         return blocks
+    def placed(blocks, leads, lo, hi, near=False):
+        a, z = blocks[0], blocks[-1]
+        if most(z["t"] - a["t"]) < len(blocks) - 1: raise Refused("The times of blocks %d-%d from the RPC lie too close together for so many rounds: the clock of a leader may be wrong. MONwin gives no pauses from them. Try again in a minute." % (a["b"], z["b"]))
+        out = place(blocks, leads, lo, hi, near)
+        if not out: raise Refused("The authors of blocks %d-%d do not fit one place of the schedule from the validators that the RPC gives. MONwin gives no pauses from it. Try again in a few minutes. If it stays so, look for a newer version of MONwin." % (a["b"], z["b"]))
+        return out
     # The first group, looked for from the block that the code knows on; all of it is of this epoch. Everything after it goes by the round of its
-    # middle block, so it is thirty blocks: no second place fits so many of them, however the rounds without a block lie (see chain.js). A place that
-    # fits is the true one, and when the search ends before that place, nothing fits.
+    # middle block, so it is forty blocks: with the shares of the stake as even as SQUARES asks, they fit no place far from their own, however the
+    # rounds without a block lie (see chain.js).
+    if sum((r[2] / now.total) ** 2 for r in now.rows) > SQUARES: raise Refused("A few validators hold so much of the stake of %s that the authors of blocks can fit two places of the schedule. MONwin gives no pauses from it. Look for a newer version of MONwin." % network)
     start = top[0] - far - LEAD; b0, r0 = chain.net["since"]; least = start if start < b0 else r0 + (start - b0)
-    old = placed(brisk(chain.blocks(start, start + FIRST - 1)), ours, least, least + FURTHER, "near")[MID(FIRST)]
+    old = placed(brisk(chain.blocks(start, start + FIRST - 1), soon), ours, least, least + FURTHER, True)[MID(FIRST)]
     if old["least"] != old["most"]: raise Refused("The authors leave block %d in more than one round. MONwin gives no pauses from it. Try again in a minute." % old["b"])
-    def seat(blocks, leads, ways="one"):
-        """ten more, as seen from the block old: each block between them took a round, and no more rounds passed than fit into the time"""
-        b, t = blocks[0]["b"], blocks[0]["t"]; n, m = abs(b - old["b"]), most(abs(t - old["t"]))
+    def seat(blocks, leads):
+        """ten more, as seen from the block old, as seat() in chain.js: each block between them took a round, and no more rounds passed than fit
+        into the time. The true place is always among those that are tried, so a second one can only take the answer away. At the usual pace the
+        newest block is never in an epoch whose set is not known, and far from the end of the schedule"""
+        b, t = blocks[0]["b"], blocks[0]["t"]; n, seconds = abs(b - old["b"]), abs(t - old["t"]); m = most(seconds)
         if (b - old["b"]) * (t - old["t"]) < 0 or m < n: raise Refused("The times of blocks %d and %d from the RPC cannot be right. MONwin gives no pauses from them." % (old["b"], b))
-        return placed(blocks, leads, *((old["least"] - m, old["least"] - n) if b < old["b"] else (old["least"] + n, old["least"] + m)), ways)
+        if seconds > SLOW * n + STILL: raise Refused("The network stood still or was very slow between blocks %d and %d: %d blocks took %d s. MONwin gives no pauses now. %s" % (min(b, old["b"]), max(b, old["b"]), n, seconds, soon))
+        return placed(blocks, leads, *((old["least"] - m, old["least"] - n) if b < old["b"] else (old["least"] + n, old["least"] + m)))
 
     # The next epoch begins 5000 rounds after the round of the last block of this one. Where the authors leave more than one round for that
-    # block, every start from the first of them to the last is possible, also when the network stood still there and the rounds lie far apart.
+    # block, every start from the first of them to the last is possible.
     if next_known:
         say("Reading the end of the epoch")
-        end = seat(chain.blocks(border - MID(LOOK), border - MID(LOOK) + LOOK - 1), ours, "all")[MID(LOOK)]
+        end = seat(brisk(chain.blocks(border - MID(LOOK), border - MID(LOOK) + LOOK - 1), later), ours)[MID(LOOK)]
         starts = [r + START_DELAY for r in sorted({end["least"], end["most"]})]
     # the newest blocks last: the pair that the reading ends with says them, and no server can give its place after it. The next epoch can
     # have begun among them
     latest, seen_at, seen_mono, blocks = newest(chain, top, H)
-    ten = seat(brisk(blocks), (lambda r, who: (r < starts[-1] and ours(r, who)) or (r >= starts[0] and theirs(r, who))) if next_known else ours)
+    ten = seat(brisk(blocks, soon), (lambda r, who: (r < starts[-1] and ours(r, who)) or (r >= starts[0] and theirs(r, who))) if next_known else ours)
     mid, last = ten[MID(LOOK)], ten[-1]; tip, tip_time = last["least"], last["t"]
     # the earliest round in which the next epoch can begin, while its set is not known: every block up to the last one takes a round of its own
     if not next_known: x = last if latest <= border else old; starts = [x["least"] + (border - x["b"]) + START_DELAY]
     # seconds a round, counted in rounds, not in blocks; fast and slow: the shortest and the longest length that whole seconds allow
     seconds = mid["t"] - old["t"]
     pace, fast, slow = seconds / (mid["least"] - old["least"]), (seconds - 1) / (mid["most"] - old["least"]), (seconds + 1) / (mid["least"] - old["least"])
-    if slow >= 10: raise Refused("Blocks %d and %d lie %d s apart by their times, too long to tell the length of a round from them: the network stood still in between, or the times are wrong. MONwin gives no pauses now. Try again in a few minutes." % (old["b"], mid["b"], seconds))
     # the schedule is known up to end: the epoch after the next one can begin there, 50000 rounds after the first possible start of the next one
     first, last_start = starts[0], starts[-1]; end = first + EPOCH_BLOCKS if nxt else first
-    if end <= tip: raise Refused("After a long stop of the network the newest block may lie past the schedule that MONwin knows. It gives no pauses now. Try again in half an hour.")
 
     say("Counting the pauses")
     mine = now.rounds_of(vid, max(tip - 3000, mid["most"] - (mid["b"] - begin)), first)      # to see a pause that is already on, never before this epoch
-    if nxt:                                      # a round in doubt about the start of the next epoch is the validator's if it is so by either set; nothing counts from end on
-        mine += [r for r in range(first, min(last_start, end)) if ours(r, vid) or theirs(r, vid)] + nxt.rounds_of(vid, last_start, end)
+    if nxt:                                      # a round in doubt about the start of the next epoch is the validator's if it is so by either set
+        mine += [r for r in range(first, last_start) if ours(r, vid) or theirs(r, vid)] + nxt.rounds_of(vid, last_start, end)
     sset = now if now.has(vid) else nxt; me = next(r for r in sset.rows if r[1] == vid)   # as it counts in this epoch, or in the next one
     return {"net": network, "id": vid, "epoch": epoch, "next_known": next_known, "in_set": True, "latest": latest, "tip": tip, "tip_time": tip_time, "pace": pace, "fast": fast, "slow": slow,
             "told": [dict(o, s=o["s"].url) for o in chain.told], "pair": [s.url for s in chain.pair],   # what bounds() needs
