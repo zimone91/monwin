@@ -435,6 +435,49 @@ jobs:
 `);
 });
 
+// the one check that goes to the network, once a day (24 December 2026). Its file is held whole as well, with what others wrote at the commits of the tests
+test('the daily check on GitHub: the right to read only, the commits of the tests, both networks, a box for the alarm, and a reading as long as on the page', () => {
+  const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8'), bare = (f) => read('.github/workflows/' + f).split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
+  const live = bare('live.yml'), [checkout, node] = bare('tests.yml').match(/uses: .*/g);
+  assert.deepEqual([...live.matchAll(/\b\d+ (\w+)[,\]]/g)].map((m) => m[1]), Object.keys(NETWORKS), 'the networks of the daily check are not those of chain.js');
+  assert.equal(read('test/live.mjs').match(/\bLONG = (\d+)/)[1], read('page.js').match(/\bSTUCK = (\d+)/)[1], 'a reading of the daily check may not take as long as one of the page');
+  assert.equal(live, `name: live
+on:
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+    inputs:
+      alarm:
+        description: End with an error at once, to see that the mail comes
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  live:
+    strategy:
+      fail-fast: false
+      matrix:
+        who: [109 mainnet, 132 testnet]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: the alarm
+        if: \${{ inputs.alarm }}
+        run: |
+          echo "::error::This is the alarm, started by hand. Nothing is wrong with MONwin."
+          exit 1
+      - ${checkout}
+        with:
+          persist-credentials: false
+      - ${node}
+        with:
+          node-version: 22
+      - name: both programs, and the servers
+        run: node test/live.mjs \${{ matrix.who }}
+`);
+});
+
 // ---- since 24 December 2026 the README is short, and MANUAL.md has the text that stood there. What a person copies from the README is what the manual gives,
 // and the header of the script sends to its Limits
 test('the README: the sum of the script, the commands of the manual, both assumptions under Limits, links that lead somewhere, and 1,000 words at most', () => {

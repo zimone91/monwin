@@ -1,0 +1,39 @@
+# Once a day: does MONwin still give pauses? It reads servers of others, and they change: on 23 December 2026 most of them stopped giving the
+# round of a block, and 0.1.1 went out that evening with no pauses at all. test/live.mjs asks both programs in both networks, and whether the
+# servers let in a page of another site. It tries four times, five minutes apart. When a run fails, GitHub sends a mail. The box "alarm" is
+# there to see that the mail comes. GitHub switches the schedule off when the repository has had no activity for 60 days.
+name: live
+on:
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+    inputs:
+      alarm:
+        description: End with an error at once, to see that the mail comes
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  live:
+    strategy:
+      fail-fast: false
+      matrix:
+        who: [109 mainnet, 132 testnet]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: the alarm
+        if: ${{ inputs.alarm }}
+        run: |
+          echo "::error::This is the alarm, started by hand. Nothing is wrong with MONwin."
+          exit 1
+      # what others wrote is held by its commit, the same one as in tests.yml
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: both programs, and the servers
+        run: node test/live.mjs ${{ matrix.who }}
