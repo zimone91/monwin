@@ -161,7 +161,7 @@ test('the texts of round 9: a forecast on the page, the script that runs the com
   const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
   const readme = read('README.md'), html = read('index.html'), sh = read('wait-for-pause.sh'), js = read('chain.js'), py = read('pauses.py'), page = read('page.js');
   const num = (src, re) => { const m = src.match(re); assert.ok(m, `no ${re}`); return Number(m[1]); };
-  const BACK = num(js, /\bBACK = \[(\d+)/), LAG = num(js, /\bLAG = (\d+)/), SKEW = num(js, /\bSKEW = (\d+)/), BEHIND = num(js, /\bBEHIND = (\d+)/), LOOK = num(js, /\bLOOK = (\d+)/), MID = num(js, /\bMID = (\d+)/), FURTHER = num(js, /\bFURTHER = (\d+)/), SPARE = num(js, /\bSPARE = (\d+)/), STILL = num(js, /\bSTILL = (\d+)/), BACKS = js.match(/\bBACK = \[([\d, ]+)\]/)[1].split(', ').map(Number), ROWS = num(py, /CLEAR, ROWS = \d+, (\d+)/);
+  const BACK = num(js, /\bBACK = \[(\d+)/), LAG = num(js, /\bLAG = (\d+)/), SKEW = num(js, /\bSKEW = (\d+)/), BEHIND = num(js, /\bBEHIND = (\d+)/), LOOK = num(js, /\bLOOK = (\d+)/), MID = LOOK / 2 - 1, FURTHER = num(js, /\bFURTHER = (\d+)/), SPARE = num(js, /\bSPARE = (\d+)/), STILL = num(js, /\bSTILL = (\d+)/), BACKS = js.match(/\bBACK = \[([\d, ]+)\]/)[1].split(', ').map(Number), ROWS = num(py, /CLEAR, ROWS = \d+, (\d+)/);
   const SHORT = num(py, /int\(args\[2\]\) if len\(args\) > 2 else (\d+)/), CLEAR = num(sh, /^CLEAR=(\d+)/m), LATE = num(sh, /LATE=(\d+)/), HANDOFF = num(sh, /^HANDOFF=(\d+)/m);
   const FAST = num(sh, /FAST_MS=(\d+)/), AHEAD = num(sh, /AHEAD_MS=(\d+)/), clocks = Math.floor((AHEAD + FAST) / FAST), two = ['', 'one', 'two', 'three'][AHEAD / 1000];
   const inOrder = (where, text, parts) => { assert.ok(text, `no ${where}`); let at = 0; for (const x of parts) { const i = text.indexOf(x, at); assert.ok(i >= 0, `${where} lacks, or not in its order: "${x}"`); at = i + x.length; } };
@@ -293,7 +293,7 @@ test('the texts of round 9: a forecast on the page, the script that runs the com
     'an error, an empty result or no answer at all in one call takes nothing from the others', 'The whole answer is refused when a part of it is not JSON-RPC 2.0, has a wrong id or repeats an id', 'compared first, before any server is asked again or replaced',
     'gets a second try, then another one takes its place', 'a field that cannot be read, it also gets a second try, then gives its place, and both read those blocks again']);
   // 0.1.2: nothing goes by slotNumber any more, and what the calculation goes by in its place is said with its numbers
-  assert.doesNotMatch(readme + html + py + page, /slotNumber/, 'a text or a program still goes by slotNumber');
+  assert.doesNotMatch(readme + html + py + js + page, /slotNumber/, 'a text or a program still goes by slotNumber');
   inOrder('the paragraph on the round of a block', line('Most servers of the public RPC do not give the round of a block'), ['takes it from none of them and works it out from the authors', 'The author of a block led its round, and the authors of ten blocks in a row', 'Each block stands in a later round than the one before it',
     'the times of the blocks limit how many: from the first of the ten to the last', `no more than fit at ${FAST / 1000} seconds a round, with ${['', 'one', 'two'][SPARE]} seconds to spare`, 'No rule of the protocol says so', 'Every way to place the ten blocks counts',
     'keeps the first and the last of them', 'fit nowhere, or if the newest ten fit in two places further apart than ten blocks can reach, there are no pauses at all']);
@@ -372,10 +372,13 @@ test('r7 2.10 ROWS is the same in page.js and in pauses.py', () => {
 // the tests brings a known block of its own, so a wrong one would go by there. That of mainnet is as our own node recorded it on 23 December 2026
 test('0.1.2 the known blocks are the true ones, and both programs go by the same numbers', () => {
   assert.deepEqual(NETWORKS.mainnet.since, [133300000, 133461653]); assert.deepEqual(NETWORKS.testnet.since, [90750000, 91420210]);
-  const js = readFileSync(new URL('../chain.js', import.meta.url), 'utf8'), names = ['LOOK', 'MID', 'FURTHER', 'SPARE', 'STILL', 'BEHIND', 'LAG', 'EPOCH_BLOCKS', 'START_DELAY', 'BATCH', 'PAGES', 'SKEW', 'FAST'];
+  const js = readFileSync(new URL('../chain.js', import.meta.url), 'utf8'), names = ['FIRST', 'LOOK', 'FURTHER', 'SPARE', 'STILL', 'BEHIND', 'LAG', 'EPOCH_BLOCKS', 'START_DELAY', 'BATCH', 'PAGES', 'SKEW', 'FAST'];
   const of = (name) => JSON.parse(js.match(new RegExp(`\\b${name} = (\\[[\\d, ]+\\]|[\\d.]+)`))[1]);
   const py = execFileSync('python3', ['-B', '-c', `import json, pauses as p; print(json.dumps([p.NETWORKS["mainnet"]["since"], p.NETWORKS["testnet"]["since"], p.BACK, ${names.map((n) => 'p.' + n).join(', ')}]))`], { cwd: new URL('..', import.meta.url) });
   assert.deepEqual(JSON.parse(py), [NETWORKS.mainnet.since, NETWORKS.testnet.since, of('BACK'), ...names.map(of)]);
+  // the middle one of thirty blocks and of ten, and the blocks from the first one that is read to the newest, besides those of BACK
+  assert.match(js, /^const MID = \(n\) => n \/ 2 - 1; /m); assert.match(js, /^const LEAD = LOOK - 1 - MID\(LOOK\) \+ MID\(FIRST\); /m);
+  assert.deepEqual(JSON.parse(execFileSync('python3', ['-B', '-c', 'import json, pauses as p; print(json.dumps([p.MID(p.FIRST), p.MID(p.LOOK), p.LEAD]))'], { cwd: new URL('..', import.meta.url) })), [14, 4, 19]);
 });
 
 // ---- 0.1.1: a pause at the end of the known schedule can be shorter than the least width of its bar. Then the bar reached under the hatching, which took

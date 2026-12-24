@@ -33,6 +33,7 @@ async function truthful(rpc, id, r, who) {
   assert.ok(!r.hang, `${who}: the search did not end`); assert.ok(!r.error, `${who}: ${r.error}`); assert.equal(r.inSet, true, `${who}: not in the set`);
   assert.equal(r.tip, await rpc.round(r.latest), `${who}: the round of block ${r.latest}`);
   assert.ok(r.pauses.length > 0, `${who}: no pauses at all`);
+  assert.deepEqual(r.pauses.filter((p) => p.to >= r.knownUntil).map((p) => `${p.from}-${p.to}`), [], `${who}: pauses past the end of the known schedule`);
   const lo = Math.min(...r.pauses.map((p) => p.from)), hi = Math.max(...r.pauses.map((p) => p.to)) + 1, own = await rpc.truth(id, lo, hi), mine = new Set(own);
   const [d0, d1] = r.starts ? [Math.max(lo, r.starts[0]), Math.min(hi, r.starts.at(-1))] : [0, 0];   // the rounds in doubt that the pauses reach
   const either = new Set(d0 < d1 ? await rpc.either(id, d0, d1) : []), doubt = (x) => x >= d0 && x < d1 && either.has(x);
@@ -56,7 +57,8 @@ async function refuse(rpc, id, out, why) {
     assert.ok(r.error, `${who} gave an answer instead of refusing${r.inSet === false ? ': not in the set' : ' (a true one)'}`); assert.match(r.error, why, `${who}: ${r.error}`);
   }
 }
-// the block in the middle of the first ten blocks that a reading of PLAIN looks at, 900 blocks before the one in the middle of the newest ten
+// the block in the middle of the first group that a reading of PLAIN looks at, 900 blocks before the one in the middle of the newest ten. The group is
+// thirty blocks, OLD - 14 to OLD + 15, and the headers of those two and of OLD are read
 const OLD = PLAIN.tip - 905;
 const scene = async (scenario, f) => { const rpc = await fakeRpc(scenario); try { await f(rpc); } finally { rpc.stop(); } };
 
@@ -117,28 +119,30 @@ test('the next epoch begins among the newest ten blocks, in one of two rounds: t
   });
 });
 
-test('the first or the last of the two blocks that give the length of a round in one of two rounds: the shortest and the longest length count with both', async () => {
-  // that block is the last one of the epoch in BORDER, 905 blocks before the newest one, then 5 before it: 900 rounds or 901. n: the rounds of pace, from
-  // the earliest round of the one to the earliest of the other
-  for (const [tip, n] of [[131449999 + 905, 901], [131449999 + 5, 900]]) await scene({ ...BORDER, tip }, async (rpc) => {
-    const out = await run(rpc, 109); await holds(rpc, 109, out); const { pace, fast, slow } = out.js, seconds = pace * n;
-    assert.ok(Math.abs(seconds - Math.round(seconds)) < 1e-6, `${tip}: ${seconds} s`); assert.ok(Math.abs(fast - (seconds - 1) / 901) < 1e-9 && Math.abs(slow - (seconds + 1) / 900) < 1e-9, `${tip}: ${fast}, ${slow}, ${seconds} s`);
-  });
-});
+test('the middle of the first group in one of two rounds: no pauses, since everything else goes by its round', () =>
+  // that block is the last one of the epoch in BORDER
+  scene({ ...BORDER, tip: 131449999 + 905 }, async (rpc) => refuse(rpc, 109, await run(rpc, 109), /^The authors leave block 131449999 in more than one round\. MONwin gives no pauses from it\. Try again in a minute\.$/)));
+
+test('the middle of the newest ten blocks in one of two rounds, 900 or 901 after that of the first group: the shortest and the longest length of a round count with both', () =>
+  scene({ ...BORDER, tip: 131449999 + 5 }, async (rpc) => {
+    const out = await run(rpc, 109); await holds(rpc, 109, out); const { pace, fast, slow } = out.js, seconds = pace * 900;
+    assert.ok(Math.abs(seconds - Math.round(seconds)) < 1e-6, `${seconds} s`); assert.ok(Math.abs(fast - (seconds - 1) / 901) < 1e-9 && Math.abs(slow - (seconds + 1) / 900) < 1e-9, `${fast}, ${slow}, ${seconds} s`);
+  }));
 
 test('before the first round of this epoch another set led: no pause begins with a round of that time', async () => {
   // 109 is new in this epoch, and by the set of this epoch it would have led rounds before it too
   const F = JSON.parse(readFileSync(new URL('./fixtures.json', import.meta.url), 'utf8')).epochs[0], stake = String(F.validators.find((v) => v[0] === 109)[2]);
-  for (const tip of [131404999 + 159, 131404999 + 500, PLAIN.tip]) await scene({ ...PLAIN, tip, before: { 109: '-' + stake } }, async (rpc) => holds(rpc, 109, await run(rpc, 109)));
+  for (const tip of [131404999 + 169, 131404999 + 500, PLAIN.tip]) await scene({ ...PLAIN, tip, before: { 109: '-' + stake } }, async (rpc) => holds(rpc, 109, await run(rpc, 109)));
 });
 
 test('times of the newest blocks 70 years on, both servers alike: the search ends, and there is no length of a round', () => {
   const bad = { bad_times: Object.fromEntries(Array.from({ length: 10 }, (_, i) => [PLAIN.tip - i, 2.2e9])) };
-  return scene({ ...PLAIN, servers: [{ by: MF, ...bad }, { by: GS, ...bad }] }, async (rpc) => refuse(rpc, 109, await run(rpc, 109), /^The times of blocks \d+ and \d+ from the RPC make no sense\. MONwin gives no pauses from them\.$/));
+  return scene({ ...PLAIN, servers: [{ by: MF, ...bad }, { by: GS, ...bad }] }, async (rpc) => refuse(rpc, 109, await run(rpc, 109), /^Blocks \d+ and \d+ lie \d+ s apart by their times, too long to tell the length of a round from them: the network stood still in between, or the times are wrong\. /));
 });
 
-test('a server that still gives slotNumber, and a wrong one: nothing goes by it', () =>
-  scene({ ...BORDER, tip: 131450099, servers: [{ by: MF, slots: true }, { by: GS }] }, async (rpc) => { const out = await run(rpc, 106); await holds(rpc, 106, out); assert.deepEqual(out.js.starts, [TRUE_START - 1, TRUE_START]); }));
+test('a server that still gives slotNumber, and a wrong one, or one that cannot be read: nothing goes by it', async () => {
+  for (const slots of [true, 'null', 'bad']) await scene({ ...BORDER, tip: 131450099, servers: [{ by: MF, slots }, { by: GS }] }, async (rpc) => { const out = await run(rpc, 106); await holds(rpc, 106, out); assert.deepEqual(out.js.starts, [TRUE_START - 1, TRUE_START]); });
+});
 
 test('1.2 a server that answers about another block than the one asked: never its stakes', () =>
   scene({ ...BORDER, tip: 131450069, offsets: [[0, 160990]], servers: [{ by: MF, lag: 100, ignore_block: true }, { by: GS }] },
@@ -184,14 +188,14 @@ test('the search for the first round when every round since the known block had 
 });
 
 test('the search for the first round goes 300000 rounds past the one from the known block, and finds it in the last of them', () => {
-  const from = PLAIN.tip - 909;                                        // the first block that is read, in round from + 160090
+  const from = PLAIN.tip - 919;                                        // the first block that is read, in round from + 160090
   return scene({ ...PLAIN, since: [from, from + PLAIN.offsets[0][1] - 300000] }, async (rpc) => holds(rpc, 109, await run(rpc, 109)));
 });
 
-test('an epoch that has only just begun: no ten blocks of it lie 150 blocks before the newest ten, and both programs say so', async () => {
+test('an epoch that has only just begun: it does not hold the first group 150 blocks before the newest ten yet, and both programs say from which block on they can read it', async () => {
   const begin = 131404999;                                             // the first block that is surely of this epoch
-  await scene({ ...PLAIN, tip: begin + 158 }, async (rpc) => refuse(rpc, 109, await run(rpc, 109), /^Epoch 2629 has only just begun\. Try again in a minute\.$/));
-  await scene({ ...PLAIN, tip: begin + 159 }, async (rpc) => holds(rpc, 109, await run(rpc, 109)));
+  await scene({ ...PLAIN, tip: begin + 168 }, async (rpc) => refuse(rpc, 109, await run(rpc, 109), /^MONwin can read epoch 2629 once block 131405168 is there, and the newest one is 131405167\. Try again in a minute\.$/));
+  await scene({ ...PLAIN, tip: begin + 169 }, async (rpc) => holds(rpc, 109, await run(rpc, 109)));
 });
 
 test('an epoch that does not fit the block it is read at, the next one known before the end of this one or not known after it: both programs refuse', async () => {
@@ -360,18 +364,18 @@ test('the share of a validator that is only in the next set is said to be of the
 // ---- 2.4 of the fourth and 2.3 of the fifth review (Codex, 20 and 21 December): what both servers give is compared before a server that
 // leaves something out is replaced, and before a field that cannot be read or a request that failed makes a server short. Servers A (the
 // one with the faults), B and C (the reserve), in both orders of A and B; each program alone, so that the requests to each server are its
-// own. The faults are among the first ten blocks that are read, so nothing else can end the reading before.
+// own. The faults are in the first group of blocks, so nothing else can end the reading before. Of its times three are read: M is its middle.
 {
-  const H = OLD + 5, gone = { author_errors: { [H - 1]: 1000 } };      // the last of those ten, and no author of the one before it
+  const H = OLD + 15, M = OLD, gone = { author_errors: { [H - 1]: 1000 } };      // the last of that group, and no author of the one before it
   const cases = [
     ['another author of H−2', { bad_authors: { [H - 2]: 88 } }, 'refuse'],
     ['another author of H−2 and none of H−1', { bad_authors: { [H - 2]: 88 }, ...gone }, 'refuse'],
     ['no author of H−5 before another one of H−2', { bad_authors: { [H - 2]: 88 }, author_errors: { [H - 5]: 1000 } }, 'refuse'],
-    ['the time of H−3 one second off and no author of H−1', { bad_times: { [H - 3]: 1 }, ...gone }, 'refuse'],
+    ['the time of M one second off and no author of H−1', { bad_times: { [M]: 1 }, ...gone }, 'refuse'],
     ['an author of H−2 that cannot be read', { bad_authors: { [H - 2]: 0 } }, 'refuse'],
     ['another author of H−2 and a time of H that cannot be right', { bad_authors: { [H - 2]: 88 }, bad_times: { [H]: 3000000000 } }, 'refuse'],
     ['another author of H−2, none of H−1 and a time of H that cannot be right', { bad_authors: { [H - 2]: 88 }, bad_times: { [H]: 3000000000 }, ...gone }, 'refuse'],
-    ['the time of H−2 one second off and HTTP 502 for every request of authors', { bad_times: { [H - 2]: 1 }, fail_authors: 502 }, 'refuse'],
+    ['the time of M one second off and HTTP 502 for every request of authors', { bad_times: { [M]: 1 }, fail_authors: 502 }, 'refuse'],
     ['another author of H−2 and HTTP 502 for every request of headers', { bad_authors: { [H - 2]: 88 }, fail_headers: 502 }, 'refuse'],
     ['no author of H−1 in the first answer only', { author_errors: { [H - 1]: 1 } }, 'true'],
   ];
@@ -473,10 +477,10 @@ test('r6 2.11 a validator not in the set, and both servers give times from befor
     refuse(rpc, 999, await run(rpc, 999), /time of block \d+ that cannot be right/)));
 
 // ---- 2.4 of the sixth review (Codex, 21 December): one call of an answer that gives an error, or no result, takes nothing from the other
-// calls of that answer. A server gives a time of a block that differs from the other's, and in the same answer an error, or no result, for
-// the block two after it: what both gave is compared first, so the two are refused, and no reserve is asked.
+// calls of that answer. A server gives a time of a block that differs from the other's, the first of the group, and in the same answer an
+// error, or no result, for its middle: what both gave is compared first, so the two are refused, and no reserve is asked.
 for (const kind of ['error', 'null']) for (const first of [true, false]) {
-  const bad = { by: MF, bad_times: { [OLD - 2]: 1 }, error_items: { [OLD]: kind } }, good = { by: GS };
+  const bad = { by: MF, bad_times: { [OLD - 14]: 1 }, error_items: { [OLD]: kind } }, good = { by: GS };
   test(`r6 2.4 a time of a block that differs, and ${kind === 'error' ? 'an error' : 'no result'} for another one in the same answer${first ? '' : ', in the other order'}: both programs refuse, and no reserve is asked`, () =>
     scene({ ...PLAIN, servers: [...(first ? [bad, good] : [good, bad]), { by: MF }] }, async (rpc) => {
       await refuse(rpc, 109, await run(rpc, 109, true), /disagree about blocks/); assert.equal(await rpc.hits(2), 0, 'a reserve was asked');
@@ -563,7 +567,7 @@ test('r6 2.9 the command line lists the first 12 pauses ahead and says so; the c
 // 2.10 of the fifth review: the newest block is read with its time now, so a chain whose times are all from before 2017 is refused there;
 // blocks() keeps its own check, for a block of the window alone. Both servers give the same wrong time, so nothing differs.
 test('r5 2.10 blocks() itself refuses a time from before 2017 that both servers give for one of the blocks, in both programs', async () => {
-  const { Chain, NETWORKS } = await import('../chain.js'), H = PLAIN.tip - 30, bad = { bad_times: { [H - 3]: -300000000 } };
+  const { Chain, NETWORKS } = await import('../chain.js'), H = PLAIN.tip - 30, bad = { bad_times: { [H - 5]: -300000000 } };      // the middle one of the ten
   const rpc = await fakeRpc({ ...PLAIN, servers: [{ by: MF, ...bad }, { by: GS, ...bad }] });
   try {
     rpc.use(NETWORKS); await assert.rejects(new Chain('mainnet').blocks(H - 9, H), /time of block \d+ that cannot be right/);
@@ -653,24 +657,26 @@ test('r5 2.1 both servers give the same newest block, its times 3 s apart: both 
 // the lead's check of the plan for 0.1.2: a leader whose clock is 5 s fast. A block has to be later than the one before it, so the blocks
 // after its own keep that time until the real one has caught up: 16 blocks here. Ten blocks at one moment have more rounds than fit
 // into it, and there are no pauses; with some of the blocks before them the times allow the true place
-for (const [what, first, wrong] of [['the newest ten blocks at one moment: both programs refuse', 9, true], ['four of the newest ten before it: both programs take the true round', 5, false]]) {
+for (const [what, first, wrong] of [['the newest ten blocks at one moment: both programs refuse', 9, true], ['four of the newest ten before it: both programs take the true round', 5, false],
+  ['the first group begins with it: 29 rounds do not fit into its times, and both programs refuse', 919, true]]) {
   test(`0.1.2 the lead: the clock of a leader 5 s fast, ${what}`, () => {
     const t = (b) => Math.floor((b + PLAIN.offsets[0][1]) * 0.3), from = PLAIN.tip - first, bad = { bad_times: {} };
     for (let b = from; b <= PLAIN.tip; b++) bad.bad_times[b] = t(from) + 5 - t(b);
-    return scene({ ...PLAIN, servers: [{ by: MF, ...bad }, { by: GS, ...bad }] }, async (rpc) => { const out = await run(rpc, 109); await (wrong ? refuse(rpc, 109, out, /do not fit one place of the schedule/) : holds(rpc, 109, out)); });
+    return scene({ ...PLAIN, servers: [{ by: MF, ...bad }, { by: GS, ...bad }] }, async (rpc) => { const out = await run(rpc, 109); await (wrong ? refuse(rpc, 109, out, /^The times of blocks \d+-\d+ from the RPC lie too close together for so many rounds: the clock of a leader may be wrong\. MONwin gives no pauses from them\. Try again in a minute\.$/) : holds(rpc, 109, out)); });
   });
 }
-// the lead's check of the first commit of 0.1.2: the network stood still among the ten blocks whose authors are read. Their times then allow hundreds of
+// the lead's check of the first commit of 0.1.2: the network stood still among the blocks whose authors are read. Their times then allow hundreds of
 // rounds more than there were: on made-up chains the newest round came out up to 269 rounds behind, and a length of a round below 0
-for (const [where, first] of [['the first ten blocks that are read', OLD - 4], ['the newest ten', PLAIN.tip - 9]]) {
-  const x = PLAIN.offsets[0][1], t = (b) => Math.floor((b + x) * 0.3), usual = t(first + 9) - t(first), STOOD = /^The network stood still or was very slow around block (\d+): 10 blocks took (\d+) s\. MONwin gives no pauses now\. Try again in a few minutes\.$/;
+for (const [where, first, n] of [['the first group of blocks', OLD - 14, 30], ['the newest ten blocks', PLAIN.tip - 9, 10]]) {
+  const x = PLAIN.offsets[0][1], last = first + n - 1, at = first + n / 2, t = (b) => Math.floor((b + x) * 0.3), usual = t(last) - t(first);
+  const STOOD = new RegExp(`^The network stood still or was very slow around block ${last}: ${n} blocks took (\\d+) s\\. MONwin gives no pauses now\\. Try again in a few minutes\\.$`);
   test(`0.1.2 the lead: the network stood still among ${where}, for a minute or for an hour, with or without rounds that had no block: both programs refuse`, async () => {
-    for (const [seconds, lost] of [[60, 0], [60, 50], [3600, 2500]]) await scene({ ...PLAIN, halts: [[first + 5, seconds]], offsets: [[0, x], [first + 5, x + lost]] }, async (rpc) => {
-      const out = await run(rpc, 109); await refuse(rpc, 109, out, STOOD); const [, b, s] = out.js.error.match(STOOD); assert.equal(Number(b), first + 9); assert.ok(Math.abs(s - (seconds + 2.7 + lost * 0.3)) <= 1, `${s} s`);
+    for (const [seconds, lost] of [[60, 0], [60, 50], [3600, 2500]]) await scene({ ...PLAIN, halts: [[at, seconds]], offsets: [[0, x], [at, x + lost]] }, async (rpc) => {
+      const out = await run(rpc, 109); await refuse(rpc, 109, out, STOOD); const s = Number(out.js.error.match(STOOD)[1]); assert.ok(Math.abs(s - (seconds + (n - 1 + lost) * 0.3)) <= 1, `${s} s`);
     });
   });
   test(`0.1.2 the lead: ${where} took 15 s: both programs take them, 16 s: they refuse`, async () => {
-    for (const s of [15, 16]) await scene({ ...PLAIN, halts: [[first + 5, s - usual]] }, async (rpc) => { const out = await run(rpc, 109); await (s === 15 ? holds(rpc, 109, out) : refuse(rpc, 109, out, STOOD)); });
+    for (const s of [15, 16]) await scene({ ...PLAIN, halts: [[at, s - usual]] }, async (rpc) => { const out = await run(rpc, 109); await (s === 15 ? holds(rpc, 109, out) : refuse(rpc, 109, out, STOOD)); });
   });
 }
 test('0.1.2 the lead: the network stood still at the end of the epoch, for a minute or ten: both programs answer, the true start is among the possible ones, and every round in doubt counts as own', async () => {
@@ -682,6 +688,63 @@ test('0.1.2 the lead: the network stood still at the end of the epoch, for a min
     });
   }
 });
+// ---- the review of 0.1.2 (Codex, 24 December). 1.1 and 1.2: the first group was ten blocks, and the search for it ends at the first place that fits. In this chain the
+// ten around the end of the epoch fit a place 149 rounds before their own too: 21 of the 31 rounds there had no block. The thirty blocks around them took 15 s, and they
+// fit their own place alone. With the wrong one the next epoch began 151 rounds early, and 89 validators got a pause with an own round inside, 106 one of 1301 rounds
+{
+  const LURE = { epoch: 2629, tip: 131449999 + 905, next: { 160: '20000000000000000000' },
+    offsets: [[0, 162192], [131449996, 162195], [131449997, 162199], [131450000, 162201], [131450001, 162203], [131450002, 162208], [131450003, 162211], [131450004, 162213]] }, WRONG = 131612038, OWN = 131612187;
+  test('r19 1.1 ten blocks that fit a wrong place 149 rounds before their own: the thirty around them do not, and the next epoch begins in the right round', async () => {
+    const { place } = await import('../chain.js'), { Schedule } = await import('../schedule.js'), F = JSON.parse(readFileSync(new URL('./fixtures.json', import.meta.url), 'utf8')).epochs[0];
+    await scene({ ...LURE, since: [0, 161192] }, async (rpc) => {
+      const set = new Schedule(F.validators.map(([id, key, stake]) => ({ id, key, stake: BigInt(stake) }))), time = (r) => Math.floor(r * 0.3), leads = (r, who) => set.leader(r) === who;
+      const some = async (from, n) => { const out = []; for (let b = from; b < from + n; b++) { const r = await rpc.round(b); out.push({ b, t: time(r), author: set.leader(r) }); } return out; };
+      const ten = await some(131449995, 10), thirty = await some(131449985, 30), lo = OWN - 1000;
+      const mid = await rpc.round(131449999), at = (blocks, k) => { const x = place(blocks, leads, lo, lo + 5000, 'near')[k]; return [x.least, x.most]; };
+      assert.deepEqual(at(ten, 0), [WRONG, WRONG]); assert.ok(at(ten, 4)[1] < mid, 'the ten fit no wrong place, so this chain shows nothing'); assert.deepEqual(at(thirty, 14), [mid, mid], 'the thirty fit another place');
+      for (const id of [106, 191, 109]) { const out = await run(rpc, id); await holds(rpc, id, out); assert.deepEqual(out.js.starts, [(await rpc.round(131449999)) + 5000]); }
+    });
+  });
+  test('r19 1.2 the same blocks with the true place past the end of the search and the wrong one before it: nothing fits, and both programs refuse', () =>
+    // the search for the ten ended 5 rounds after the wrong place, that for the thirty ends 15 rounds before it, and the true place of both comes later
+    scene({ ...LURE, since: [131449985, WRONG - 5 - 300000] }, async (rpc) => refuse(rpc, 106, await run(rpc, 106), /^The authors of blocks 131449985-131450014 do not fit one place of the schedule .* look for a newer version of MONwin\.$/)));
+}
+// 1.1 to 1.3 as the review found them, with the true stakes of three epochs in a row: s rounds without a block since the known one, then before each of the blocks from
+// three before the last one of the epoch on so many of them, and so many seconds more. halt, empty and upper led to a wrong place; in long and future the start of the next
+// epoch is in doubt for over 50 000 rounds, so the schedule ends before that doubt does, and an epoch after the next one can have begun in it
+{
+  const F = JSON.parse(readFileSync(new URL('./fixtures.json', import.meta.url), 'utf8')).epochs[0], STAKES = JSON.parse(readFileSync(new URL('./fixtures/stakes-2667.json', import.meta.url), 'utf8')).stakes;
+  const change = (e) => Object.fromEntries(F.validators.map(([id, , w]) => [id, String(BigInt(STAKES[e][id]) - BigInt(w))])), STOOD = /^The network stood still or was very slow around block \d+: 30 blocks took (19|20|21) s\./;
+  const PAST = /^After a long stop of the network the newest block may lie past the schedule that MONwin knows\. It gives no pauses now\. Try again in half an hour\.$/;
+  for (const [what, epoch, id, after, s, holes, more, why] of [
+    ['halt', 2709, 202, 905, 1869, [], [12], STOOD], ['empty', 2667, 233, 905, 602, [1, 6, 0, 0, 2, 1], [1, 5, 0, 0, 1, 1], STOOD], ['upper', 3985, 69, 905, 300176, [0, 1, 8, 1, 0, 1, 0, 1], [0, 1, 5, 1, 0, 1, 0, 1], STOOD],
+    ['long', 2667, 111, 1200, 0, [3500, 3500, 3500, 3500], [2450, 2450, 2450, 2450], PAST], ['future', 2667, 162, 100, 0, [2900, 2900, 2900, 2900, 800, 800, 800, 800, 800], [2610, 2610, 2610, 2610, 720, 720, 720, 720, 720], null]]) {
+    test(`r19 1.1 to 1.3 the chain "${what}" of the review: ${why ? 'both programs refuse' : 'no pause past the end of the known schedule, and none with an own round inside'}`, async () => {
+      const B = 50000 * epoch - 1, offsets = [[0, 161653], [B - 45000, 161653 + s]], halts = [];
+      for (let i = 0; i < 9; i++) { if (holes[i]) offsets.push([B - 3 + i, offsets.at(-1)[1] + holes[i]]); if (more[i]) halts.push([B - 3 + i, more[i]]); }
+      await scene({ epoch, tip: B + after, since: [133300000, 133461653], offsets, halts, now: change(2667), next: change(2668), later: change(2669) }, async (rpc) => {
+        const out = await run(rpc, id); if (why) return refuse(rpc, id, out, why);
+        await holds(rpc, id, out); const start = (await rpc.round(B)) + 5000; assert.ok(out.js.starts[0] <= start && start <= out.js.starts.at(-1), `${JSON.stringify(out.js.starts)} without ${start}`);
+        assert.equal(out.js.knownUntil, out.js.starts[0] + 50000); assert.ok(out.js.starts.at(-1) > out.js.knownUntil, 'the doubt ends before the schedule does, so this chain shows nothing');
+      });
+    });
+  }
+}
+test('r19 1.3 5000 rounds without a block before the last blocks of the epoch, which is over: the newest block is at or past the earliest start of the next one, and both programs refuse', async () => {
+  // block H is one of the last of the epoch, so the next one is not known yet; with 4979 rounds the newest block is right in the round of that start
+  for (const lost of [4979, 6000]) await scene({ ...BORDER, offsets: [[0, 162127], [131449700, 162127 + lost]], tip: 131450020 }, async (rpc) => refuse(rpc, 109, await run(rpc, 109), /^After a long stop of the network the newest block may lie past the schedule/));
+});
+test('r19 2 the network stood still for an hour between the first group and the newest ten, which both came at the usual pace: both programs refuse, and do not say that the times are wrong alone', () =>
+  scene({ ...PLAIN, tip: 131405200, halts: [[131405100, 3600]] }, async (rpc) =>
+    refuse(rpc, 109, await run(rpc, 109), /^Blocks 131405045 and 131405195 lie 36\d\d s apart by their times, too long to tell the length of a round from them: the network stood still in between, or the times are wrong\. MONwin gives no pauses now\. Try again in a few minutes\.$/)));
+test('0.1.2 the middle block of the first group is earlier than the first one by the times in the headers that are read: both programs refuse', () =>
+  scene({ ...PLAIN, servers: [MF, GS].map((by) => ({ by, bad_times: { [OLD]: -20 } })) }, async (rpc) => refuse(rpc, 109, await run(rpc, 109), new RegExp(`^The times of blocks ${OLD - 14}-${OLD + 15} from the RPC go back\\. MONwin gives no pauses from it\\.$`))));
+test('0.1.2 both programs read three headers of each group of blocks, the first, the middle and the last: an error in place of another one is no miss', () => {
+  // the first group, the ten around the end of the epoch and the newest ten
+  const tip = 131451999, B = 131449999, others = [...[-13, -1, 1, 14].map((k) => tip - 905 + k), ...[-3, -1, 1, 4].map((k) => B + k), ...[8, 6, 4, 1].map((k) => tip - k)];
+  return scene({ ...BORDER, tip, servers: [MF, GS].map((by) => ({ by, error_items: Object.fromEntries(others.map((b) => [b, 'error'])) })) }, async (rpc) => holds(rpc, 109, await run(rpc, 109)));
+});
+
 test('r5 2.1 a server 40 blocks behind the other, 12 s by the times of the two blocks: each program puts a reserve in its place; 5 blocks, 1.5 s: it stays', async () => {
   for (const [lag, asks] of [[40, true], [5, false]]) {
     await scene({ ...PLAIN, tip: 131406000, servers: [{ by: MF, lag }, { by: GS }, { by: MF }] }, async (rpc) => {   // PLAIN is 11 rounds into its epoch
@@ -710,7 +773,7 @@ test('r5 2.8 a reading that waits before its second try, or for its limit of cal
     } finally { globalThis.fetch = real; NETWORKS.mainnet.rate = 1000; }
   }));
 test('r5 2.8 a reading that waits before it reads the blocks again ends at once when it is called off', () =>
-  // the first server gives no author of one block in its first answer about it: the ten blocks are read again after a second
+  // the first server gives no author of one block in its first answer about it: the blocks are read again after a second
   scene({ ...PLAIN, servers: [{ by: MF, author_errors: { [OLD]: 1 } }, { by: GS }] }, async (rpc) => {
     const { findPauses, NETWORKS } = await import('../chain.js'), random = Math.random; rpc.use(NETWORKS);
     const real = globalThis.fetch, A = rpc.urls[0], asks = `"0x${OLD.toString(16)}"]`; let short = false;
@@ -761,7 +824,7 @@ test('r5 2.10 an answer whose Content-Length is over 4 MB: its body is not read,
       assert.ok(!r.hang, `${who}: the search did not end`); assert.ok(r.error, `${who} gave an answer instead of refusing`);
       assert.match(r.error, /The newest block that the RPC gives, 131405970, is older than block 131405971/, `${who}: ${r.error}`);
     }));
-  // a pair 30 blocks behind tells block 131405970, and one of the two gives its place: at the first ten blocks that are read, or at the ten
+  // a pair 30 blocks behind tells block 131405970, and one of the two gives its place: at the first group of blocks, or at the ten
   // newest ones, in either place of the pair. The new pair says again what its newest blocks are, and they are ahead
   for (const [what, block] of [['the first blocks are read', 131405065], ['the newest blocks are read', 131405965]]) for (const first of [true, false]) {
     test(`r7 2.3 C: a server of a pair 30 blocks behind, in the ${first ? 'first' : 'second'} place, gives its place while ${what}: the newest block is read again by the pair that the reading ends with`, () => {
@@ -862,8 +925,8 @@ test('0.1.2 place() on small examples: every round that the authors and the time
       const p = r.pauses.find((x) => x.from === 131613300 && x.to === 131614319); assert.equal((p.to - p.from - 4) * r.pace, 304.5); assert.equal(Math.round(304.5), 305);      // span() of page.js
       assert.equal(rows(out).find((x) => x.a === 131613300 && x.b === 131614319)?.s, 305, out);
     }));
-  test('r7 2.5 1.6 s a round, 97, pauses of 1 s: no pair without a round after its start shown, and none that is over', () =>
-    scene({ ...PLAIN, tip: PLAIN.tip + 166, round_seconds: 1.6 }, async (rpc) => {
+  test('r7 2.5 0.5 s a round, 97, pauses of 1 s: no pair without a round after its start shown, and none that is over', () =>
+    scene({ ...PLAIN, tip: PLAIN.tip + 166, round_seconds: 0.5 }, async (rpc) => {
       const out = (await python({ net: 'mainnet', cli: ['97', 'mainnet', '1'], rpc: rpc.urls, by: rpc.by, since: rpc.since, fixed: true })).out ?? '', tip = await rpc.round(PLAIN.tip + 166);
       assert.ok(rows(out).length > 0, out); assert.ok(rows(out).every((x) => x.b > x.a + 4 && x.b > tip), out);
       assert.doesNotMatch(out, /131566195-131566196/, out);
@@ -885,7 +948,7 @@ test('r7 2.2 the lead: the fastest server tells a block past the start of a paus
 const FORMS = { badmsg: 'an error whose message is no string', omitted: 'no answer at all', both: 'an error beside a right result' };
 for (const kind of Object.keys(FORMS)) {
   for (const first of [true, false]) {
-    const bad = { by: MF, bad_times: { [OLD - 2]: 1 }, error_items: { [OLD]: kind } }, good = { by: GS };
+    const bad = { by: MF, bad_times: { [OLD - 14]: 1 }, error_items: { [OLD]: kind } }, good = { by: GS };
     test(`r7 2.7 a time of a block that differs, and ${FORMS[kind]} for another one in the same answer${first ? '' : ', in the other order'}: both programs refuse, and no reserve is asked`, () =>
       scene({ ...PLAIN, servers: [...(first ? [bad, good] : [good, bad]), { by: MF }] }, async (rpc) => {
         await refuse(rpc, 109, await run(rpc, 109, true), /disagree about blocks/); assert.equal(await rpc.hits(2), 0, 'a reserve was asked');
@@ -920,7 +983,7 @@ for (const [what, conf] of [['a repeated id', { duplicate_ids: true }], ['an id 
 
 // the lead's check of 22 December and 2.7 of the eighth review: the length of a round is measured over 900 blocks, and over 400 or 150 where the
 // epoch is too young for more: the two lengths that whole seconds allow are 2 s apart over the rounds measured
-for (const [age, n] of [[909, 900], [908, 400], [409, 400], [408, 150]]) test(`r7 2.4 the lead, r8 2.7: the newest block ${age} blocks into its epoch: both programs measure the length of a round over ${n} blocks, and agree on it`, () =>
+for (const [age, n] of [[919, 900], [918, 400], [419, 400], [418, 150]]) test(`r7 2.4 the lead, r8 2.7: the newest block ${age} blocks into its epoch: both programs measure the length of a round over ${n} blocks, and agree on it`, () =>
   scene({ ...PLAIN, tip: 131404999 + age }, async (rpc) => {
     const out = await run(rpc, 109, true); await holds(rpc, 109, out);
     for (const [who, r] of Object.entries(out)) {

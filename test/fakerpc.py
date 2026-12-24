@@ -2,13 +2,13 @@
 
   python3 -I test/fakerpc.py SCENARIO_JSON      prints "ports A B ..." when every server listens on 127.0.0.1
 
-The chain: epoch, tip, offsets [[first block, rounds minus blocks from there on], ...], now, next and before ({id: wei added} to the real
-stakes: the sets of this epoch, of the next one and of the one before it, which is that of now if it is not given), round_seconds (0.3), halts ([[block, seconds], ...]: the chain stood still for so long before that block, so it and every later one is later by that), stranger_authors ({block: id} that every server names as the author). Its last block of the epoch is
+The chain: epoch, tip, offsets [[first block, rounds minus blocks from there on], ...], now, next, later and before ({id: wei added} to the real
+stakes: the sets of this epoch, of the next one, of the one after that, which is that of next if it is not given, and of the one before this, which is that of now), round_seconds (0.3), halts ([[block, seconds], ...]: the chain stood still for so long before that block, so it and every later one is later by that), stranger_authors ({block: id} that every server names as the author). Its last block of the epoch is
 epoch * 50000 - 1; from that block on the stakes of the next epoch are fixed (as getEpoch on mainnet shows), and the next epoch begins
 5000 rounds after its round.
 
 servers: a list, one per port, each a dict: by (the provider), slots (true: its headers still hold slotNumber, a round, as those of the
-public servers did until 23 December 2026, and a wrong one, a round more than the true one: nothing may go by it), and what is wrong with it:
+public servers did until 23 December 2026, and a wrong one, a round more than the true one; "null" or "bad": one that is null, or no number: nothing may go by it), and what is wrong with it:
 lag (blocks behind the tip), ignore_block (answers about its newest block whatever block is asked), tamper ({id: wei}), empty, short_multicall, duplicate_ids,
 far_id (the last answer of every request has an id one past the last question), stuck_cursor, stale_consensus (its list of the next epoch is the one from before the end of the epoch), batch_limit (larger batches get HTTP 413), redirect (to the server that has trap: true), reverse (answers in reverse
 order), dead (HTTP 500), drip (sends its answers one byte a second), no_jsonrpc (answers without "jsonrpc": "2.0"), time_shift (seconds added to
@@ -51,14 +51,14 @@ class Set:
         self.total = t
     def leader(self, r): return self.keys[bisect.bisect_right(self.upper, pauses.draw(r) % self.total)][1]
 
-NOW, NEXT, BEFORE = Set(SC.get("now", {})), Set(SC.get("next", {})), Set(SC.get("before", SC.get("now", {})))
+NOW, NEXT, BEFORE, THIRD = Set(SC.get("now", {})), Set(SC.get("next", {})), Set(SC.get("before", SC.get("now", {}))), Set(SC.get("later", SC.get("next", {})))
 EPOCH, TIP, PACE = SC["epoch"], SC["tip"], SC.get("round_seconds", 0.3)
 SEG = sorted(SC["offsets"]); BORDER = EPOCH * 50000 - 1
 def round_of(b): return b + SEG[bisect.bisect_right([s[0] for s in SEG], b) - 1][1]
 def time_of(b): return 1797600000 + int(round_of(b) * PACE) - 39000000 + sum(s for first, s in SC.get("halts", []) if b >= first)   # seconds, as in the header of block b
-BEGIN, START = round_of(BORDER - 50000) + 5000, round_of(BORDER) + 5000      # the first round of this epoch, and that of the next one
+BEGIN, START, LATER = (round_of(BORDER + k * 50000) + 5000 for k in (-1, 0, 1))     # the first round of this epoch, of the next one and of the one after that
 def known(b): return b >= BORDER                                # the stakes of the next epoch are fixed from this block on
-def true_leader(r): return (BEFORE if r < BEGIN else NEXT if r >= START and TIP > BORDER else NOW).leader(r)
+def true_leader(r): return (BEFORE if r < BEGIN else NOW if r < START or TIP <= BORDER else NEXT if r < LATER else THIRD).leader(r)
 STRANGER = {int(k): v for k, v in SC.get("stranger_authors", {}).items()}
 SERVERS = SC.get("servers") or [{"by": "Foundation"}, {"by": "other"}]
 
@@ -125,7 +125,7 @@ class Server:
             if kind == "omitted": raise Omitted()
             if kind == "null": return None
             out = {"number": hex(b), "timestamp": hex(time_of(b) + self.c.get("time_shift", 0) + int(self.c.get("bad_times", {}).get(str(b), 0)))}
-            if self.c.get("slots"): out["slotNumber"] = hex(round_of(b) + 1)
+            if self.c.get("slots"): out["slotNumber"] = {"null": None, "bad": "0xround"}.get(self.c["slots"], hex(round_of(b) + 1))
             if p[0] == "latest" and self.c.get("old_latest"):
                 with self.lock: n = self.flaky.get("latest", 0); self.flaky["latest"] = n + 1
                 if n < self.c["old_latest"]: out["timestamp"] = hex(int(out["timestamp"], 16) - 1)
