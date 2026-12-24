@@ -1,7 +1,7 @@
 {
   "name": "monwin",
   "description": "When to restart a Monad validator: the pauses between its blocks",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "license": "MIT",
