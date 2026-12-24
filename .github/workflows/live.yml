@@ -1,7 +1,8 @@
 # Once a day: does MONwin still give pauses? It reads servers of others, and they change: on 23 December 2026 most of them stopped giving the
 # round of a block, and 0.1.1 went out that evening with no pauses at all. test/live.mjs asks both programs in both networks, and whether the
-# servers let in a page of another site. It tries four times, five minutes apart. When a run fails, GitHub sends a mail. The box "alarm" is
-# there to see that the mail comes. GitHub switches the schedule off when the repository has had no activity for 60 days.
+# servers let in a page of another site. It tries six times, five minutes apart. When a run fails, GitHub sends a mail. The servers of testnet
+# often turn the machines of GitHub away with HTTP 429: a day with nothing but that ends with a warning and no mail. The box "alarm" is there to
+# see that the mail comes. GitHub switches the schedule off when the repository has had no activity for 60 days.
 name: live
 on:
   schedule:
@@ -21,7 +22,7 @@ jobs:
       matrix:
         who: [109 mainnet, 132 testnet]
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: the alarm
         if: ${{ inputs.alarm }}

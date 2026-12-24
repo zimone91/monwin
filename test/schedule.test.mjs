@@ -460,7 +460,7 @@ jobs:
       matrix:
         who: [109 mainnet, 132 testnet]
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: the alarm
         if: \${{ inputs.alarm }}
