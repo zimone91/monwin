@@ -36,29 +36,29 @@ test('many calls in one', () => {
   const odd = '0x' + [32, 2, 64, 224, 1, 64, 33].map(w).join('') + 'ab'.repeat(33) + '0'.repeat(62) + [1, 64, 32].map(w).join('') + 'cd'.repeat(32);
   assert.deepEqual(unpackResults(odd), ['0x' + 'ab'.repeat(33), '0x' + 'cd'.repeat(32)]);
 });
-test('the README names exactly the servers that the page calls', () => {
-  const text = readFileSync(new URL('../README.md', import.meta.url), 'utf8').match(/connect-src`:\n\n```text\n([^`]+)```/)[1].trim().split('\n');
+test('the manual names exactly the servers that the page calls', () => {
+  const text = readFileSync(new URL('../MANUAL.md', import.meta.url), 'utf8').match(/connect-src`:\n\n```text\n([^`]+)```/)[1].trim().split('\n');
   assert.deepEqual(text, ["'self'", ...Object.values(NETWORKS).flatMap((n) => n.rpc)]);            // 'self' is for the list of names
 });
-test('the README and the page promise nothing that the code does not keep (review of c98b498)', () => {
-  const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8'), readme = read('README.md'), page = read('index.html');
-  for (const [name, text] of [['README.md', readme], ['index.html', page]]) {
+test('the manual and the page promise nothing that the code does not keep (review of c98b498)', () => {
+  const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8'), manual = read('MANUAL.md'), page = read('index.html');
+  for (const [name, text] of [['MANUAL.md', manual], ['index.html', page], ['README.md', read('README.md')]]) {
     for (const gone of ['even by one wei', 'does not tell the round', 'does not leave the page']) assert.ok(!text.includes(gone), `${name} still says "${gone}"`);
-    for (const kept of ['as long as the data from the public RPC is right', 'python3 -m http.server --bind 127.0.0.1']) assert.ok(text.includes(kept), `${name} lacks "${kept}"`);
+    if (name !== 'README.md') for (const kept of ['as long as the data from the public RPC is right', 'python3 -m http.server --bind 127.0.0.1']) assert.ok(text.includes(kept), `${name} lacks "${kept}"`);
   }
-  for (const kept of ['Most servers of the public RPC do not give the round of a block', 'suspiciously small', 'only by comparing the two endpoints']) assert.ok(readme.includes(kept), `README.md lacks "${kept}"`);
-  // one NEED everywhere: the script, the page (chain.js), pauses.py and the command in the README
+  for (const kept of ['Most servers of the public RPC do not give the round of a block', 'suspiciously small', 'only by comparing the two endpoints']) assert.ok(manual.includes(kept), `MANUAL.md lacks "${kept}"`);
+  // one NEED everywhere: the script, the page (chain.js), pauses.py and the command in the manual
   const need = [read('wait-for-pause.sh').match(/^FORM=".* NEED=(\d+) /m)?.[1], read('chain.js').match(/export const NEED = (\d+),/)?.[1], read('pauses.py').match(/^NEED = (\d+) /m)?.[1],
-    readme.match(/\nbash 'wait-for-pause\.sh' NEED=(\d+) /)?.[1]];
+    manual.match(/\nbash 'wait-for-pause\.sh' NEED=(\d+) /)?.[1]];
   assert.deepEqual(need, ['160', '160', '160', '160']);
 });
 
 test('the texts after the second review (Codex, 20 December): what the code does not keep is gone, what it needs is said', () => {
-  const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8'), texts = { 'README.md': read('README.md'), 'index.html': read('index.html') };
+  const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8'), texts = { 'MANUAL.md': read('MANUAL.md'), 'index.html': read('index.html'), 'README.md': read('README.md') };
   const gone = ['any change in the total stake', 'never longer', 'exact round', 'a second or two late', 'off by half a minute', 'sends no request with',
     'until the end of the epoch', 'known to the end of the epoch', 'would end it', 'Everything is read at one block', 'the true chain', 'no address gets into', 'the same list'];
   for (const [name, text] of Object.entries(texts)) for (const g of gone) assert.ok(!text.includes(g), `${name} still says "${g}"`);
-  const kept = { 'README.md': ['No rule of the protocol says so', 'less than two seconds', 'does not wait for them to be final', 'checks neither the network nor the validator',
+  const kept = { 'MANUAL.md': ['No rule of the protocol says so', 'less than two seconds', 'does not wait for them to be final', 'checks neither the network nor the validator',
     'which is a model', 'Node 22 or later', 'from its start until the node is in sync again', 'does not check that the node is in sync',
     'either set of stakes', 'the earliest round in which the next epoch can start', 'end earlier'],
   'index.html': ['from its start until the node is in sync again', 'does not check that', '0.25 seconds', 'the earliest round in which the next epoch can start', 'end earlier'] };
@@ -67,61 +67,61 @@ test('the texts after the second review (Codex, 20 December): what the code does
 
 test('the texts after the third review (Codex, 20 December): no promise beyond the code, and its numbers', () => {
   const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
-  const files = Object.fromEntries(['README.md', 'index.html', 'page.js', 'pauses.py', 'wait-for-pause.sh', 'chain.js'].map((f) => [f, read(f)]));
-  const gone = { 'README.md': ['The rounds are exact', 'Every pause is checked', 'A name that holds an address is written empty', 'does not learn which one',
+  const files = Object.fromEntries(['README.md', 'MANUAL.md', 'index.html', 'page.js', 'pauses.py', 'wait-for-pause.sh', 'chain.js'].map((f) => [f, read(f)]));
+  const gone = { 'MANUAL.md': ['The rounds are exact', 'Every pause is checked', 'A name that holds an address is written empty', 'does not learn which one',
     'the last block of the one before', 'the next one is further ahead', 'the slower one at least 4 rounds'],
   'index.html': ['counts a round as 0.25 seconds and adds'], 'page.js': ['exact round', 'reads the round again every five minutes'], 'pauses.py': ['"Validator %d: %d rounds'],
   'wait-for-pause.sh': ['would end it', 'the wait ends', 'safely in the chain', 'a round never takes less'] };
-  const kept = { 'README.md': ['boundary block', 'those of the four blocks before it and those of the five after it', 'can still be refused',
+  const kept = { 'MANUAL.md': ['boundary block', 'those of the four blocks before it and those of the five after it', 'can still be refused',
     'only when no server of another provider is left', 'does not catch every address', 'whatever ID somebody types', 'Check them yourself',
     'by a pause that starts within seconds', 'names the network and the validator'],
   'index.html': ['The first one names the network and the validator', 'can still be refused', 'no rule of the protocol says so', 'can be in one command and not in the other'],
   'page.js': ['takes no pause that has begun', 'will be yours'],
   'pauses.py': ['at most %d of its rounds', 'the same length asked for', 'by the forecast'], 'wait-for-pause.sh': ['can end it', 'the wait can end', 'Neither is a rule of the protocol'] };
-  for (const [name, list] of Object.entries(gone)) for (const g of list) assert.ok(!files[name].includes(g), `${name} still says "${g}"`);
+  gone['README.md'] = gone['MANUAL.md']; for (const [name, list] of Object.entries(gone)) for (const g of list) assert.ok(!files[name].includes(g), `${name} still says "${g}"`);
   for (const [name, list] of Object.entries(kept)) for (const k of list) assert.ok(files[name].includes(k), `${name} lacks "${k}"`);
-  // the numbers of the README are those of the code: the rounds the script keeps on top of NEED, a round, the clocks of the start signal
+  // the numbers of the manual are those of the code: the rounds the script keeps on top of NEED, a round, the clocks of the start signal
   const sh = (k) => Number(files['wait-for-pause.sh'].match(new RegExp(`\\b${k}=(\\d+)`))?.[1]), fast = sh('FAST_MS'), clocks = (sh('AHEAD_MS') + fast) / fast;
-  const readme = files['README.md'], extra = sh('CLEAR') + clocks + sh('HANDOFF');
-  assert.ok(readme.includes(`holds \`NEED\` and ${extra} rounds more`) && readme.includes(`${sh('CLEAR')} rounds for your last block`) && readme.includes(`${clocks} for the clocks`)
-    && readme.includes(`${sh('HANDOFF')} (a second)`), `README.md: the rounds on top of NEED are ${sh('CLEAR')} + ${clocks} + ${sh('HANDOFF')} = ${extra} in the script`);
-  assert.ok(readme.includes(`counts a round as ${fast / 1000} seconds`), `README.md: the script counts a round as ${fast / 1000} s`);
+  const manual = files['MANUAL.md'], extra = sh('CLEAR') + clocks + sh('HANDOFF');
+  assert.ok(manual.includes(`holds \`NEED\` and ${extra} rounds more`) && manual.includes(`${sh('CLEAR')} rounds for your last block`) && manual.includes(`${clocks} for the clocks`)
+    && manual.includes(`${sh('HANDOFF')} (a second)`), `MANUAL.md: the rounds on top of NEED are ${sh('CLEAR')} + ${clocks} + ${sh('HANDOFF')} = ${extra} in the script`);
+  assert.ok(manual.includes(`counts a round as ${fast / 1000} seconds`), `MANUAL.md: the script counts a round as ${fast / 1000} s`);
 });
 
 test('the texts after the fourth review (Codex, 20 December): the conditions of the code, and its numbers', async () => {
   const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
-  const files = Object.fromEntries(['README.md', 'index.html', 'page.js', 'pauses.py', 'wait-for-pause.sh', 'test/fixtures/record-border.mjs'].map((f) => [f, read(f)]));
-  const gone = { 'README.md': ['further ahead than any schedule', 'the last block of the running epoch', 'If any of this is missing', 'If the clock is off by more, or a server lags by more',
+  const files = Object.fromEntries(['README.md', 'MANUAL.md', 'index.html', 'page.js', 'pauses.py', 'wait-for-pause.sh', 'test/fixtures/record-border.mjs'].map((f) => [f, read(f)]));
+  const gone = { 'MANUAL.md': ['further ahead than any schedule', 'the last block of the running epoch', 'If any of this is missing', 'If the clock is off by more, or a server lags by more',
     'A list of another validator of the same network is not.', 'from the round after the newest one', 'but not before your block is out'],
   'index.html': ['Pick a pause to hear when it starts and when it ends.'], 'page.js': ['does not tell the round now for sure'], 'pauses.py': ['at most %d rounds until then'],
   'wait-for-pause.sh': ['shows your last round before the pause four rounds back'], 'test/fixtures/record-border.mjs': ['about a hundred calls'] };
-  const kept = { 'README.md': ['round 1061 is too late', 'whether or not your own block is in the log', 'It does not go on to the next pause of the list',
+  const kept = { 'MANUAL.md': ['round 1061 is too late', 'whether or not your own block is in the log', 'It does not go on to the next pause of the list',
     'block 50,000 × N − 1 of epoch N', 'does not make the list younger', 'five minutes or more apart', 'may pass', 'bash 5 or later, for `EPOCHREALTIME`',
     'nothing stops the script for more than a second'],
   'index.html': ['It needs Linux and bash 5 or later', 'when the length is 4 minutes'],
   'page.js': ['The next one starts at about'],
   'pauses.py': ['at most %d of its rounds from that block', '657 rounds or more, as wait-for-pause.sh needs with NEED=160'], 'wait-for-pause.sh': ['4 to 60 rounds past your last round', 'bash 5 or later, for EPOCHREALTIME'] };
-  for (const [name, list] of Object.entries(gone)) for (const g of list) assert.ok(!files[name].includes(g), `${name} still says "${g}"`);
+  gone['README.md'] = gone['MANUAL.md']; for (const [name, list] of Object.entries(gone)) for (const g of list) assert.ok(!files[name].includes(g), `${name} still says "${g}"`);
   for (const [name, list] of Object.entries(kept)) for (const k of list) assert.ok(files[name].includes(k), `${name} lacks "${k}"`);
   // the numbers of the texts are those of the code: the script, and the pauses that the command holds (chain.js)
-  const { NEED, TAKES } = await import('../chain.js'), readme = files['README.md'];
+  const { NEED, TAKES } = await import('../chain.js'), manual = files['MANUAL.md'];
   const sh = (k) => Number(files['wait-for-pause.sh'].match(new RegExp(`\\b${k}=(\\d+)`))?.[1]);
-  assert.ok(readme.includes(`at least ${sh('CLEAR')} past your last round, whether or not`) && readme.includes(`more than ${sh('LATE')} rounds after your last round`)
-    && readme.includes(`round ${1000 + sh('LATE') + 1} is too late`) && readme.includes(`more than ${sh('FAR').toLocaleString('en')} rounds after the round in the log`),
-    `README.md: the script goes by CLEAR ${sh('CLEAR')}, LATE ${sh('LATE')} and FAR ${sh('FAR')}`);
-  for (const f of ['README.md', 'index.html']) assert.ok(files[f].includes(`${TAKES} rounds or more`) && files[f].includes(`NEED=${NEED}`), `${f}: the command holds pauses of ${TAKES} rounds or more, for NEED=${NEED}`);
+  assert.ok(manual.includes(`at least ${sh('CLEAR')} past your last round, whether or not`) && manual.includes(`more than ${sh('LATE')} rounds after your last round`)
+    && manual.includes(`round ${1000 + sh('LATE') + 1} is too late`) && manual.includes(`more than ${sh('FAR').toLocaleString('en')} rounds after the round in the log`),
+    `MANUAL.md: the script goes by CLEAR ${sh('CLEAR')}, LATE ${sh('LATE')} and FAR ${sh('FAR')}`);
+  for (const f of ['MANUAL.md', 'index.html']) assert.ok(files[f].includes(`${TAKES} rounds or more`) && files[f].includes(`NEED=${NEED}`), `${f}: the command holds pauses of ${TAKES} rounds or more, for NEED=${NEED}`);
 });
 
 test('the texts after the fifth review (Codex, 21 December): what the code no longer does is gone, its conditions and numbers are said', async () => {
   // the fourth review held "an end may be any round in doubt": since the fifth, an end in doubt is the validator's by one set at least
   const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
-  const files = Object.fromEntries(['README.md', 'index.html', 'page.js', 'pauses.py', 'wait-for-pause.sh'].map((f) => [f, read(f)]));
-  const gone = { 'README.md': ['music from other apps stops', 'The pause has started. One last check', 'the last block of the old epoch', 'an end may be any round in doubt',
+  const files = Object.fromEntries(['README.md', 'MANUAL.md', 'index.html', 'page.js', 'pauses.py', 'wait-for-pause.sh'].map((f) => [f, read(f)]));
+  const gone = { 'MANUAL.md': ['music from other apps stops', 'The pause has started. One last check', 'the last block of the old epoch', 'an end may be any round in doubt',
     'and when it ends. |', 'the newest round from the newest block when both servers give it'],
   'index.html': ['to hear a sound a minute before it, when the chain shows that it has started, and when it ends'],
   'page.js': ['The table shows the shorter ones', 'began without a signal', 'learned too late', 'The pause you picked has started.'],
   'pauses.py': ['the newest round is about'], 'wait-for-pause.sh': ['The pause has started. One last check', 'only $(( to - now - lag - HANDOFF ))'] };
-  const kept = { 'README.md': ['whose first round is still ahead', 'On a narrow screen the table hides their rounds', 'counted up to the next millisecond',
+  const kept = { 'MANUAL.md': ['whose first round is still ahead', 'On a narrow screen the table hides their rounds', 'counted up to the next millisecond',
     'the whole delay from its last look at the clock to your command has to fit into that second',
     'compared first, before any server is asked again or replaced', 'there are no pauses at all', 'the round of the boundary block', 'every start that is possible counts',
     'an end may be a round in doubt, as long as at least one of the two sets of stakes gives it to the validator', 'on whichever of two clocks says more',
@@ -131,27 +131,27 @@ test('the texts after the fifth review (Codex, 21 December): what the code no lo
   'pauses.py': ['whose first round is still ahead', 'the newest block both servers had, %d, is in round %d'],
   'wait-for-pause.sh': ['Checking whether the command may run.', 'rounds of the pause are left after the margins', 'whose first round is still ahead and that holds NEED',
     'nothing\n# holds the script for more than a second between its last check and your command'] };
-  for (const [name, list] of Object.entries(gone)) for (const g of list) assert.ok(!files[name].includes(g), `${name} still says "${g}"`);
+  gone['README.md'] = gone['MANUAL.md']; for (const [name, list] of Object.entries(gone)) for (const g of list) assert.ok(!files[name].includes(g), `${name} still says "${g}"`);
   for (const [name, list] of Object.entries(kept)) for (const k of list) assert.ok(files[name].includes(k), `${name} lacks "${k}"`);
   // the numbers of the texts are those of the code: the limits of the list of versions
-  const num = (k) => Number(files['page.js'].match(new RegExp(`\\b${k} = (\\d+)`))?.[1]), readme = files['README.md'];
+  const num = (k) => Number(files['page.js'].match(new RegExp(`\\b${k} = (\\d+)`))?.[1]), manual = files['MANUAL.md'];
   assert.deepEqual([num('OLD'), num('DRIFT')], [1800, 300], 'page.js: the texts say half an hour and five minutes for OLD and DRIFT');
-  assert.ok(readme.includes('half an hour old or older') && readme.includes('five minutes or more in the future') && readme.includes('five minutes or more apart'), 'README.md: the limits of the list of versions');
+  assert.ok(manual.includes('half an hour old or older') && manual.includes('five minutes or more in the future') && manual.includes('five minutes or more apart'), 'MANUAL.md: the limits of the list of versions');
 });
 
 test('the texts after the sixth review (Codex, 21 December): nothing is left of the sound, the watch and the reading in the background, and nothing sends a person to restart by hand', () => {
   const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
-  const files = Object.fromEntries(['README.md', 'index.html', 'page.js', 'pauses.py', 'page.css', 'chain.js'].map((f) => [f, read(f)]));
-  const gone = { 'README.md': ['sound', 'start signal', 'picked pause', 'pause you picked', 'pause is picked', 'Pick one', 'every five minutes while', 'Copy the element', 'in a pretend world'],
+  const files = Object.fromEntries(['README.md', 'MANUAL.md', 'index.html', 'page.js', 'pauses.py', 'page.css', 'chain.js'].map((f) => [f, read(f)]));
+  const gone = { 'MANUAL.md': ['sound', 'start signal', 'picked pause', 'pause you picked', 'pause is picked', 'Pick one', 'every five minutes while', 'Copy the element', 'in a pretend world'],
     'index.html': ['sound', 'start signal', 'picked', 'Pick a pause to', 'rw-hint', 'rw-off'],
     'page.js': ['sound', 'picked', 'start signal', 'CustomEvent', 'reads the chain again every five minutes', 'visible or a pause'],
     'pauses.py': ['pause is picked'], 'page.css': ['rw-pick', 'rw-on', 'rw-sound'], 'chain.js': ['readAgain', 'roundNow', 'follows(', 'setWait', 'the watch'] };
-  const kept = { 'README.md': ['Do not act by what you see there', 'goes by the round itself, from the log of the node',
+  const kept = { 'MANUAL.md': ['Do not act by what you see there', 'goes by the round itself, from the log of the node',
       'only when you press Show pauses', 'when the reading ended and how long ago that was', 'Press Show pauses again', 'Keep it a page of its own'],
     'index.html': ['Do not act by what you see there', 'goes by the round itself, from the log of your node',
       'when the length is 4 minutes'],
     'page.js': ['ago. The page does not read the chain again by itself: press Show pauses for a new reading.'] };
-  for (const [name, list] of Object.entries(gone)) for (const g of list) assert.ok(!files[name].includes(g), `${name} still says "${g}"`);
+  gone['README.md'] = gone['MANUAL.md']; for (const [name, list] of Object.entries(gone)) for (const g of list) assert.ok(!files[name].includes(g), `${name} still says "${g}"`);
   for (const [name, list] of Object.entries(kept)) for (const k of list) assert.ok(files[name].includes(k), `${name} lacks "${k}"`);
 });
 
@@ -159,13 +159,13 @@ test('the texts after the sixth review (Codex, 21 December): nothing is left of 
 // its own place, in the order of its parts, and with the numbers of the code, not anywhere in the file
 test('the texts of round 9: a forecast on the page, the script that runs the command, what is compared, what the script reads and needs, each in its place with the numbers of the code', () => {
   const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
-  const readme = read('README.md'), html = read('index.html'), sh = read('wait-for-pause.sh'), js = read('chain.js'), py = read('pauses.py'), page = read('page.js');
+  const readme = read('README.md'), manual = read('MANUAL.md'), html = read('index.html'), sh = read('wait-for-pause.sh'), js = read('chain.js'), py = read('pauses.py'), page = read('page.js');
   const num = (src, re) => { const m = src.match(re); assert.ok(m, `no ${re}`); return Number(m[1]); };
   const BACK = num(js, /\bBACK = \[(\d+)/), LAG = num(js, /\bLAG = (\d+)/), SKEW = num(js, /\bSKEW = (\d+)/), BEHIND = num(js, /\bBEHIND = (\d+)/), LOOK = num(js, /\bLOOK = (\d+)/), MID = LOOK / 2 - 1, LEAD = LOOK - 1 - MID + num(js, /\bFIRST = (\d+)/) / 2 - 1, FURTHER = num(js, /\bFURTHER = (\d+)/), SPARE = num(js, /\bSPARE = (\d+)/), STILL = num(js, /\bSTILL = (\d+)/), BACKS = js.match(/\bBACK = \[([\d, ]+)\]/)[1].split(', ').map(Number), ROWS = num(py, /CLEAR, ROWS = \d+, (\d+)/);
   const SHORT = num(py, /int\(args\[2\]\) if len\(args\) > 2 else (\d+)/), CLEAR = num(sh, /^CLEAR=(\d+)/m), LATE = num(sh, /LATE=(\d+)/), HANDOFF = num(sh, /^HANDOFF=(\d+)/m);
   const FAST = num(sh, /FAST_MS=(\d+)/), AHEAD = num(sh, /AHEAD_MS=(\d+)/), clocks = Math.floor((AHEAD + FAST) / FAST), two = ['', 'one', 'two', 'three'][AHEAD / 1000];
   const inOrder = (where, text, parts) => { assert.ok(text, `no ${where}`); let at = 0; for (const x of parts) { const i = text.indexOf(x, at); assert.ok(i >= 0, `${where} lacks, or not in its order: "${x}"`); at = i + x.length; } };
-  const lines = readme.split('\n'), line = (start) => lines.find((l) => l.startsWith(start)), tag = (has) => html.split('\n').find((l) => l.includes(has));
+  const lines = manual.split('\n'), line = (start) => lines.find((l) => l.startsWith(start)), tag = (has) => html.split('\n').find((l) => l.includes(has));
   inOrder('the row of pauses.py', line('| `pauses.py` |'), [`It lists the first ${ROWS} pauses ahead that are long enough in seconds, ${SHORT / 60} minutes by default`, 'Its last two lines are the command for the node, as the page writes it',
     `the first ${ROWS} in the order of time whose first round is still ahead by the forecast and that hold ${chain.TAKES} rounds or more, as \`wait-for-pause.sh\` needs with \`NEED=${chain.NEED}\``, 'The script checks them again by the log of the node',
     'With the same data, the same length of a round and the same length asked for, they give the same command', 'Each counts from its own reading', 'by a pause that starts within seconds',
@@ -204,7 +204,7 @@ test('the texts of round 9: a forecast on the page, the script that runs the com
   const fails = (q) => `If a step fails, the script itself has to go back to the old version and start the node, because nobody is there to do it. Try both ways on testnet, and set ${q('NEED')} to the longer one.`;
   const tick = (x) => '`' + x + '`', code = (x) => `<code>${x}</code>`;
   assert.ok(readFileSync(new URL('../page.css', import.meta.url), 'utf8').includes('\n.rw code { overflow-wrap: anywhere; }\n'), 'the sum, one word of 64 signs, widens a narrow page');
-  whole(readme, ['| `wait-for-pause.sh` | Runs on the node, waits until a pause starts, then runs your command. |'], 'the row of the script in README.md');
+  whole(manual, ['| `wait-for-pause.sh` | Runs on the node, waits until a pause starts, then runs your command. |'], 'the row of the script in MANUAL.md');
   whole(html, ['    <p>The times above are a forecast. A small script on the node is what decides: it reads the round from the log of the node and runs your command when the pause has started.</p>'], 'the first words on the script in index.html');
   // a copy with a sign lost in its middle can pass any other test (4 of the twelfth review): the sum of the file as it is here, in both places
   const SUM = createHash('sha256').update(readFileSync(new URL('../wait-for-pause.sh', import.meta.url))).digest('hex');
@@ -215,7 +215,7 @@ test('the texts of round 9: a forecast on the page, the script that runs the com
     + `${q('wait-for-pause.sh')} ends before the wait if there is no file of that name. It takes any file that is there, so compare the name in ${q('RUN')} with the name of your file before you paste. It does not look again, so do not change or move either file until your command has ended.`;
   const [, CODE_URL] = readFileSync(new URL('../page.js', import.meta.url), 'utf8').match(/^const CODE_URL = '(https:\/\/github\.com\/[^']+)';/m);
   const TMUX = 'Open tmux on the node as root, in the folder of the script. The wait can take hours, and a lost connection can end it.';
-  whole(readme, [`2. Copy ${tick('wait-for-pause.sh')} to the node. ${copied(tick)}`, `3. ${TMUX}`, '4. Paste the command. For a plain restart:'], 'the steps 2 and 3 of README.md');
+  whole(manual, [`2. Copy ${tick('wait-for-pause.sh')} to the node. ${copied(tick)}`, `3. ${TMUX}`, '4. Paste the command. For a plain restart:'], 'the steps 2 and 3 of MANUAL.md');
   whole(html, [`      <li>Copy <a href="wait-for-pause.sh" download>wait-for-pause.sh</a> to the node. ${copied(code, `<a href="${CODE_URL}/commits/main/wait-for-pause.sh">Its history</a> is on GitHub. `)}</li>`, `      <li>${TMUX}</li>`], 'the steps 1 and 2 of index.html');
   // every line that a person copies to a terminal, whole, and what stands beside it: the restart, the upgrade, the header of the script, the example that it
   // gives when it refuses a line, and the command of the page. The script runs the command itself (the twelfth review): behind && it ran on any exit 0.
@@ -231,15 +231,15 @@ test('the texts of round 9: a forecast on the page, the script that runs the com
   // its first line is that of the page, and it is true: by the stakes of that epoch both pauses are those of that validator
   const f = F.epochs[0], WHOSE = `# ${f.network}, validator ${f.id}`, turns = new Schedule(f.validators.map(([id, key, stake]) => ({ id, key, stake: BigInt(stake) })));
   for (const [a, b] of [rounds.slice(0, 2), rounds.slice(2), [from, to]]) assert.deepEqual(turns.roundsOf(f.id, a, b + 1), [a, b], `${a}-${b} is no pause of validator ${f.id}`);
-  assert.deepEqual(readme.split('```').filter((b) => b.startsWith('bash\n')).map((b) => b.slice(5, -1)), [`${WHOSE}\n${PLAIN}`, `${WHOSE}\n${UPGRADE}`], 'the commands of README.md');
+  assert.deepEqual(manual.split('```').filter((b) => b.startsWith('bash\n')).map((b) => b.slice(5, -1)), [`${WHOSE}\n${PLAIN}`, `${WHOSE}\n${UPGRADE}`], 'the commands of MANUAL.md');
   assert.deepEqual(html.match(/<pre\b.*<\/pre>/g), ['<pre id="rw-code">Type your validator ID above, then the command stands here.</pre>', `<pre>${FORM}</pre>`], 'the commands of index.html');
-  assert.ok(page.includes('`# ${shown.net}, validator ${shown.id}\\nbash \'wait-for-pause.sh\' NEED=${NEED} "PAUSES=${code.map((p) => `${p.from}-${p.to}`).join(\' \')}" "RUN=' + RESTART + '"`'), 'the command that page.js writes is not that of README.md');
+  assert.ok(page.includes('`# ${shown.net}, validator ${shown.id}\\nbash \'wait-for-pause.sh\' NEED=${NEED} "PAUSES=${code.map((p) => `${p.from}-${p.to}`).join(\' \')}" "RUN=' + RESTART + '"`'), 'the command that page.js writes is not that of MANUAL.md');
   assert.equal(sh.split('\n')[5], `#   ${PLAIN}`, 'the command in the header of the script'); assert.ok(sh.includes(`\nFORM="give NEED, PAUSES and RUN, in this order, for example: ${PLAIN.replaceAll('"', '\\"')}"\n`), 'the example of the script when it refuses a line');
   assert.deepEqual(sh.match(/RUN=bash [^"\\ ]*/g), ['RUN=bash ./my-upgrade.sh'], 'the example of the script for a file of your own');
   // the line on the sum of an upgrade of one's own is not one to copy: without its start it would run that file (3 of the thirteenth review)
-  for (const [name, src] of [['README.md', readme], ['index.html', html]]) assert.doesNotMatch(src, /sha256sum my-|sha256sum <?[^<`]*my-upgrade/, `${name} has a line whose end is the file of the upgrade`);
+  for (const [name, src] of [['README.md', readme], ['MANUAL.md', manual], ['index.html', html]]) assert.doesNotMatch(src, /sha256sum my-|sha256sum <?[^<`]*my-upgrade/, `${name} has a line whose end is the file of the upgrade`);
   // nothing is left of the line that ran the command itself, nor of what it needed: braces, env, setsid, a try without a list, no sudo
-  for (const [name, src] of [['README.md', readme], ['index.html', html], ['pauses.py', py], ['page.js', page], ['the header of the script', sh.slice(0, sh.indexOf('set -uo pipefail')).replace('timeout, setsid and python3', '')]])
+  for (const [name, src] of [['README.md', readme], ['MANUAL.md', manual], ['index.html', html], ['pauses.py', py], ['page.js', page], ['the header of the script', sh.slice(0, sh.indexOf('set -uo pipefail')).replace('timeout, setsid and python3', '')]])
     for (const g of [/pause\.sh[^\n]*&(amp;)?&/, /(after|behind) (`|<code>)?&(amp;)?&/, /env NEED/, /\bsetsid\b/, /the braces make/i, /without a list/i, /\bsudo\b/, /right after it/i, /the script returns/i, /does nothing, or/i, /in any order/i, /it can leave the node stopped/i, /if the line was cut/i, /your command does not run:/i, /no part of the line/i, /a part lost/i, /takes no settings/i, /bash wait-for-pause\.sh NEED/, /bash my-upgrade/, /cannot tell that a digit/i, /shows at once/i, /last line with/i, /\bgrep -a/, /the wait you mean/i, /did not begin/i, /nobody can see/i, /as soon as it has the whole line/i]) assert.doesNotMatch(src, g, `${name} still has words of the command behind &&`);
   // the braces: the first line after #!, and the last one (the ninth to eleventh reviews and we missed what a copy cut short does without them)
   assert.match(sh, /^#!\/bin\/bash\n\{ .*\n[^]*\nexec setsid .*\n\}\n$/, 'the script does not stand in braces as a whole');
@@ -263,7 +263,7 @@ test('the texts of round 9: a forecast on the page, the script that runs the com
   const SIGNS = '/ . _ @ : = + -'; assert.ok(sh.includes(`[[ $RUN =~ ^[A-Za-z0-9${SIGNS.replaceAll(' ', '')}]+(`), 'the signs that RUN may have');
   const apart = (q) => `Write the command in plain words, with only letters, digits and ${q(SIGNS)}. No shell reads it, so anything else goes into a script of your own. ` + 'The terminal has no part in it: no key stops it, and neither does a closed window. It cannot ask you anything either. A question gets no answer, and an upgrade that asks one can end there with the node stopped. '
     + `It runs in the folder where you started the script. What it prints goes to ${q('wait-for-pause.log')} there, and ${q('tail -f wait-for-pause.log')} shows it.`;
-  whole(readme, ['4. Paste the command. For a plain restart:', '', '```bash', WHOSE, PLAIN, '```', '', 'Leave out `monad-rpc` if your node does not run it. This restart starts the services again and does not check that the node is in sync.', '', CHANGE, '', pasted(tick, '`>`'), '',
+  whole(manual, ['4. Paste the command. For a plain restart:', '', '```bash', WHOSE, PLAIN, '```', '', 'Leave out `monad-rpc` if your node does not run it. This restart starts the services again and does not check that the node is in sync.', '', CHANGE, '', pasted(tick, '`>`'), '',
     `${need} is how many seconds your command needs, from its start until the node is in sync again. The ${chain.NEED} here is our plain restart of 77 seconds with room to spare. `
     + `An upgrade, a reboot or a long sync takes longer: measure it on your own node and set ${need} to that, for example \`NEED=300\`. The script counts a round as ${FAST / 1000} seconds (see Limits). `
     + `It takes the first pause ahead that holds ${need} and ${HANDOFF + CLEAR + clocks} rounds more, and skips shorter ones: ${CLEAR} rounds for your last block to get out, ${clocks} for the clocks (${two} seconds and a round) and ${second} for the step to your command. `
@@ -273,7 +273,7 @@ test('the texts of round 9: a forecast on the page, the script that runs the com
     '**`RUN` is your command, and it runs by itself when the pause starts.** You may be away by then, so it has to bring the node back and check that it is in sync. ' + apart(tick)
     + ' A command that only stops the node would leave it down.', '', there(tick), '', lost(tick).first, '', ...lost(tick).work.map((x, i) => `${i + 1}. ${x}`), '', lost(tick).then, '', `3. ${lost(tick).look}`, '', lost(tick).cases, '', ...lost(tick).ends.map((x) => `- ${x}`), '', lost(tick).last, '',
     `For an upgrade, write a script that stops the node, installs the new version and starts it again. ${fails(tick)} ${own(tick)}`, '', `${file(tick)} Put the script into \`RUN\`. This one has a pause that holds 300 seconds:`, '', '```bash', WHOSE, UPGRADE, '```', '',
-    'Read the release notes, prepare the config and download the packages before the wait, so that the stop stays short.', ''], 'the restart and the upgrade of README.md');
+    'Read the release notes, prepare the config and download the packages before the wait, so that the stop stays short.', ''], 'the restart and the upgrade of MANUAL.md');
   whole(html, ['    <p>Leave out <code>monad-rpc</code> if your node does not run it.</p>', `    <p>${CHANGE}</p>`, `    <p>${pasted(code, '<code>&gt;</code>')}</p>`, '    <p><code>NEED</code> is how many seconds your command needs, from its start until the node is in sync again. ' + `A plain restart of ours took 77 seconds, so ${chain.NEED} leaves room. `
     + 'An upgrade, a reboot or a long sync takes longer: measure it on your own node and set <code>NEED</code> to that. The script skips a pause that leaves less than <code>NEED</code> after its start. '
     + `It assumes that a round takes at least ${FAST / 1000} seconds and that the clocks differ by less than ${two} seconds; no rule of the protocol says so. `
@@ -293,14 +293,14 @@ test('the texts of round 9: a forecast on the page, the script that runs the com
     'an error, an empty result or no answer at all in one call takes nothing from the others', 'The whole answer is refused when a part of it is not JSON-RPC 2.0, has a wrong id or repeats an id', 'compared first, before any server is asked again or replaced',
     'gets a second try, then another one takes its place', 'a field that cannot be read, it also gets a second try, then gives its place, and both read those blocks again']);
   // 0.1.2: nothing goes by slotNumber any more, and what the calculation goes by in its place is said with its numbers
-  assert.doesNotMatch(readme + html + py + js + page, /slotNumber/, 'a text or a program still goes by slotNumber');
+  assert.doesNotMatch(readme + manual + html + py + js + page, /slotNumber/, 'a text or a program still goes by slotNumber');
   inOrder('the paragraph on the round of a block', line('Most servers of the public RPC do not give the round of a block'), ['takes it from none of them and works it out from the authors', 'The author of a block led its round, and the authors of a group of blocks in a row', 'Each block stands in a later round than the one before it',
     'the times of the blocks limit how many: from the first of a group to the last', `no more than fit at ${FAST / 1000} seconds a round, with ${['', 'one', 'two'][SPARE]} seconds to spare`, 'No rule of the protocol says so', 'Every way to place a group counts',
     'keeps the first and the last of them', 'If a group fits nowhere, or if ten blocks fit in two places further apart than they can reach, there are no pauses at all']);
   inOrder('the paragraph on the first group', line('The first group is'), [`The first group is ${['', 'forty'][num(js, /\bFIRST = (\d+)/) - 39]} blocks in a row, about ${BACKS[0]} blocks before the newest one, or about ${BACKS[1]} or ${BACKS[2]} in the first minutes of an epoch`, 'from a block whose round is written in the code', 'That search ends once it has found a place that fits and tried the ones that overlap it', 'Everything after it goes by the round of the middle block of the group',
     'has to be long enough to fit its own place alone', 'At a wrong place forty rounds would need the right leaders, in the right order, by chance', 'By the stakes of 24 December 2026 two rounds had the same leader once in 65 times on mainnet and once in 185 on testnet',
     `As long as that happens no more often than once in ${1 / num(js, /\bSQUARES = ([\d.]+)/)} times, the chance that forty blocks fit a wrong place anywhere in the search is below one in a hundred billion`, 'If it is more often, MONwin gives no pauses', 'If the authors leave the middle block in more than one round, there are no pauses either, and a reading a little later takes other blocks']);
-  // the chance that the README tells: 40 of the rounds that 15 seconds allow, chosen in every way in both places, at the largest sum of squares that is taken
+  // the chance that the manual tells: 40 of the rounds that 15 seconds allow, chosen in every way in both places, at the largest sum of squares that is taken
   const span = Math.floor((STILL + SPARE) / (FAST / 1000)) + 1, first = num(js, /\bFIRST = (\d+)/); let ways = 1; for (let i = 0; i < first; i++) ways *= (span - i) / (first - i);
   assert.ok(FURTHER * ways ** 2 * num(js, /\bSQUARES = ([\d.]+)/) ** first < 1e-11, 'the chance of a wrong place is above one in a hundred billion');
   inOrder('the paragraph on the newest blocks', line('The newest ten blocks are looked for from there'), ['a sample of the stakes: wrong stakes can still give the right authors for a few blocks',
@@ -350,10 +350,11 @@ test('the texts of round 9: a forecast on the page, the script that runs the com
     'Do not restart by the times printed here: they are a forecast. The script goes by the round in that log and runs your command when the pause has begun.']);
   // whatever is said of Ctrl-C is this and nothing beside it: the key can reach the node late (what no test noticed, 2, the twelfth review)
   const said = (src) => (src.replace(/<[^>]*>/g, '').match(/[^.\n]*\bctrl-?c\b[^.\n]*\./gi) ?? []).map((x) => x.trim()), CTRL_C = (prompt) => [`At the prompt ${prompt} the line is not whole: press Ctrl-C and paste both lines again.`, 'Ctrl-C ends the wait only if it reaches the node before the last check.'];
-  for (const [name, src, want] of [['README.md', readme, CTRL_C('`>`')], ['index.html', html, CTRL_C('&gt;')], ['pauses.py', py, []], ['page.js', page, []], ['wait-for-pause.sh', sh, []]]) assert.deepEqual(said(src), want, `what ${name} says of Ctrl-C`);
+  for (const [name, src, want] of [['MANUAL.md', manual, CTRL_C('`>`')], ['index.html', html, CTRL_C('&gt;')], ['pauses.py', py, []], ['page.js', page, []], ['wait-for-pause.sh', sh, []]]) assert.deepEqual(said(src), want, `what ${name} says of Ctrl-C`);
+  for (const x of said(readme)) assert.ok(CTRL_C('`>`').includes(x), `README.md says of Ctrl-C what the manual does not: ${x}`);
   // no place is left where a person acts by the times of the page: the advice of the earlier rounds, wherever it stood, and "at most" where the start of a pause is told
   // the recipe for a restart by hand, in any of its words, wherever it stands; the script too: its header, and what it says
-  for (const [name, src] of [['README.md', readme], ['index.html', html], ['pauses.py', py], ['page.js', page], ['wait-for-pause.sh', sh]])
+  for (const [name, src] of [['README.md', readme], ['MANUAL.md', manual], ['index.html', html], ['pauses.py', py], ['page.js', page], ['wait-for-pause.sh', sh]])
     for (const g of [/by hand only/i, /reaches 0/, /reach 0/, /shows? (0|zero)/i, /latest (start|moment)/, /wait for the next one, at/, /last five minutes/, /cannot time/, /without the script/, /restart now/i, /(script|pause\.sh\S*) says when/i, /node ask/i, /read -r?t/, /press enter/i, /by hand too/i,
       /the question comes/i, /for your answer/i, /as your answer/i, /later answer/i, /to restart by hand,/i, /only well before/i, /stop waiting/i])
       assert.doesNotMatch(src, g, `${name} still tells a person to act by the page, or by words that can reach a screen late`);
@@ -364,11 +365,11 @@ test('the texts of round 9: a forecast on the page, the script that runs the com
   for (const g of ['Whatever both servers give is compared first', 'counted from the newest round of their own reading', 'catches a server that is wrong alone. If',
     'from the moment the page asked for that block', 'makes it shorter, not longer', 'both read the chain at about the same time', 'counted from the moment the page read the chain',
     'the ones the script takes with', 'the ones that `wait-for-pause.sh` takes with', 'shortly before the pause', 'Both bounds count with one length of a round', 'each time because the chain slowed down', 'the only ones that'])
-    assert.ok(!readme.includes(g), `README.md still says "${g}"`);
+    for (const [name, src] of [['MANUAL.md', manual], ['README.md', readme]]) assert.ok(!src.includes(g), `${name} still says "${g}"`);
   for (const [name, src] of [['index.html', html], ['pauses.py', py], ['page.js', page], ['wait-for-pause.sh', sh]])
     for (const g of ['both read the chain at about the same time', 'known only to', 'the script finds no round and refuses', 'the ones the script takes with', 'shortly before the pause']) assert.ok(!src.includes(g), `${name} still says "${g}"`);
   // the forecast is a forecast: no text promises more (the lead's addition 1 to the plan of round 8)
-  for (const [name, src] of [['README.md', readme], ['index.html', html], ['pauses.py', py], ['page.js', page], ['wait-for-pause.sh', sh], ['chain.js', js]])
+  for (const [name, src] of [['README.md', readme], ['MANUAL.md', manual], ['index.html', html], ['pauses.py', py], ['page.js', page], ['wait-for-pause.sh', sh], ['chain.js', js]])
     assert.ok(!/\b(surely|certainly)\b/i.test(src), `${name} says "${src.match(/\b(surely|certainly)\b/i)?.[0]}"`);
   assert.ok(!py.replace(/\s+/g, ' ').includes('Both programs check the pauses against the round at the moment they show them'), 'pauses.py still says that both check the pauses at the moment they show them');
 });
@@ -432,5 +433,25 @@ jobs:
         if: \${{ !cancelled() }}
         run: bash test/wait.test.sh
 `);
+});
+
+// ---- since 24 December 2026 the README is short, and MANUAL.md has the text that stood there. What a person copies from the README is what the manual gives,
+// and the header of the script sends to its Limits
+test('the README: the sum of the script, the commands of the manual, both assumptions under Limits, links that lead somewhere, and 1,000 words at most', () => {
+  const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8'), readme = read('README.md'), manual = read('MANUAL.md'), sh = read('wait-for-pause.sh');
+  // the sum of the file as it is here, and no other sum; the lines for the node, the restart first, then the upgrade
+  assert.deepEqual(readme.match(/\b[0-9a-f]{64}\b/g), [createHash('sha256').update(readFileSync(new URL('../wait-for-pause.sh', import.meta.url))).digest('hex')], 'the sum of the script in README.md');
+  const commands = (text) => (text.match(/```[a-z]*\n[^`]*```/g) ?? []).filter((x) => x.includes('pause.sh'));
+  assert.equal(commands(manual).length, 2); assert.deepEqual(commands(readme), commands(manual), 'the commands of README.md are not those of MANUAL.md, in their order');
+  assert.ok(commands(readme)[0].includes(`NEED=${chain.NEED} `), `the restart is not for NEED=${chain.NEED}`);
+  // the header of the script names this part for its two assumptions
+  assert.ok(sh.includes('(see Limits in the README)')); const parts = readme.split(/\n(?=## )/), limits = parts.filter((x) => x.startsWith('## Limits\n')); assert.equal(limits.length, 1, 'README.md has no part Limits, or more than one');
+  const num = (k) => Number(sh.match(new RegExp(`\\b${k}=(\\d+)`))[1]);
+  for (const x of [`at least ${num('FAST_MS') / 1000} seconds`, `less than ${['', 'one', 'two', 'three'][num('AHEAD_MS') / 1000]} seconds`]) assert.ok(limits[0].includes(x), `the Limits of README.md lack "${x}"`);
+  // every link to a file of ours, and to a part of it, as GitHub names the parts
+  const slug = (h) => h.replace(/^#+ /, '').toLowerCase().replace(/[^\p{L}\p{N}_ -]/gu, '').replaceAll(' ', '-'), to = [...readme.matchAll(/\]\((?!https:\/\/)([^)]*)\)/g)].map((m) => m[1].split('#'));
+  assert.ok(to.some(([file]) => file === 'MANUAL.md'), 'README.md does not lead to MANUAL.md');
+  for (const [file, part] of to) { const text = file ? read(file) : readme; assert.ok(part === undefined || text.split('\n').filter((l) => /^#+ /.test(l)).map(slug).includes(part), `README.md leads to ${file}#${part}, which is not there`); }
+  const words = readme.split(/\s+/).filter(Boolean).length; assert.ok(words <= 1000, `README.md has ${words} words, and the manual is there for more`);
 });
 test('the version of this release', () => assert.equal(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version, '0.1.2'));

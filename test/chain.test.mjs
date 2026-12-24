@@ -549,9 +549,9 @@ test('r6 2.5 the edge of a minute on the command line: the time of a pause is th
   });
 });
 
-// 2.9 of the sixth review: the limit of the command line, from what it prints, against what it says of itself; the README has the same
+// 2.9 of the sixth review: the limit of the command line, from what it prints, against what it says of itself; the manual has the same
 // number (schedule.test.mjs takes it from the code)
-test('r6 2.9 the command line lists the first 12 pauses ahead and says so; the command holds no more, in the order of time, and its note says so (2.11, 11); the README says that number', () =>
+test('r6 2.9 the command line lists the first 12 pauses ahead and says so; the command holds no more, in the order of time, and its note says so (2.11, 11); the manual says that number', () =>
   scene(PLAIN, async (rpc) => {
     const cli = await python({ net: 'mainnet', cli: ['109', 'mainnet', '180'], rpc: rpc.urls, by: rpc.by, since: rpc.since, fixed: true }), out = cli.out ?? JSON.stringify(cli);
     const printed = out.split('\n').filter((l) => /^ {2}\d\d:\d\d UTC /.test(l)), [, said] = out.match(/ahead by the forecast, the first (\d+):/) ?? [];
@@ -563,8 +563,8 @@ test('r6 2.9 the command line lists the first 12 pauses ahead and says so; the c
     assert.ok(listed.some((x) => !pairs.includes(x)) && pairs.some((x) => !listed.includes(x)), `the case of remainder 11 is not there: ${out}`);
     const note = `The command holds only pauses whose first round is still ahead by the forecast and that hold ${TAKES} rounds or more, as wait-for-pause.sh needs with NEED=${NEED}. The script checks them again by the log of the node. Among the pauses of 180 s and longer, it holds the first ${said} such pauses in the order of time.`;
     assert.ok(out.split('\n').includes(note), `the command line does not print "${note}": ${out}`);
-    const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
-    for (const x of [`It lists the first ${said} pauses ahead`, `the first ${said} in the order of time`]) assert.ok(readme.includes(x), `README.md lacks "${x}"`);
+    const manual = readFileSync(new URL('../MANUAL.md', import.meta.url), 'utf8');
+    for (const x of [`It lists the first ${said} pauses ahead`, `the first ${said} in the order of time`]) assert.ok(manual.includes(x), `MANUAL.md lacks "${x}"`);
   }));
 
 // 2.10 of the fifth review: the newest block is read with its time now, so a chain whose times are all from before 2017 is refused there;

@@ -306,7 +306,7 @@ check young-1999999-us-ahead 0 '^fresh -1999$' yg 1699999998.000001 170000000000
 check young-2000000-us-ahead 0 '^fresh -2000$' yg 1699999998.000000 1700000000000
 check young-2000001-us-ahead 1 '' yg 1699999997.999999 1700000000000
 
-# ---- the commands of the README, the restart and the upgrade, and the form of the upgrade on the page, pasted as they stand, with a pretend log, a pretend
+# ---- the commands of the manual, the restart and the upgrade, and the form of the upgrade on the page, pasted as they stand, with a pretend log, a pretend
 # systemctl and a pretend upgrade that only say that they ran. The script runs the command itself since the twelfth review (Codex, 23 December): behind &&
 # it ran on any exit 0, which an empty file gives, a lost & and a line broken in the middle too. The shell has a NEED, a list and a command from before, and
 # none of them may count. The block has a folder of its own
@@ -317,7 +317,7 @@ echo >> "$Q.in"; sleep "${NAP:-0}"; echo >> "$Q"; date +%s%3N > "$Q.at"; r=$((FI
 printf '{"fields":{"message":"proposed_block","round":"%s","block_ts_ms":"%s"}}\n' "$r" "$(date +%s%3N)"
 J
 for name in systemctl reboot; do printf '#!/bin/bash\necho "ran: %s $*"; date +%%s%%3N > "$Q.ran"\n' "$name" > "$D/bin/$name"; done; printf '#!/bin/bash\necho "ran: my-upgrade.sh"\n' > "$D/my-upgrade.sh"; chmod +x "$D"/bin/* "$D/my-upgrade.sh"
-commands() { awk -v n="$1" '/^```bash$/ { i++; on = 1; next } /^```$/ { on = 0 } on && i == n' README.md; }                  # the n-th block of them
+commands() { awk -v n="$1" '/^```bash$/ { i++; on = 1; next } /^```$/ { on = 0 } on && i == n' MANUAL.md; }                  # the n-th block of them
 part() { sed -nE "s/^bash 'wait-for-pause\\.sh' NEED=([0-9]+) \"PAUSES=([^\"]*)\" \"RUN=([^\"]*)\"\$/\\$2/p" <<<"$1"; }          # of the line in it: 1 NEED, 2 the list, 3 the command
 of() { local l; l=$(part "$1" 2); echo "${l%%-*}"; }                                                                            # your last round before its first pause
 alone() { env -u NEED -u PAUSES -u RUN Q="$D/calls" PATH="$D/bin:$PATH" TMUX=x "$@"; }                                         # with the pretend log of this block
@@ -332,25 +332,25 @@ for what in restart upgrade; do
   text=${!what}; line=$(tail -n 1 <<<"$text"); need=$(part "$text" 1); command=$(part "$text" 3); pair=$(part "$text" 2 | grep -oE '^[0-9]+-[0-9]+'); pair=${pair:-1000-1001}; first=${pair%-*}; long=$(( (${pair#*-} - first) * 3 / 10 ))
   [ "$what" = restart ] && ran='systemctl restart monad-bft monad-execution monad-rpc' || ran='my-upgrade\.sh'
   right="^Your command: $command\$ ;; ^Round .* starts after round $first, .* lasts about $long s\\. NEED=$need s\\.\$ ;; ^log: [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z NEED=$need PAUSES=$pair RUN=$command\$ ;; ^Round .* What it prints goes to $D/wait-for-pause\\.log\\.\$ ;; ^log: ran: $ran\$ ;; ^commands: 1, exit 0\$"
-  check "readme-the-$what" 0 "$right" pasted "$text" "$first"
-  check "readme-a-letter-before-the-$what" 0 "$right" pasted "y$text" "$first"
-  check "readme-a-letter-before-the-line-of-the-$what" 0 '^no log$ ;; ^commands: 0, exit 127$' pasted "y$line" "$first"
+  check "manual-the-$what" 0 "$right" pasted "$text" "$first"
+  check "manual-a-letter-before-the-$what" 0 "$right" pasted "y$text" "$first"
+  check "manual-a-letter-before-the-line-of-the-$what" 0 '^no log$ ;; ^commands: 0, exit 127$' pasted "y$line" "$first"
 done
 check page-the-form-of-the-upgrade-is-refused 0 'give the list of pauses ;; ^no log$ ;; ^commands: 0, exit 1$' pasted "$form" 1000
 
-# The first look of the README after a lost connection, taken out of it (2 of the sixteenth review, Codex, 23 December): it sees an upgrade as long as bash stays,
-# and not one that has left bash, so the README asks an upgrade to keep it. In the background of this test
+# The first look of the manual after a lost connection, taken out of it (2 of the sixteenth review, Codex, 23 December): it sees an upgrade as long as bash stays,
+# and not one that has left bash, so the manual asks an upgrade to keep it. In the background of this test
 # setsid has no terminal to stand at, so that nothing else names the upgrade, as after a lost connection
-look=$(sed -nE 's/^1\. `([^`]*)` lists what bash runs.*/\1/p' README.md); mkdir "$D/looks" && cp wait-for-pause.sh "$D/looks/"; printf '{\nsleep 4.0625\n}\n' > "$D/looks/stays.sh"; printf '{\nexec sleep 4.0625\n}\n' > "$D/looks/leaves.sh"
+look=$(sed -nE 's/^1\. `([^`]*)` lists what bash runs.*/\1/p' MANUAL.md); mkdir "$D/looks" && cp wait-for-pause.sh "$D/looks/"; printf '{\nsleep 4.0625\n}\n' > "$D/looks/stays.sh"; printf '{\nexec sleep 4.0625\n}\n' > "$D/looks/leaves.sh"
 seen() {
   local name; for name in stays leaves; do : > "$D/calls"; (cd "$D/looks" && alone FIRST=1000 bash wait-for-pause.sh NEED=160 PAUSES=1000-3000 "RUN=bash ./$name.sh") > /dev/null 2>&1 &
     sleep 2; echo "$name: $(bash -c "$look" | grep -c "[0-9] bash \./$name\.sh\$") seen, $(pgrep -cxf 'sleep 4.0625') at work"; wait; done
 }
-check readme-the-first-look-sees-an-upgrade-that-keeps-bash 0 '^stays: 1 seen, 1 at work$ ;; ^leaves: 0 seen, 1 at work$' seen
+check manual-the-first-look-sees-an-upgrade-that-keeps-bash 0 '^stays: 1 seen, 1 at work$ ;; ^leaves: 0 seen, 1 at work$' seen
 
 # What a paste can lose: every start and every end of the text, sign by sign; the whole text again over every part of it that was left at the prompt; a line
 # break at every place. All of them go to an interactive bash with the start of the script beside it, up to where it has checked what it was given. There it
-# says what it took, and returns 1, then 0: whatever else runs has run without a wait, and what the script takes is the whole line. The commands of the README,
+# says what it took, and returns 1, then 0: whatever else runs has run without a wait, and what the script takes is the whole line. The commands of the manual,
 # and two of one word: with the name before the quotes, those two run at once when the line breaks before them. The file of an upgrade may have any name, and
 # one can be left from the last time: beside the script lie files called as every start of its name, and one called NEED=300. Without quotes around the name of
 # the script, a line cut or broken in front of .sh ran the first, and one that began with the sh of that name the last (the fourteenth review, Codex, 23
@@ -380,10 +380,10 @@ for how, t, n, other in bad[:3]: print(f"{how} lost: {t!r}\n  {other}, {n} calls
 print(f"{len(got)} pastes, {sum(g[2] for g in got)} calls of the script with the whole line, {len(bad)} with anything else")
 L
 lost() { (cd "$D" && alone timeout 60 python3 -I lost.py "$1" "$(part "$1" 1)" "$(part "$1" 2)" "$(part "$1" 3)"); }
-for what in restart upgrade; do check "readme-the-$what-with-a-part-lost" 0 '^[0-9]+ pastes, [1-9][0-9]* calls of the script with the whole line, 0 with anything else$' lost "${!what}"; done
+for what in restart upgrade; do check "manual-the-$what-with-a-part-lost" 0 '^[0-9]+ pastes, [1-9][0-9]* calls of the script with the whole line, 0 with anything else$' lost "${!what}"; done
 for name in wait-for-pause NEED=300; do check "an-upgrade-called-$name-with-a-part-lost" 0 '^[0-9]+ pastes, [1-9][0-9]* calls of the script with the whole line, 0 with anything else$' lost "${upgrade/my-upgrade.sh/$name}"; done
 for word in reboot "$D/lost/my-upgrade.sh"; do check "a-command-of-one-word-with-a-part-lost-${word##*/}" 0 '^[0-9]+ pastes, [1-9][0-9]* calls of the script with the whole line, 0 with anything else$' lost "${upgrade/bash .\/my-upgrade.sh/$word}"; done
-one=${upgrade/bash .\/my-upgrade.sh/reboot}; for what in readme-the-restart readme-the-upgrade a-command-of-one-word; do text=${what##*-}; text=${text/word/one}
+one=${upgrade/bash .\/my-upgrade.sh/reboot}; for what in manual-the-restart manual-the-upgrade a-command-of-one-word; do text=${what##*-}; text=${text/word/one}
   MIDDLE=1 check "$what-with-its-middle-lost" 0 '^[0-9]+ pastes, 0 calls of the script with the whole line, 0 with anything else$' lost "$(tail -n 1 <<<"${!text}")"; done
 
 # ---- the walk through the whole path after the eleventh review (22 December): a copy of the script that is not whole. The log is in the pause already, so
@@ -396,7 +396,7 @@ cuts() {
   cp wait-for-pause.sh "$D/cut.sh"; try || { echo "the whole file does not run the command"; return 1; }; echo "only the whole file runs the command"
 }
 check a-copy-cut-short-runs-nothing 0 '^only the whole file runs the command$' cuts
-# the same for an upgrade of a person's own, 1 of the twelfth review: with all of it between { and }, as the README says, a cut after any line does nothing;
+# the same for an upgrade of a person's own, 1 of the twelfth review: with all of it between { and }, as the manual says, a cut after any line does nothing;
 # without them a cut leaves the node stopped
 own() {
   local k; printf '%s\n' '#!/bin/bash' '{' 'set -e' 'echo "ran: stop"' 'echo "ran: install"' 'echo "ran: start"' '}' > "$D/own.sh"; grep -v '^[{}]$' "$D/own.sh" > "$D/bare.sh"
@@ -413,7 +413,7 @@ over() {
 }
 for less in 1400 1700 2000; do check "a-file-written-over-changes-no-wait-$less" 0 'missed the start of the pause: round 1400 ;; ^exit 1$ ;; ^the command did not run$' over $less; done
 
-# ---- a key goes to what runs on the terminal when it arrives, and that can be the upgrade; the eleventh and the twelfth review. The commands of the README in
+# ---- a key goes to what runs on the terminal when it arrives, and that can be the upgrade; the eleventh and the twelfth review. The commands of the manual in
 # an interactive bash on a terminal of its own. A key in the wait ends it: in the second between two reads, and in a read, and without the key the command
 # does run in that time. After the stop no key and no closed window reaches the upgrade, though it writes between the stop and the start: a terminal
 # held with Ctrl-S stopped it there, and a closed one ended it
